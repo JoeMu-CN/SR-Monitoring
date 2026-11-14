@@ -68,6 +68,10 @@ class AgentMessage(Base):
     tool_calls: Mapped[list[dict[str, object]]] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")
     )
+    # 结构化研判结果：summary/conclusions/evidence/gaps/next_questions。
+    answer_detail: Mapped[dict[str, object]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

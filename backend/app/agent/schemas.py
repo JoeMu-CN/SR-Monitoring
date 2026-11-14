@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -41,6 +42,38 @@ class AgentPlanRead(BaseModel):
     clarification: str | None = None
 
 
+class AgentConclusionRead(BaseModel):
+    text: str
+    kind: Literal["fact", "inference", "prediction"] = "inference"
+    evidence_refs: list[str] = Field(default_factory=list)
+
+
+class AgentEvidenceRead(BaseModel):
+    id: str
+    type: str
+    title: str
+    source: str | None = None
+    url: str | None = None
+    summary: str | None = None
+
+
+class AgentProposedActionRead(BaseModel):
+    type: Literal["navigate", "suggest_query", "open_verify"] = "suggest_query"
+    label: str
+    payload: dict[str, object] = Field(default_factory=dict)
+
+
+class AgentAnswerRead(BaseModel):
+    """结构化研判结果；summary 与自由文本回答并存，旧客户端可继续读 answer。"""
+
+    summary: str
+    conclusions: list[AgentConclusionRead] = Field(default_factory=list)
+    evidence: list[AgentEvidenceRead] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    next_questions: list[str] = Field(default_factory=list)
+    proposed_actions: list[AgentProposedActionRead] = Field(default_factory=list)
+
+
 class AgentSessionListItem(BaseModel):
     id: int
     title: str
@@ -60,6 +93,7 @@ class AgentMessageRead(BaseModel):
     role: str
     content: str
     tool_calls: list[dict[str, object]]
+    answer_detail: dict[str, object] = Field(default_factory=dict)
     created_at: datetime
 
 
@@ -111,6 +145,7 @@ class ChatResponse(BaseModel):
     tool_calls: list[ToolCallInfo]
     onboarding_draft: SourceOnboardingDraftRead | None = None
     plan: AgentPlanRead | None = None
+    answer_detail: AgentAnswerRead | None = None
 
 
 class AgentStatusRead(BaseModel):

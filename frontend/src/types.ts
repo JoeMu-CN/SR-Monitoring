@@ -231,6 +231,7 @@ export interface ChatMessage {
   content: string;
   toolCalls?: ToolCall[];
   plan?: import('./api').AgentPlanRead | null;
+  answerDetail?: import('./api').AgentAnswerRead | null;
   data?: {
     riskCards?: RiskItem[];
     supplierCards?: Supplier[];

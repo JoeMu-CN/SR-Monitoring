@@ -1139,12 +1139,43 @@ export interface AgentPlanRead {
   clarification: string | null;
 }
 
+export interface AgentConclusionRead {
+  text: string;
+  kind: 'fact' | 'inference' | 'prediction';
+  evidence_refs: string[];
+}
+
+export interface AgentEvidenceRead {
+  id: string;
+  type: string;
+  title: string;
+  source: string | null;
+  url: string | null;
+  summary: string | null;
+}
+
+export interface AgentProposedActionRead {
+  type: 'navigate' | 'suggest_query' | 'open_verify';
+  label: string;
+  payload: Record<string, unknown>;
+}
+
+export interface AgentAnswerRead {
+  summary: string;
+  conclusions: AgentConclusionRead[];
+  evidence: AgentEvidenceRead[];
+  gaps: string[];
+  next_questions: string[];
+  proposed_actions: AgentProposedActionRead[];
+}
+
 export interface ChatResponse {
   session_id: number;
   answer: string;
   tool_calls: ToolCallRead[];
   onboarding_draft?: SourceOnboardingDraftRead | null;
   plan?: AgentPlanRead | null;
+  answer_detail?: AgentAnswerRead | null;
 }
 
 // 助手运行期增量步骤（GET /api/v1/chat/steps/{run_token}）。
@@ -1181,6 +1212,7 @@ export interface AgentMessageRead {
   role: 'user' | 'assistant';
   content: string;
   tool_calls: ToolCallRead[];
+  answer_detail?: AgentAnswerRead | null;
   created_at: string;
 }
 

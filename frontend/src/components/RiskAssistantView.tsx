@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   api,
+  type AgentAnswerRead,
   type AgentMessageRead,
   type AgentPlanRead,
   type AgentSessionListItem,
@@ -36,6 +37,18 @@ const PLAN_TASK_LABEL: Record<string, string> = {
   policy_research: '政策与研究',
   system_status: '系统状态',
   general_query: '通用查询',
+};
+
+const CONCLUSION_KIND_LABEL: Record<string, string> = {
+  fact: '事实',
+  inference: '推断',
+  prediction: '预测',
+};
+
+const CONCLUSION_KIND_CLASS: Record<string, string> = {
+  fact: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+  inference: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+  prediction: 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300',
 };
 
 // 额度徽标复用与 RISK_LEVEL_BADGE_CLASS 相同的「状态 → 文案 + 样式」映射模式。
@@ -231,7 +244,12 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
   const createRunToken = (): string =>
     crypto.randomUUID?.() ?? `run-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-  const buildResponseMessage = (answer: string, calls: ToolCallRead[], plan?: AgentPlanRead | null): ChatMessage => {
+  const buildResponseMessage = (
+    answer: string,
+    calls: ToolCallRead[],
+    plan?: AgentPlanRead | null,
+    answerDetail?: AgentAnswerRead | null,
+  ): ChatMessage => {
     const toolCalls: ToolCall[] = calls.map((call, index) => ({
       id: `tool-${Date.now()}-${index}`,
       toolName: call.name,
@@ -272,6 +290,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
       content: answer,
       toolCalls,
       plan: plan ?? null,
+      answerDetail: answerDetail ?? null,
       data: {
         riskCards: riskItems.filter((risk) => alertIds.has(risk.id)),
         supplierCards: suppliers.filter((supplier) => supplierIds.has(supplier.id)),
@@ -307,7 +326,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
       // 运行期间用户重置/切换会话后，迟到的旧响应不得写入新视图。
       if (activeRunTokenRef.current !== runToken) return;
       setSessionId(response.session_id);
-      const responseMsg = buildResponseMessage(response.answer, response.tool_calls, response.plan);
+      const responseMsg = buildResponseMessage(response.answer, response.tool_calls, response.plan, response.answer_detail);
       setMessages((prev) => [...prev, responseMsg]);
       // 核查已写入告警：立即重取风险列表，不必等浏览器刷新。
       // 刷新失败只追加次级提示，不得把已成功的核查改写成查询失败。
@@ -363,6 +382,9 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
       timestamp: new Date(message.created_at).toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}),
       content: message.content,
       toolCalls,
+      answerDetail: message.answer_detail && typeof message.answer_detail.summary === 'string'
+        ? message.answer_detail
+        : null,
     };
   };
 
@@ -588,6 +610,54 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
                       </p>
                     ))}
                   </div>
+
+                  {msg.sender === 'assistant' && msg.answerDetail && (
+                    <div className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50/80 p-3 text-[12px] dark:border-slate-800 dark:bg-slate-950/60">
+                      <div className="text-[11px] font-bold text-[#424751] dark:text-slate-400">
+                        结构化研判
+                      </div>
+                      {msg.answerDetail.conclusions.length > 0 && (
+                        <div className="space-y-1.5">
+                          {msg.answerDetail.conclusions.map((conclusion, index) => (
+                            <div key={index} className="flex items-start gap-2">
+                              <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${CONCLUSION_KIND_CLASS[conclusion.kind] ?? CONCLUSION_KIND_CLASS.inference}`}>
+                                {CONCLUSION_KIND_LABEL[conclusion.kind] ?? '推断'}
+                              </span>
+                              <span className="text-slate-700 dark:text-slate-200">
+                                {conclusion.text}
+                                {conclusion.evidence_refs.length > 0 && (
+                                  <span className="ml-1 text-[10px] text-slate-400">
+                                    证据 {conclusion.evidence_refs.join('、')}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {msg.answerDetail.gaps.length > 0 && (
+                        <div className="rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                          <span className="font-bold">证据缺口：</span>
+                          {msg.answerDetail.gaps.join('；')}
+                        </div>
+                      )}
+                      {msg.answerDetail.next_questions.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {msg.answerDetail.next_questions.map((question, index) => (
+                            <button
+                              key={index}
+                              type="button"
+                              disabled={isTyping}
+                              onClick={() => { void handleSend(question); }}
+                              className="rounded-full border border-[#c2c6d2] bg-white px-2.5 py-1 text-[11px] text-[#004782] transition-colors hover:bg-[#ecf4ff] disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300 dark:hover:bg-slate-800"
+                            >
+                              {question}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Collapsible Tool Call / Query Evidence Accordion */}
                   {msg.toolCalls && msg.toolCalls.length > 0 && (

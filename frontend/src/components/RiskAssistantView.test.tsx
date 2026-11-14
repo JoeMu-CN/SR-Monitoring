@@ -468,6 +468,45 @@ describe('RiskAssistantView 计划、停止与历史会话', () => {
     expect(screen.getByText('查当前提醒')).toBeInTheDocument();
   });
 
+  it('回答携带 answer_detail 时渲染结论、证据缺口与追问', async () => {
+    vi.mocked(api.chat).mockResolvedValue({
+      session_id: 1,
+      answer: '原始回答',
+      tool_calls: [],
+      answer_detail: {
+        summary: '结构化摘要',
+        conclusions: [
+          {text: '当前没有有效提醒', kind: 'fact', evidence_refs: ['E1']},
+        ],
+        evidence: [
+          {
+            id: 'E1',
+            type: 'query_current_alerts',
+            title: '当前风险提醒',
+            source: null,
+            url: null,
+            summary: 'total=0',
+          },
+        ],
+        gaps: ['样本为空'],
+        next_questions: ['要查历史提醒吗？'],
+        proposed_actions: [],
+      },
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await user.type(queryInput(), '今天有什么风险？');
+    await user.click(screen.getByRole('button', {name: /发送/}));
+
+    expect(await screen.findByText('结构化研判')).toBeInTheDocument();
+    expect(screen.getByText('当前没有有效提醒')).toBeInTheDocument();
+    expect(screen.getByText(/证据缺口/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {name: '要查历史提醒吗？'}),
+    ).toBeInTheDocument();
+  });
+
   it('发送中显示停止按钮，点击后调用 cancelChatRun', async () => {
     vi.mocked(api.chat).mockReturnValue(new Promise<ChatResponse>(() => {}));
     vi.mocked(api.cancelChatRun).mockResolvedValue({status: 'cancelling'});
@@ -505,6 +544,14 @@ describe('RiskAssistantView 计划、停止与历史会话', () => {
           role: 'user',
           content: '历史第一问',
           tool_calls: [],
+          answer_detail: {
+            summary: '',
+            conclusions: [],
+            evidence: [],
+            gaps: [],
+            next_questions: [],
+            proposed_actions: [],
+          },
           created_at: new Date().toISOString(),
         },
         {
@@ -512,6 +559,14 @@ describe('RiskAssistantView 计划、停止与历史会话', () => {
           role: 'assistant',
           content: '历史回答',
           tool_calls: [],
+          answer_detail: {
+            summary: '',
+            conclusions: [],
+            evidence: [],
+            gaps: [],
+            next_questions: [],
+            proposed_actions: [],
+          },
           created_at: new Date().toISOString(),
         },
       ],

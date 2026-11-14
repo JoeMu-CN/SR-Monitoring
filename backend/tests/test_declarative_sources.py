@@ -470,6 +470,12 @@ def test_admin_tools_are_hidden_without_current_message_confirmation() -> None:
         "query_current_alerts",
         "get_alert_detail",
         "get_supplier_360",
+        "query_alert_trend",
+        "get_monitoring_status",
+        "query_intelligence",
+        "list_research_reports",
+        "get_research_report",
+        "analyze_region_impact",
         "verify_company",
         "get_budget",
     }

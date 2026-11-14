@@ -16,6 +16,14 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.agent.budget import get_tyc_usage
+from app.agent.insight_tools import (
+    AnalyzeRegionImpactTool,
+    GetMonitoringStatusTool,
+    GetResearchReportTool,
+    ListResearchReportsTool,
+    QueryAlertTrendTool,
+    QueryIntelligenceTool,
+)
 from app.agent.supplier_tyc import format_tyc_signal_result, latest_tyc_signals_for_supplier
 from app.agent.tyc_gateway import TycGateway, build_tyc_gateway
 from app.agent.tyc_quota import (
@@ -697,6 +705,12 @@ def build_tools(*, now_utc: datetime | None = None) -> list[Tool]:
         QueryCurrentAlertsTool(now_utc=now_utc),
         GetAlertDetailTool(),
         GetSupplier360Tool(now_utc=now_utc),
+        QueryAlertTrendTool(now_utc=now_utc),
+        GetMonitoringStatusTool(),
+        QueryIntelligenceTool(),
+        ListResearchReportsTool(),
+        GetResearchReportTool(),
+        AnalyzeRegionImpactTool(now_utc=now_utc),
         ReadOnlyVerifyCompanyTool(),
         GetBudgetTool(),
     ]

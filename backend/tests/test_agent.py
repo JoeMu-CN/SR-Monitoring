@@ -17,8 +17,17 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 import app.agent.budget as budget_module
+from app.agent.answer import compose_answer
 from app.agent.budget import get_tyc_usage, record_tyc_usage
 from app.agent.engine import AgentError, FakeAgentLLM, LLMResponse, ToolCallSpec, run_agent
+from app.agent.insight_tools import (
+    AnalyzeRegionImpactTool,
+    GetMonitoringStatusTool,
+    GetResearchReportTool,
+    ListResearchReportsTool,
+    QueryAlertTrendTool,
+    QueryIntelligenceTool,
+)
 from app.agent.models import (
     AgentMessage,
     AgentRun,
@@ -28,6 +37,7 @@ from app.agent.models import (
     TycUsageRecord,
 )
 from app.agent.planner import parse_plan
+from app.agent.schemas import ToolCallInfo
 from app.agent.service import (
     RESUME_ONBOARDING,
     RISK_QUERY,
@@ -64,6 +74,9 @@ from app.agent.tyc_gateway import (
 )
 from app.auth.models import User
 from app.database import engine
+from app.research.models import ResearchReport, ResearchTask
+from app.risks.intelligence_models import IntelligenceReport
+from app.risks.models import EventLocation
 from app.signals.models import DataSource, RawSignal
 from app.suppliers.models import Supplier, SupplierProduct, SupplierSite
 
@@ -322,6 +335,12 @@ def test_two_agents_use_disjoint_tools_and_sessions(
         "query_current_alerts",
         "get_alert_detail",
         "get_supplier_360",
+        "query_alert_trend",
+        "get_monitoring_status",
+        "query_intelligence",
+        "list_research_reports",
+        "get_research_report",
+        "analyze_region_impact",
         "verify_company",
         "get_budget",
     }
@@ -643,6 +662,147 @@ def test_get_supplier_360_returns_alerts_and_events(
     assert result["recent_events"][0]["event_id"] == risk.event.id
 
 
+def test_query_alert_trend_tool(clean_agent_tables: Session) -> None:
+    now = datetime.now(UTC)
+    linked_risk(
+        clean_agent_tables,
+        (SignalSpec("agent-trend", valid_until=now + timedelta(days=1)),),
+        now_utc=now,
+    )
+    result = asyncio.run(
+        QueryAlertTrendTool(now_utc=now).execute({"days": 30}, clean_agent_tables)
+    )
+    assert result["status"] == "success"
+    assert result["current_total"] >= 1
+    assert result["by_level"]["P3"] >= 1
+    assert result["daily_trend"]
+
+
+def test_get_monitoring_status_tool(clean_agent_tables: Session) -> None:
+    result = asyncio.run(
+        GetMonitoringStatusTool().execute({}, clean_agent_tables)
+    )
+    assert result["status"] == "success"
+    assert "overall" in result
+    assert isinstance(result["sources"], list)
+
+
+def test_query_intelligence_tool(clean_agent_tables: Session) -> None:
+    now = datetime.now(UTC)
+    risk = linked_risk(
+        clean_agent_tables,
+        (SignalSpec("agent-intel", valid_until=now + timedelta(days=1)),),
+        now_utc=now,
+    )
+    clean_agent_tables.add(
+        IntelligenceReport(
+            event_id=risk.event.id,
+            category="policy",
+            report_zh="政策影响测试报告",
+            suggestions=["关注后续政策"],
+            provider="fake",
+            model="fake",
+            prompt_version="v1",
+            status="ready",
+            generated_at=now,
+        )
+    )
+    clean_agent_tables.flush()
+    result = asyncio.run(
+        QueryIntelligenceTool().execute(
+            {"keyword": "政策", "limit": 5}, clean_agent_tables
+        )
+    )
+    assert result["status"] == "success"
+    assert result["total"] == 1
+    assert result["items"][0]["event_id"] == risk.event.id  # type: ignore[index]
+
+
+def test_research_report_tools(clean_agent_tables: Session) -> None:
+    task = ResearchTask(owner_user_id=1, topic="测试研究")
+    clean_agent_tables.add(task)
+    clean_agent_tables.flush()
+    report = ResearchReport(
+        task_id=task.id,
+        title="测试研究报告",
+        draft_payload={
+            "facts": ["事实一"],
+            "inferences": ["推断一"],
+            "forecasts": [],
+            "citations": [{"url": "https://example.com", "title": "来源"}],
+        },
+    )
+    clean_agent_tables.add(report)
+    clean_agent_tables.flush()
+
+    listing = asyncio.run(
+        ListResearchReportsTool().execute(
+            {"keyword": "测试", "limit": 5}, clean_agent_tables
+        )
+    )
+    assert listing["total"] == 1
+    assert listing["items"][0]["fact_count"] == 1  # type: ignore[index]
+    assert listing["items"][0]["citation_count"] == 1  # type: ignore[index]
+
+    detail = asyncio.run(
+        GetResearchReportTool().execute(
+            {"report_id": report.id}, clean_agent_tables
+        )
+    )
+    assert detail["status"] == "success"
+    assert detail["facts"] == ["事实一"]
+    assert detail["inferences"] == ["推断一"]
+
+
+def test_analyze_region_impact_tool(clean_agent_tables: Session) -> None:
+    now = datetime.now(UTC)
+    risk = linked_risk(
+        clean_agent_tables,
+        (SignalSpec("agent-region", valid_until=now + timedelta(days=1)),),
+        now_utc=now,
+    )
+    supplier = clean_agent_tables.scalar(
+        select(Supplier).where(Supplier.legal_name == "任务 8 供应商")
+    )
+    assert supplier is not None
+    clean_agent_tables.add_all(
+        [
+            SupplierSite(
+                supplier_id=supplier.id,
+                site_name="深圳宝安工厂",
+                country_code="CN",
+                region="广东省",
+                city="深圳市",
+                district="宝安区",
+                address="宝安区测试路 1 号",
+            ),
+            EventLocation(
+                event_id=risk.event.id,
+                name="深圳宝安",
+                normalized_name="深圳宝安",
+                country_code="CN",
+                region="广东省",
+                city="深圳市",
+                district="宝安区",
+            ),
+        ]
+    )
+    clean_agent_tables.flush()
+
+    result = asyncio.run(
+        AnalyzeRegionImpactTool(now_utc=now).execute(
+            {"region": "深圳", "limit": 5}, clean_agent_tables
+        )
+    )
+    assert result["status"] == "success"
+    assert result["coverage"]["matched_event_locations"] >= 1  # type: ignore[index]
+    assert any(
+        item["supplier_code"] == supplier.supplier_code
+        for item in result["affected_suppliers"]  # type: ignore[index]
+    )
+    assert any("坐标" in gap for gap in result["gaps"])
+
+
 def test_readonly_verify_company_registered_supplier_returns_database_evidence(
     clean_agent_tables: Session, enable_tyc: None
 ) -> None:
@@ -802,6 +962,103 @@ def test_chat_returns_plan_and_persists_run(clean_agent_tables: Session) -> None
     assert run.task_type == "risk_explain"
     assert run.plan["steps"] == ["查当前提醒", "查证据"]
     assert len(run.steps) >= 1
+
+
+def test_compose_answer_filters_unknown_evidence_refs() -> None:
+    class ComposeLLM(FakeAgentLLM):
+        async def respond(
+            self,
+            messages: list[dict[str, object]],
+            tools: list[dict[str, object]],
+        ) -> LLMResponse:
+            del messages, tools
+            return LLMResponse(
+                content=(
+                    '{"summary":"结构化摘要","conclusions":['
+                    '{"text":"结论一","kind":"fact","evidence_refs":["E1","E9"]},'
+                    '{"text":"无引用推断","kind":"inference","evidence_refs":[]}'
+                    '],"gaps":[],"next_questions":["还要看什么？"]}'
+                )
+            )
+
+    calls = [
+        ToolCallInfo(
+            name="query_current_alerts",
+            arguments={"limit": 10},
+            result={"status": "success", "total": 1, "items": [{"alert_id": 1}]},
+        )
+    ]
+    answer = asyncio.run(
+        compose_answer(
+            ComposeLLM(),
+            question="今天有什么风险？",
+            free_answer="原始回答",
+            tool_calls=calls,
+        )
+    )
+    assert answer.summary == "结构化摘要"
+    assert answer.evidence[0].id == "E1"
+    assert answer.conclusions[0].evidence_refs == ["E1"]
+    assert answer.conclusions[1].evidence_refs == []
+    assert "部分结论缺少可引用的工具证据" in answer.gaps
+    assert answer.next_questions == ["还要看什么？"]
+
+
+def test_chat_returns_structured_answer(clean_agent_tables: Session) -> None:
+    class StructuredLLM(FakeAgentLLM):
+        async def respond(
+            self,
+            messages: list[dict[str, object]],
+            tools: list[dict[str, object]],
+        ) -> LLMResponse:
+            if tools:
+                if messages and messages[-1].get("role") == "tool":
+                    return LLMResponse(content="原始回答：当前没有有效提醒。")
+                return LLMResponse(
+                    tool_calls=[
+                        ToolCallSpec(
+                            "query_current_alerts", {"limit": 10}, id="call_struct_1"
+                        )
+                    ]
+                )
+            system = str(messages[0].get("content") or "") if messages else ""
+            if "结论整理器" in system:
+                return LLMResponse(
+                    content=(
+                        '{"summary":"结构化摘要","conclusions":['
+                        '{"text":"当前没有有效提醒","kind":"fact",'
+                        '"evidence_refs":["E1"]}],"gaps":["样本为空"],'
+                        '"next_questions":["要查历史提醒吗？"]}'
+                    )
+                )
+            return LLMResponse(
+                content=(
+                    '{"task_type":"risk_explain","entities":[],"time_window":"",'
+                    '"steps":["查当前提醒"],"clarification":""}'
+                )
+            )
+
+    response = asyncio.run(
+        chat(
+            clean_agent_tables,
+            "今天有什么风险？",
+            llm=StructuredLLM(),
+            owner_user_id=1,
+            run_token="run-structured-1",
+        )
+    )
+    assert response.answer_detail is not None
+    assert response.answer_detail.summary == "结构化摘要"
+    assert response.answer_detail.conclusions[0].evidence_refs == ["E1"]
+    assert response.answer_detail.evidence[0].id == "E1"
+    stored = clean_agent_tables.scalar(
+        select(AgentMessage).where(
+            AgentMessage.session_id == response.session_id,
+            AgentMessage.role == "assistant",
+        )
+    )
+    assert stored is not None
+    assert stored.answer_detail["summary"] == "结构化摘要"
 
 
 def test_chat_clarification_returns_question_without_tools(

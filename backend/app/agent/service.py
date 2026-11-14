@@ -9,6 +9,7 @@ from typing import cast
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.agent.answer import compose_answer
 from app.agent.engine import (
     AGENT_SYSTEM_PROMPT,
     AgentCancelled,
@@ -295,12 +296,27 @@ async def _chat(
         }
         for call in result.tool_calls
     ]
+    answer_detail = None
+    if result.tool_calls:
+        try:
+            answer_detail = await compose_answer(
+                active_llm,
+                question=question,
+                free_answer=result.answer,
+                tool_calls=result.tool_calls,
+            )
+        except Exception:  # noqa: BLE001
+            # 结构化整理是增强能力，失败不得改写已经完成的工具查询与原始回答。
+            logger.exception("Agent 结构化回答整理失败，保留原始回答")
     session.add(
         AgentMessage(
             session_id=active_session.id,
             role="assistant",
             content=_redact_sensitive_text(result.answer),
             tool_calls=tool_records,
+            answer_detail=(
+                answer_detail.model_dump() if answer_detail is not None else {}
+            ),
         )
     )
     session.commit()
@@ -309,6 +325,7 @@ async def _chat(
         answer=_redact_sensitive_text(result.answer),
         tool_calls=result.tool_calls,
         plan=_plan_read(plan),
+        answer_detail=answer_detail,
     )
 
 
@@ -475,6 +492,7 @@ def get_risk_session(
                 role=message.role,
                 content=message.content,
                 tool_calls=message.tool_calls or [],
+                answer_detail=message.answer_detail or {},
                 created_at=message.created_at,
             )
             for message in messages

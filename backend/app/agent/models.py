@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    Integer,
     Text,
     UniqueConstraint,
     func,
@@ -72,6 +73,72 @@ class AgentMessage(Base):
     )
 
     session: Mapped[AgentSession] = relationship(back_populates="messages")
+
+
+class AgentRun(Base):
+    """一次 Agent 运行的持久化记录，用于审计、重启后查询与取消状态。"""
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (
+        UniqueConstraint("run_token", name="uq_agent_runs_token"),
+        Index("ix_agent_runs_session_started", "session_id", "started_at"),
+        CheckConstraint(
+            "status IN ('running','done','cancelled','failed')",
+            name="ck_agent_runs_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    run_token: Mapped[str] = mapped_column(Text)
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("agent_sessions.id", ondelete="CASCADE")
+    )
+    owner_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        Text, default="running", server_default=text("'running'")
+    )
+    task_type: Mapped[str | None] = mapped_column(Text)
+    plan: Mapped[dict[str, object]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    steps: Mapped[list["AgentRunStep"]] = relationship(
+        back_populates="run",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="AgentRunStep.index",
+    )
+
+
+class AgentRunStep(Base):
+    """一次运行中的真实步骤快照；只记录模型调用与工具执行，不保存隐藏思维链。"""
+
+    __tablename__ = "agent_run_steps"
+    __table_args__ = (
+        UniqueConstraint("run_id", "index", name="uq_agent_run_steps_index"),
+        Index("ix_agent_run_steps_run_index", "run_id", "index"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    run_id: Mapped[int] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE")
+    )
+    index: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(Text)
+    tool: Mapped[str | None] = mapped_column(Text)
+    detail: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    run: Mapped[AgentRun] = relationship(back_populates="steps")
 
 
 class SourceOnboardingDraft(Base):

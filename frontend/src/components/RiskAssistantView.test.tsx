@@ -10,7 +10,14 @@ vi.mock('../api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api')>();
   return {
     ...actual,
-    api: {...actual.api, chat: vi.fn(), chatSteps: vi.fn()},
+    api: {
+      ...actual.api,
+      chat: vi.fn(),
+      chatSteps: vi.fn(),
+      cancelChatRun: vi.fn(),
+      agentSessions: vi.fn(),
+      agentSession: vi.fn(),
+    },
   };
 });
 
@@ -434,5 +441,87 @@ describe('RiskAssistantView 运行期执行步骤时间线', () => {
     // 欢迎正文与「只读查询」徽标仍然保留。
     expect(screen.getByText(/我可以帮助您查询当前启用的重点供应商/)).toBeInTheDocument();
     expect(screen.getByText('只读查询')).toBeInTheDocument();
+  });
+});
+
+describe('RiskAssistantView 计划、停止与历史会话', () => {
+  it('回答携带 plan 时渲染执行计划', async () => {
+    vi.mocked(api.chat).mockResolvedValue({
+      session_id: 1,
+      answer: '已查询。',
+      tool_calls: [],
+      plan: {
+        task_type: 'risk_explain',
+        entities: ['甲公司'],
+        time_window: '当前',
+        steps: ['查当前提醒', '查证据'],
+        clarification: null,
+      },
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await user.type(queryInput(), '为什么甲公司是 P1？');
+    await user.click(screen.getByRole('button', {name: /发送/}));
+
+    expect(await screen.findByText(/执行计划 · 风险解释/)).toBeInTheDocument();
+    expect(screen.getByText('查当前提醒')).toBeInTheDocument();
+  });
+
+  it('发送中显示停止按钮，点击后调用 cancelChatRun', async () => {
+    vi.mocked(api.chat).mockReturnValue(new Promise<ChatResponse>(() => {}));
+    vi.mocked(api.cancelChatRun).mockResolvedValue({status: 'cancelling'});
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await user.type(queryInput(), '查询风险');
+    await user.click(screen.getByRole('button', {name: /发送/}));
+    const stopButton = await screen.findByRole('button', {name: /停止/});
+    await user.click(stopButton);
+
+    await waitFor(() => expect(api.cancelChatRun).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.cancelChatRun).mock.calls[0][0]).toEqual(expect.any(String));
+  });
+
+  it('历史会话列表可打开并恢复消息', async () => {
+    vi.mocked(api.agentSessions).mockResolvedValue({
+      items: [
+        {
+          id: 9,
+          title: '历史第一问',
+          agent_kind: 'risk_query',
+          message_count: 2,
+          updated_at: new Date().toISOString(),
+        },
+      ],
+    });
+    vi.mocked(api.agentSession).mockResolvedValue({
+      id: 9,
+      title: '历史第一问',
+      agent_kind: 'risk_query',
+      messages: [
+        {
+          id: 1,
+          role: 'user',
+          content: '历史第一问',
+          tool_calls: [],
+          created_at: new Date().toISOString(),
+        },
+        {
+          id: 2,
+          role: 'assistant',
+          content: '历史回答',
+          tool_calls: [],
+          created_at: new Date().toISOString(),
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await user.click(screen.getByRole('button', {name: '历史会话'}));
+    expect(await screen.findByText('历史第一问')).toBeInTheDocument();
+    await user.click(screen.getByText('历史第一问'));
+    expect(await screen.findByText('历史回答')).toBeInTheDocument();
   });
 });

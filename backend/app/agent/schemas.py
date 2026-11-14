@@ -31,6 +31,45 @@ class AgentRunStepsRead(BaseModel):
     steps: list[AgentStepRead]
 
 
+class AgentPlanRead(BaseModel):
+    """本轮回调给前端的任务计划；只含任务框架，不含模型隐藏思维链。"""
+
+    task_type: str
+    entities: list[str] = Field(default_factory=list)
+    time_window: str | None = None
+    steps: list[str] = Field(default_factory=list)
+    clarification: str | None = None
+
+
+class AgentSessionListItem(BaseModel):
+    id: int
+    title: str
+    agent_kind: str
+    message_count: int
+    updated_at: datetime
+
+
+class AgentSessionListResponse(BaseModel):
+    items: list[AgentSessionListItem]
+
+
+class AgentMessageRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    role: str
+    content: str
+    tool_calls: list[dict[str, object]]
+    created_at: datetime
+
+
+class AgentSessionRead(BaseModel):
+    id: int
+    title: str
+    agent_kind: str
+    messages: list[AgentMessageRead]
+
+
 class ToolCallInfo(BaseModel):
     name: str
     arguments: dict[str, object]
@@ -71,6 +110,7 @@ class ChatResponse(BaseModel):
     answer: str
     tool_calls: list[ToolCallInfo]
     onboarding_draft: SourceOnboardingDraftRead | None = None
+    plan: AgentPlanRead | None = None
 
 
 class AgentStatusRead(BaseModel):

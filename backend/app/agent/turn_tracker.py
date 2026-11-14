@@ -27,6 +27,8 @@ class _RunState:
     owner_user_id: int
     updated_at: float
     finished: bool = False
+    cancelled: bool = False
+    failed: bool = False
     steps: list[AgentStepRead] = field(default_factory=list)
 
 
@@ -61,13 +63,32 @@ def record_step(run_token: str, kind: str, tool: str | None = None) -> None:
     state.updated_at = time.monotonic()
 
 
-def finish_run(run_token: str) -> None:
+def finish_run(run_token: str, *, failed: bool = False) -> None:
     """标记运行结束；未知 token 静默忽略。"""
     state = _RUNS.get(run_token)
     if state is None:
         return
     state.finished = True
+    state.failed = failed
     state.updated_at = time.monotonic()
+
+
+def cancel_run(run_token: str, owner_user_id: int) -> bool:
+    """请求停止一次运行；仅本人可取消，未知/已结束返回 False。"""
+    now = time.monotonic()
+    _purge_expired(now)
+    state = _RUNS.get(run_token)
+    if state is None or state.owner_user_id != owner_user_id or state.finished:
+        return False
+    state.cancelled = True
+    state.updated_at = now
+    return True
+
+
+def is_cancelled(run_token: str) -> bool:
+    """供 ReAct 循环在步骤之间协作式检查停止标志。"""
+    state = _RUNS.get(run_token)
+    return bool(state is not None and state.cancelled)
 
 
 def get_run(run_token: str, owner_user_id: int) -> AgentRunStepsRead | None:
@@ -77,8 +98,14 @@ def get_run(run_token: str, owner_user_id: int) -> AgentRunStepsRead | None:
     state = _RUNS.get(run_token)
     if state is None or state.owner_user_id != owner_user_id:
         return None
+    if state.cancelled:
+        status = "cancelled"
+    elif state.failed:
+        status = "failed"
+    else:
+        status = "done" if state.finished else "running"
     return AgentRunStepsRead(
         run_token=run_token,
-        status="done" if state.finished else "running",
+        status=status,
         steps=list(state.steps),
     )

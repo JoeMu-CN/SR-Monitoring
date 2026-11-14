@@ -1,6 +1,13 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import {api, type AgentStatusRead, type ToolCallRead} from '../api';
+import {
+  api,
+  type AgentMessageRead,
+  type AgentPlanRead,
+  type AgentSessionListItem,
+  type AgentStatusRead,
+  type ToolCallRead,
+} from '../api';
 import {riskLevelName} from '../riskLevels';
 import type {RiskItem, Supplier, ChatMessage, ToolCall, ExternalCompanyCheck, TianYanChaQuota, RiskLevel} from '../types';
 import {RiskAssistantStepTimeline} from './RiskAssistantStepTimeline';
@@ -19,6 +26,16 @@ const levelBadge = (level: RiskLevel) => ({label: riskLevelName(level), classNam
 const NO_RISK_BADGE = {
   label: '正常监控',
   className: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
+};
+
+const PLAN_TASK_LABEL: Record<string, string> = {
+  risk_explain: '风险解释',
+  supplier_profile: '供应商全景',
+  region_impact: '区域影响',
+  trend: '风险趋势',
+  policy_research: '政策与研究',
+  system_status: '系统状态',
+  general_query: '通用查询',
 };
 
 // 额度徽标复用与 RISK_LEVEL_BADGE_CLASS 相同的「状态 → 文案 + 样式」映射模式。
@@ -75,9 +92,15 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [quota, setQuota] = useState<TianYanChaQuota | null>(null);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [sessions, setSessions] = useState<AgentSessionListItem[] | null>(null);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const consumedPendingQueryRef = useRef<string | null>(null);
+  const activeRunTokenRef = useRef<string | null>(null);
   // 运行期真实步骤时间线：轮询、合并与逐行展开全部由该控制器收口，
   // 回答返回 / 重置对话 / 组件卸载都通过 stop() 作废在途响应并清理定时器。
   const stepTimeline = useRiskAssistantStepTimeline();
@@ -208,7 +231,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
   const createRunToken = (): string =>
     crypto.randomUUID?.() ?? `run-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-  const buildResponseMessage = (answer: string, calls: ToolCallRead[]): ChatMessage => {
+  const buildResponseMessage = (answer: string, calls: ToolCallRead[], plan?: AgentPlanRead | null): ChatMessage => {
     const toolCalls: ToolCall[] = calls.map((call, index) => ({
       id: `tool-${Date.now()}-${index}`,
       toolName: call.name,
@@ -248,6 +271,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
       timestamp: new Date().toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}),
       content: answer,
       toolCalls,
+      plan: plan ?? null,
       data: {
         riskCards: riskItems.filter((risk) => alertIds.has(risk.id)),
         supplierCards: suppliers.filter((supplier) => supplierIds.has(supplier.id)),
@@ -274,12 +298,16 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
 
     // 每次发送使用新的运行令牌；start 内部会先作废上一轮并清空旧步骤，再按 700ms 增量轮询。
     const runToken = createRunToken();
+    activeRunTokenRef.current = runToken;
+    setCancelling(false);
     startStepsPolling(runToken);
 
     try {
       const response = await api.chat(queryText, sessionId, runToken);
+      // 运行期间用户重置/切换会话后，迟到的旧响应不得写入新视图。
+      if (activeRunTokenRef.current !== runToken) return;
       setSessionId(response.session_id);
-      const responseMsg = buildResponseMessage(response.answer, response.tool_calls);
+      const responseMsg = buildResponseMessage(response.answer, response.tool_calls, response.plan);
       setMessages((prev) => [...prev, responseMsg]);
       // 核查已写入告警：立即重取风险列表，不必等浏览器刷新。
       // 刷新失败只追加次级提示，不得把已成功的核查改写成查询失败。
@@ -304,10 +332,86 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
         content: `查询失败：${caught instanceof Error ? caught.message : '助手服务暂时不可用'}。请检查服务状态后重试。`,
       }]);
     } finally {
-      stopStepsPolling();
-      setIsTyping(false);
+      // 只有当前运行仍属于本轮时才收口；重置/新发送后迟到的旧响应不得停掉新轮询。
+      if (activeRunTokenRef.current === runToken) {
+        stopStepsPolling();
+        activeRunTokenRef.current = null;
+        setCancelling(false);
+        setIsTyping(false);
+      }
     }
   }, [input, isTyping, onAlertsChanged, riskItems, sessionId, suppliers, startStepsPolling, stopStepsPolling]);
+
+  const mapHistoryMessage = (message: AgentMessageRead): ChatMessage => {
+    const toolCalls: ToolCall[] = (message.tool_calls ?? []).map((call, index) => ({
+      id: `hist-${message.id}-${index}`,
+      toolName: call.name,
+      description: toolDescription[call.name] ?? '执行查询工具',
+      params: call.arguments,
+      result: call.result,
+      durationMs: 0,
+      status: call.result.status === 'error'
+        ? 'failed'
+        : call.result.status === 'not_configured' || call.result.status === 'quota_exhausted'
+          ? 'warning'
+          : 'success',
+      resultCount: typeof call.result.total === 'number' ? call.result.total : undefined,
+    }));
+    return {
+      id: `hist-${message.id}`,
+      sender: message.role,
+      timestamp: new Date(message.created_at).toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}),
+      content: message.content,
+      toolCalls,
+    };
+  };
+
+  const loadSession = async (targetSessionId: number) => {
+    setSessionsOpen(false);
+    stopStepsPolling();
+    activeRunTokenRef.current = null;
+    setIsTyping(false);
+    setSessionsError(null);
+    try {
+      const data = await api.agentSession(targetSessionId);
+      setSessionId(data.id);
+      setMessages(data.messages.map(mapHistoryMessage));
+      setExpandedTools({});
+      setQuota(null);
+    } catch (caught) {
+      setSessionsError(caught instanceof Error ? caught.message : '加载会话失败');
+      setSessionsOpen(true);
+    }
+  };
+
+  const toggleSessions = async () => {
+    const next = !sessionsOpen;
+    setSessionsOpen(next);
+    if (!next) return;
+    setSessionsError(null);
+    setSessionsLoading(true);
+    try {
+      const data = await api.agentSessions();
+      setSessions(data.items);
+    } catch (caught) {
+      setSessionsError(caught instanceof Error ? caught.message : '加载历史会话失败');
+    } finally {
+      setSessionsLoading(false);
+    }
+  };
+
+  const handleStop = async () => {
+    const token = activeRunTokenRef.current;
+    if (!token || cancelling) return;
+    setCancelling(true);
+    try {
+      await api.cancelChatRun(token);
+    } catch {
+      // 运行可能已自然结束；以主请求返回为准。
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   useEffect(() => {
     const query = pendingQuery?.trim();
@@ -340,7 +444,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
       {/* MAIN COLUMN: Chat Assistant (full width) */}
       <div className="flex h-[calc(100dvh-150px)] min-h-[520px] flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-[#101d28] lg:h-full">
         {/* Assistant Top Banner */}
-        <div className="bg-[#ecf4ff] dark:bg-slate-900/80 px-4 py-3 border-b border-[#c2c6d2] dark:border-slate-800 flex items-center justify-between gap-3 flex-shrink-0">
+        <div className="relative bg-[#ecf4ff] dark:bg-slate-900/80 px-4 py-3 border-b border-[#c2c6d2] dark:border-slate-800 flex items-center justify-between gap-3 flex-shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-[#004782] text-white flex items-center justify-center font-bold shadow-xs">
               <span className="material-symbols-outlined text-[20px]">smart_toy</span>
@@ -359,13 +463,27 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
 
           <div className="flex items-center gap-2">
             <button
+              onClick={toggleSessions}
+              disabled={isTyping}
+              className="text-[#424751] dark:text-slate-300 hover:text-[#004782] p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors text-[12px] flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-50"
+              title="历史会话"
+              aria-label="历史会话"
+              aria-expanded={sessionsOpen}
+            >
+              <span className="material-symbols-outlined text-[18px]">history</span>
+              <span className="hidden md:inline">历史</span>
+            </button>
+            <button
               onClick={() => {
                 stopStepsPolling();
+                activeRunTokenRef.current = null;
                 setIsTyping(false);
+                setCancelling(false);
                 setMessages([welcomeMessage()]);
                 setSessionId(null);
                 setQuota(null);
                 setExpandedTools({});
+                setSessionsOpen(false);
               }}
               className="text-[#424751] dark:text-slate-300 hover:text-[#004782] p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors text-[12px] flex items-center gap-1"
               title="清空对话记录"
@@ -374,6 +492,36 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
               <span className="hidden md:inline">重置对话</span>
             </button>
           </div>
+
+          {sessionsOpen && (
+            <div className="absolute right-3 top-full z-30 mt-2 max-h-96 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+              <div className="px-2 py-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">历史会话</div>
+              {sessionsLoading && <div className="px-2 py-3 text-[12px] text-slate-500">加载中…</div>}
+              {sessionsError && <div className="px-2 py-3 text-[12px] text-red-600 dark:text-red-400">{sessionsError}</div>}
+              {!sessionsLoading && !sessionsError && sessions?.length === 0 && (
+                <div className="px-2 py-3 text-[12px] text-slate-500">暂无历史会话</div>
+              )}
+              {sessions?.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => { void loadSession(item.id); }}
+                  className={`w-full rounded-lg px-2 py-2 text-left transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 ${
+                    sessionId === item.id ? 'bg-slate-100 dark:bg-slate-800' : ''
+                  }`}
+                >
+                  <div className="truncate text-[12px] font-medium text-slate-800 dark:text-slate-100">{item.title}</div>
+                  <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    {item.message_count} 条消息 · {new Date(item.updated_at).toLocaleString('zh-CN', {
+                      month: '2-digit',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Chat Messages Scroll Container */}
@@ -407,6 +555,23 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
                       : 'bg-white dark:bg-slate-900 border border-[#c2c6d2] dark:border-slate-800 text-[#101d28] dark:text-slate-100 rounded-tl-none'
                   }`}
                 >
+                  {msg.sender === 'assistant' && msg.plan && msg.plan.steps.length > 0 && (
+                    <details className="mb-3 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-[12px] dark:border-slate-800 dark:bg-slate-950/60">
+                      <summary className="cursor-pointer select-none font-semibold text-[#004782] dark:text-blue-300">
+                        执行计划 · {PLAN_TASK_LABEL[msg.plan.task_type] ?? '研判'}
+                      </summary>
+                      <div className="mt-2 space-y-1 text-slate-600 dark:text-slate-300">
+                        {msg.plan.entities.length > 0 && <div>对象：{msg.plan.entities.join('、')}</div>}
+                        {msg.plan.time_window && <div>时间窗：{msg.plan.time_window}</div>}
+                        <ol className="list-decimal space-y-0.5 pl-4">
+                          {msg.plan.steps.map((step, index) => (
+                            <li key={index}>{step}</li>
+                          ))}
+                        </ol>
+                      </div>
+                    </details>
+                  )}
+
                   {/* Formatted Text Content */}
                   <div className="whitespace-pre-wrap space-y-2">
                     {msg.content.split('\n\n').map((paragraph, pIdx) => (
@@ -773,6 +938,18 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
               placeholder="请输入自然语言对话查询"
               className="flex-1 bg-[#f7f9ff] dark:bg-slate-800 border border-[#c2c6d2] dark:border-slate-700 rounded-xl px-4 py-2.5 text-[14px] text-[#101d28] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004782] transition-all"
             />
+
+            {isTyping && (
+              <button
+                type="button"
+                onClick={() => { void handleStop(); }}
+                disabled={cancelling}
+                className="border border-[#c2c6d2] dark:border-slate-700 text-[#424751] dark:text-slate-200 font-bold px-4 py-2.5 rounded-xl transition-all flex items-center gap-1.5 flex-shrink-0 disabled:opacity-50 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <span>{cancelling ? '停止中' : '停止'}</span>
+                <span className="material-symbols-outlined text-[18px]">stop_circle</span>
+              </button>
+            )}
 
             <button
               type="submit"

@@ -1131,11 +1131,20 @@ export interface SourceOnboardingDraftBoxItem {
   updated_at: string;
 }
 
+export interface AgentPlanRead {
+  task_type: string;
+  entities: string[];
+  time_window: string | null;
+  steps: string[];
+  clarification: string | null;
+}
+
 export interface ChatResponse {
   session_id: number;
   answer: string;
   tool_calls: ToolCallRead[];
   onboarding_draft?: SourceOnboardingDraftRead | null;
+  plan?: AgentPlanRead | null;
 }
 
 // 助手运行期增量步骤（GET /api/v1/chat/steps/{run_token}）。
@@ -1151,8 +1160,35 @@ export interface AgentStepRead {
 
 export interface AgentRunStepsRead {
   run_token: string;
-  status: 'running' | 'done' | 'unknown';
+  status: 'running' | 'done' | 'cancelled' | 'failed' | 'unknown';
   steps: AgentStepRead[];
+}
+
+export interface AgentSessionListItem {
+  id: number;
+  title: string;
+  agent_kind: string;
+  message_count: number;
+  updated_at: string;
+}
+
+export interface AgentSessionListResponse {
+  items: AgentSessionListItem[];
+}
+
+export interface AgentMessageRead {
+  id: number;
+  role: 'user' | 'assistant';
+  content: string;
+  tool_calls: ToolCallRead[];
+  created_at: string;
+}
+
+export interface AgentSessionRead {
+  id: number;
+  title: string;
+  agent_kind: string;
+  messages: AgentMessageRead[];
 }
 
 export interface AgentStatusRead {
@@ -1795,6 +1831,9 @@ export const api = {
     body: JSON.stringify({question, session_id: sessionId, run_token: runToken ?? null}),
   }),
   chatSteps: (runToken: string) => request<AgentRunStepsRead>(`/api/v1/chat/steps/${encodeURIComponent(runToken)}`),
+  cancelChatRun: (runToken: string) => request<{status: string}>(`/api/v1/chat/runs/${encodeURIComponent(runToken)}/cancel`, {method: 'POST'}),
+  agentSessions: () => request<AgentSessionListResponse>('/api/v1/agent/sessions'),
+  agentSession: (sessionId: number) => request<AgentSessionRead>(`/api/v1/agent/sessions/${sessionId}`),
   sourceAgentChat: (question: string, sessionId: number | null, draftId: number | null) => request<ChatResponse>('/api/v1/source-agent/chat', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({question, session_id: sessionId, draft_id: draftId}),

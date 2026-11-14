@@ -74,6 +74,10 @@ class AgentError(RuntimeError):
     pass
 
 
+class AgentCancelled(AgentError):
+    """用户主动停止了一次运行。"""
+
+
 class AgentConfigurationError(AgentError):
     pass
 
@@ -107,8 +111,9 @@ class OpenAICompatibleAgentLLM:
             "model": self.settings.model,
             "temperature": 0,
             "messages": messages,
-            "tools": tools,
         }
+        if tools:
+            payload["tools"] = tools
         for attempt in range(self.settings.max_retries + 1):
             try:
                 return await self._request(endpoint, headers, payload)
@@ -258,10 +263,12 @@ async def run_agent(
     max_steps: int = AGENT_MAX_STEPS,
     system_prompt: str = AGENT_SYSTEM_PROMPT,
     on_step: StepCallback | None = None,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> AgentRunResult:
     """执行 ReAct 循环：模型请求工具 → 本地执行 → 结果回填 → 直到模型给出最终回答。
 
     ``on_step`` 只上报真实发生的模型调用与工具执行，便于前端轮询展示；
+    ``cancel_check`` 在步骤之间协作式检查停止标志，不保证中断在途模型请求。
     不改变既有返回值与异常语义。
     """
     messages: list[dict[str, object]] = [
@@ -274,9 +281,13 @@ async def run_agent(
     executed: list[ToolCallInfo] = []
 
     for _ in range(max_steps):
+        if cancel_check is not None and cancel_check():
+            raise AgentCancelled("用户已停止本次查询")
         _emit_step(on_step, STEP_ANALYZING, None)
         response = await llm.respond(messages, tool_specs)
         if response.tool_calls:
+            if cancel_check is not None and cancel_check():
+                raise AgentCancelled("用户已停止本次查询")
             prepared: list[tuple[ToolCallSpec, str]] = []
             assistant_tool_calls: list[dict[str, object]] = []
             for index, call in enumerate(response.tool_calls, start=1):
@@ -302,6 +313,8 @@ async def run_agent(
                 }
             )
             for call, call_id in prepared:
+                if cancel_check is not None and cancel_check():
+                    raise AgentCancelled("用户已停止本次查询")
                 _emit_step(on_step, STEP_TOOL_START, call.name)
                 tool = tool_by_name.get(call.name)
                 if tool is None:

@@ -6,17 +6,26 @@ from sqlalchemy.orm import Session
 
 from app.agent.budget import get_tyc_usage
 from app.agent.engine import AgentConfigurationError, AgentError, get_agent_llm
-from app.agent.models import AgentSession, SourceOnboardingDraft
+from app.agent.models import AgentRun, AgentRunStep, AgentSession, SourceOnboardingDraft
 from app.agent.schemas import (
     AgentRunStepsRead,
+    AgentSessionListResponse,
+    AgentSessionRead,
     AgentStatusRead,
+    AgentStepRead,
     ChatRequest,
     ChatResponse,
     SourceOnboardingDraftBoxItem,
     SourceOnboardingDraftBoxResponse,
 )
-from app.agent.service import AgentSessionAccessError, chat, chat_source_onboarding
-from app.agent.turn_tracker import get_run
+from app.agent.service import (
+    AgentSessionAccessError,
+    chat,
+    chat_source_onboarding,
+    get_risk_session,
+    list_risk_sessions,
+)
+from app.agent.turn_tracker import cancel_run, get_run
 from app.auth.models import User
 from app.auth.security import (
     PERM_RISK_QUERY_USE,
@@ -69,16 +78,93 @@ async def chat_endpoint(
 
 
 @router.get("/chat/steps/{run_token}", response_model=AgentRunStepsRead)
-async def chat_run_steps(run_token: str, user: RiskQueryUser) -> AgentRunStepsRead:
-    """查询某次运行的增量步骤；未知 token 或非本人运行时返回 unknown。
+async def chat_run_steps(
+    run_token: str,
+    session: SessionDependency,
+    user: RiskQueryUser,
+) -> AgentRunStepsRead:
+    """查询某次运行的增量步骤；内存优先，结束后回落到持久化记录。
 
-    纯进程内内存读取，声明为 async 以始终停留在事件循环线程，与写入端共享
-    「单事件循环、普通 dict、无需锁」的并发前提。
+    内存快照必须在事件循环线程读取；DB 回落只在快照过期或进程重启后发生。
     """
     snapshot = get_run(run_token, user.id)
-    if snapshot is None:
+    if snapshot is not None:
+        return snapshot
+    run = session.scalar(
+        select(AgentRun).where(
+            AgentRun.run_token == run_token,
+            AgentRun.owner_user_id == user.id,
+        )
+    )
+    if run is None:
         return AgentRunStepsRead(run_token=run_token, status="unknown", steps=[])
-    return snapshot
+    steps = list(
+        session.scalars(
+            select(AgentRunStep)
+            .where(AgentRunStep.run_id == run.id)
+            .order_by(AgentRunStep.index)
+        )
+    )
+    return AgentRunStepsRead(
+        run_token=run_token,
+        status=run.status,
+        steps=[
+            AgentStepRead(
+                index=step.index,
+                kind=step.kind,
+                tool=step.tool,
+                detail=step.detail,
+            )
+            for step in steps
+        ],
+    )
+
+
+@router.post(
+    "/chat/runs/{run_token}/cancel",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def cancel_chat_run(
+    run_token: str,
+    user: RiskQueryUser,
+    _csrf: CsrfGuard,
+) -> dict[str, str]:
+    """请求停止一次在途运行；仅本人可取消，已结束/未知返回 404。"""
+    if not cancel_run(run_token, user.id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="运行不存在、已结束或无权停止",
+        )
+    return {"status": "cancelling"}
+
+
+@router.get("/agent/sessions", response_model=AgentSessionListResponse)
+def list_agent_sessions(
+    session: SessionDependency,
+    user: RiskQueryUser,
+    limit: int = 50,
+) -> AgentSessionListResponse:
+    """列出当前用户的风险查询会话，按最近消息时间倒序。"""
+    bounded = min(max(limit, 1), 100)
+    return AgentSessionListResponse(
+        items=list_risk_sessions(session, owner_user_id=user.id, limit=bounded)
+    )
+
+
+@router.get("/agent/sessions/{session_id}", response_model=AgentSessionRead)
+def get_agent_session(
+    session_id: int,
+    session: SessionDependency,
+    user: RiskQueryUser,
+) -> AgentSessionRead:
+    """读取本人的风险查询会话与全部消息。"""
+    try:
+        return get_risk_session(session, session_id=session_id, owner_user_id=user.id)
+    except AgentSessionAccessError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
 
 
 @source_agent_router.post("/source-agent/chat", response_model=ChatResponse)

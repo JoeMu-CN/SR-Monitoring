@@ -1,27 +1,51 @@
 """两类 Agent 的独立会话编排。"""
 
 import json
+import logging
 import re
 from datetime import UTC, datetime
 from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.agent.engine import (
     AGENT_SYSTEM_PROMPT,
+    AgentCancelled,
     AgentError,
     AgentLLM,
     StepCallback,
     get_agent_llm,
     run_agent,
 )
-from app.agent.models import AgentMessage, AgentSession, SourceOnboardingDraft
-from app.agent.schemas import ChatResponse, SourceOnboardingDraftRead
+from app.agent.models import (
+    AgentMessage,
+    AgentRun,
+    AgentRunStep,
+    AgentSession,
+    SourceOnboardingDraft,
+)
+from app.agent.planner import AgentTaskPlan, plan_task
+from app.agent.schemas import (
+    AgentMessageRead,
+    AgentPlanRead,
+    AgentSessionListItem,
+    AgentSessionRead,
+    ChatResponse,
+    SourceOnboardingDraftRead,
+)
 from app.agent.source_skill import ONBOARDING_STEPS, STEP_QUESTIONS, build_source_onboarding_skill
 from app.agent.source_tools import build_source_onboarding_tools
 from app.agent.tools import Tool, build_tools
-from app.agent.turn_tracker import finish_run, record_step, start_run
+from app.agent.turn_tracker import (
+    finish_run,
+    get_run,
+    is_cancelled,
+    record_step,
+    start_run,
+)
+
+logger = logging.getLogger(__name__)
 
 HISTORY_WINDOW = 8
 RISK_QUERY = "risk_query"
@@ -171,6 +195,49 @@ async def _chat(
     if run_token is not None:
         start_run(run_token, owner_user_id)
         on_step = _step_recorder(run_token)
+
+    plan: AgentTaskPlan | None = None
+    effective_prompt = system_prompt
+    if agent_kind == RISK_QUERY:
+        plan = await _safe_plan(active_llm, question, history)
+        if (
+            plan is not None
+            and plan.clarification
+            and not (run_token is not None and is_cancelled(run_token))
+        ):
+            # 规划器判断缺少关键对象/时间窗：只问一个最关键的问题，不执行工具。
+            answer = _redact_sensitive_text(plan.clarification)
+            session.add(
+                AgentMessage(
+                    session_id=active_session.id,
+                    role="assistant",
+                    content=answer,
+                )
+            )
+            session.commit()
+            if run_token is not None:
+                finish_run(run_token)
+                _persist_run(
+                    session,
+                    active_session=active_session,
+                    run_token=run_token,
+                    owner_user_id=owner_user_id,
+                    status="done",
+                    error=None,
+                    plan=plan,
+                )
+            return ChatResponse(
+                session_id=active_session.id,
+                answer=answer,
+                tool_calls=[],
+                plan=_plan_read(plan),
+            )
+        if plan is not None:
+            effective_prompt = f"{system_prompt}\n\n【本轮任务计划】\n{plan.to_prompt()}"
+
+    status = "done"
+    error: str | None = None
+    cancelled = False
     try:
         result = await run_agent(
             session,
@@ -178,12 +245,47 @@ async def _chat(
             history,
             llm=active_llm,
             tools=tools,
-            system_prompt=system_prompt,
+            system_prompt=effective_prompt,
             on_step=on_step,
+            cancel_check=(lambda: is_cancelled(run_token)) if run_token else None,
         )
+    except AgentCancelled:
+        cancelled = True
+        result = None
+        status = "cancelled"
+    except Exception as exc:
+        status = "failed"
+        error = _redact_sensitive_text(str(exc)[:500])
+        raise
     finally:
         if run_token is not None:
-            finish_run(run_token)
+            finish_run(run_token, failed=(status == "failed"))
+            _persist_run(
+                session,
+                active_session=active_session,
+                run_token=run_token,
+                owner_user_id=owner_user_id,
+                status=status,
+                error=error,
+                plan=plan,
+            )
+
+    if cancelled or result is None:
+        answer = "已停止本次查询。"
+        session.add(
+            AgentMessage(
+                session_id=active_session.id,
+                role="assistant",
+                content=answer,
+            )
+        )
+        session.commit()
+        return ChatResponse(
+            session_id=active_session.id,
+            answer=answer,
+            tool_calls=[],
+            plan=_plan_read(plan),
+        )
 
     tool_records = [
         {
@@ -206,7 +308,80 @@ async def _chat(
         session_id=active_session.id,
         answer=_redact_sensitive_text(result.answer),
         tool_calls=result.tool_calls,
+        plan=_plan_read(plan),
     )
+
+
+async def _safe_plan(
+    llm: AgentLLM, question: str, history: list[dict[str, str]]
+) -> AgentTaskPlan | None:
+    """规划失败只降级为无计划，绝不阻塞主对话。"""
+    try:
+        return await plan_task(llm, question, history)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Agent 任务规划失败，降级为无计划：%s", exc)
+        return None
+
+
+def _plan_read(plan: AgentTaskPlan | None) -> AgentPlanRead | None:
+    if plan is None:
+        return None
+    return AgentPlanRead(
+        task_type=plan.task_type,
+        entities=list(plan.entities),
+        time_window=plan.time_window,
+        steps=list(plan.steps),
+        clarification=plan.clarification,
+    )
+
+
+def _persist_run(
+    session: Session,
+    *,
+    active_session: AgentSession,
+    run_token: str,
+    owner_user_id: int,
+    status: str,
+    error: str | None,
+    plan: AgentTaskPlan | None,
+) -> None:
+    """把本次运行与步骤写入数据库；失败只记日志，不影响主回答。"""
+    snapshot = get_run(run_token, owner_user_id)
+    try:
+        run = session.scalar(
+            select(AgentRun).where(AgentRun.run_token == run_token)
+        )
+        if run is None:
+            run = AgentRun(
+                run_token=run_token,
+                session_id=active_session.id,
+                owner_user_id=owner_user_id,
+            )
+            session.add(run)
+            session.flush()
+        run.status = status
+        run.task_type = plan.task_type if plan is not None else None
+        run.plan = plan.to_dict() if plan is not None else {}
+        run.error = error
+        run.finished_at = datetime.now(UTC)
+        session.execute(delete(AgentRunStep).where(AgentRunStep.run_id == run.id))
+        if snapshot is not None:
+            session.add_all(
+                [
+                    AgentRunStep(
+                        run_id=run.id,
+                        index=step.index,
+                        kind=step.kind,
+                        tool=step.tool,
+                        detail=step.detail,
+                    )
+                    for step in snapshot.steps
+                ]
+            )
+        session.commit()
+    except Exception:  # noqa: BLE001
+        session.rollback()
+        logger.exception("Agent 运行记录落库失败：token=%s", run_token)
 
 
 def _step_recorder(run_token: str) -> StepCallback:
@@ -216,6 +391,100 @@ def _step_recorder(run_token: str) -> StepCallback:
         record_step(run_token, kind, tool)
 
     return record
+
+
+def list_risk_sessions(
+    session: Session, *, owner_user_id: int, limit: int = 50
+) -> list[AgentSessionListItem]:
+    """列出当前用户的风险查询会话，按最近消息时间倒序。"""
+    message_count = (
+        select(func.count(AgentMessage.id))
+        .where(AgentMessage.session_id == AgentSession.id)
+        .scalar_subquery()
+    )
+    first_user = (
+        select(AgentMessage.content)
+        .where(
+            AgentMessage.session_id == AgentSession.id,
+            AgentMessage.role == "user",
+        )
+        .order_by(AgentMessage.id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    last_message_at = (
+        select(func.max(AgentMessage.created_at))
+        .where(AgentMessage.session_id == AgentSession.id)
+        .scalar_subquery()
+    )
+    rows = session.execute(
+        select(AgentSession, message_count, first_user, last_message_at)
+        .where(
+            AgentSession.owner_user_id == owner_user_id,
+            AgentSession.agent_kind == RISK_QUERY,
+        )
+        .order_by(
+            func.coalesce(last_message_at, AgentSession.created_at).desc(),
+            AgentSession.id.desc(),
+        )
+        .limit(limit)
+    ).all()
+    return [
+        AgentSessionListItem(
+            id=item.id,
+            title=_session_title(title),
+            agent_kind=item.agent_kind,
+            message_count=int(count or 0),
+            updated_at=last_at or item.updated_at,
+        )
+        for item, count, title, last_at in rows
+    ]
+
+
+def get_risk_session(
+    session: Session, *, session_id: int, owner_user_id: int
+) -> AgentSessionRead:
+    """读取本人的风险查询会话与全部消息；不存在或越权返回 404 语义。"""
+    active_session = session.scalar(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.owner_user_id == owner_user_id,
+            AgentSession.agent_kind == RISK_QUERY,
+        )
+    )
+    if active_session is None:
+        raise AgentSessionAccessError("会话不存在或无权访问")
+    messages = list(
+        session.scalars(
+            select(AgentMessage)
+            .where(AgentMessage.session_id == active_session.id)
+            .order_by(AgentMessage.id)
+        )
+    )
+    title = next(
+        (message.content for message in messages if message.role == "user"),
+        None,
+    )
+    return AgentSessionRead(
+        id=active_session.id,
+        title=_session_title(title),
+        agent_kind=active_session.agent_kind,
+        messages=[
+            AgentMessageRead(
+                id=message.id,
+                role=message.role,
+                content=message.content,
+                tool_calls=message.tool_calls or [],
+                created_at=message.created_at,
+            )
+            for message in messages
+        ],
+    )
+
+
+def _session_title(content: str | None) -> str:
+    text = " ".join((content or "").split())
+    return text[:80] if text else "新对话"
 
 
 def _load_or_create_session(

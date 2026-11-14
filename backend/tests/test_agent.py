@@ -21,17 +21,23 @@ from app.agent.budget import get_tyc_usage, record_tyc_usage
 from app.agent.engine import AgentError, FakeAgentLLM, LLMResponse, ToolCallSpec, run_agent
 from app.agent.models import (
     AgentMessage,
+    AgentRun,
+    AgentRunStep,
     AgentSession,
     SourceOnboardingDraft,
     TycUsageRecord,
 )
+from app.agent.planner import parse_plan
 from app.agent.service import (
     RESUME_ONBOARDING,
     RISK_QUERY,
     SOURCE_ONBOARDING,
     START_ONBOARDING,
+    AgentSessionAccessError,
     chat,
     chat_source_onboarding,
+    get_risk_session,
+    list_risk_sessions,
 )
 from app.agent.tools import (
     GetAlertDetailTool,
@@ -42,6 +48,13 @@ from app.agent.tools import (
     ReadOnlyVerifyCompanyTool,
     VerifyCompanyTool,
     build_tools,
+)
+from app.agent.turn_tracker import (
+    cancel_run,
+    finish_run,
+    get_run,
+    is_cancelled,
+    start_run,
 )
 from app.agent.tyc_gateway import (
     McpTycGateway,
@@ -57,6 +70,8 @@ from app.suppliers.models import Supplier, SupplierProduct, SupplierSite
 
 @pytest.fixture
 def clean_agent_tables(db_session: Session) -> Session:
+    db_session.execute(delete(AgentRunStep))
+    db_session.execute(delete(AgentRun))
     db_session.execute(delete(SourceOnboardingDraft))
     db_session.execute(delete(AgentMessage))
     db_session.execute(delete(AgentSession))
@@ -733,6 +748,171 @@ def test_chat_replays_tool_evidence_digest_on_next_turn(
     )
     assert "[上一轮工具证据摘要]" in history_text
     assert "query_current_alerts" in history_text
+
+
+def test_parse_plan_accepts_json_and_clamps() -> None:
+    plan = parse_plan(
+        '```json\n{"task_type":"risk_explain","entities":["甲公司","甲公司"],'
+        '"time_window":"当前","steps":["查当前提醒","查证据"],"clarification":""}\n```'
+    )
+    assert plan.task_type == "risk_explain"
+    assert plan.entities == ("甲公司",)
+    assert plan.time_window == "当前"
+    assert plan.steps == ("查当前提醒", "查证据")
+    assert plan.clarification is None
+    assert parse_plan("not json").task_type == "general_query"
+    assert parse_plan('{"task_type":"unknown"}').task_type == "general_query"
+
+
+def test_chat_returns_plan_and_persists_run(clean_agent_tables: Session) -> None:
+    class PlanThenAnswerLLM(FakeAgentLLM):
+        async def respond(
+            self,
+            messages: list[dict[str, object]],
+            tools: list[dict[str, object]],
+        ) -> LLMResponse:
+            del messages
+            if not tools:
+                return LLMResponse(
+                    content=(
+                        '{"task_type":"risk_explain","entities":["甲公司"],'
+                        '"time_window":"当前","steps":["查当前提醒","查证据"],'
+                        '"clarification":""}'
+                    )
+                )
+            return LLMResponse(content="已查询。")
+
+    response = asyncio.run(
+        chat(
+            clean_agent_tables,
+            "为什么甲公司是 P1？",
+            llm=PlanThenAnswerLLM(),
+            owner_user_id=1,
+            run_token="run-plan-1",
+        )
+    )
+    assert response.plan is not None
+    assert response.plan.task_type == "risk_explain"
+    assert response.plan.steps == ["查当前提醒", "查证据"]
+    run = clean_agent_tables.scalar(
+        select(AgentRun).where(AgentRun.run_token == "run-plan-1")
+    )
+    assert run is not None
+    assert run.status == "done"
+    assert run.task_type == "risk_explain"
+    assert run.plan["steps"] == ["查当前提醒", "查证据"]
+    assert len(run.steps) >= 1
+
+
+def test_chat_clarification_returns_question_without_tools(
+    clean_agent_tables: Session,
+) -> None:
+    class ClarifyLLM(FakeAgentLLM):
+        async def respond(
+            self,
+            messages: list[dict[str, object]],
+            tools: list[dict[str, object]],
+        ) -> LLMResponse:
+            del messages
+            if tools:
+                raise AssertionError("澄清轮不应加载工具调用")
+            return LLMResponse(
+                content=(
+                    '{"task_type":"general_query","entities":[],"time_window":"",'
+                    '"steps":[],"clarification":"请补充供应商名称？"}'
+                )
+            )
+
+    response = asyncio.run(
+        chat(
+            clean_agent_tables,
+            "帮我看看风险",
+            llm=ClarifyLLM(),
+            owner_user_id=1,
+        )
+    )
+    assert response.answer == "请补充供应商名称？"
+    assert response.tool_calls == []
+    assert response.plan is not None
+    assert response.plan.clarification == "请补充供应商名称？"
+
+
+def test_session_list_and_read_are_owner_scoped(clean_agent_tables: Session) -> None:
+    response = asyncio.run(
+        chat(clean_agent_tables, "第一问", llm=FakeAgentLLM(), owner_user_id=1)
+    )
+    items = list_risk_sessions(clean_agent_tables, owner_user_id=1)
+    item = next(item for item in items if item.id == response.session_id)
+    assert item.title == "第一问"
+    assert item.message_count == 2
+    detail = get_risk_session(
+        clean_agent_tables, session_id=response.session_id, owner_user_id=1
+    )
+    assert [message.role for message in detail.messages] == ["user", "assistant"]
+    with pytest.raises(AgentSessionAccessError):
+        get_risk_session(
+            clean_agent_tables, session_id=response.session_id, owner_user_id=2
+        )
+
+
+def test_cancel_run_is_owner_scoped_and_collaborative() -> None:
+    start_run("run-cancel-unit", 1)
+    assert cancel_run("run-cancel-unit", 2) is False
+    assert is_cancelled("run-cancel-unit") is False
+    assert cancel_run("run-cancel-unit", 1) is True
+    assert is_cancelled("run-cancel-unit") is True
+    snapshot = get_run("run-cancel-unit", 1)
+    assert snapshot is not None and snapshot.status == "cancelled"
+    finish_run("run-cancel-unit")
+    assert cancel_run("run-cancel-unit", 1) is False
+
+
+def test_chat_steps_falls_back_to_persisted_run(
+    client: TestClient, clean_agent_tables: Session
+) -> None:
+    me = client.get("/api/v1/auth/me").json()
+    owner_id = int(me["user"]["id"])
+    asyncio.run(
+        chat(
+            clean_agent_tables,
+            "今天有什么风险？",
+            llm=FakeAgentLLM(),
+            owner_user_id=owner_id,
+            run_token="run-db-fallback",
+        )
+    )
+    import app.agent.turn_tracker as tracker
+
+    tracker._RUNS.clear()
+    response = client.get("/api/v1/chat/steps/run-db-fallback")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "done"
+    assert any(step["kind"] == "tool_start" for step in body["steps"])
+    stored = clean_agent_tables.scalar(
+        select(AgentRun).where(AgentRun.run_token == "run-db-fallback")
+    )
+    assert stored is not None and stored.steps
+
+
+def test_agent_session_endpoints_list_and_read(
+    client: TestClient, clean_agent_tables: Session, monkeypatch: MonkeyPatch
+) -> None:
+    import app.agent.service as agent_service
+
+    monkeypatch.setattr(agent_service, "get_agent_llm", lambda: FakeAgentLLM())
+    created = client.post("/api/v1/chat", json={"question": "今天有什么风险？"})
+    assert created.status_code == 200
+    session_id = created.json()["session_id"]
+    listing = client.get("/api/v1/agent/sessions")
+    assert listing.status_code == 200
+    assert any(item["id"] == session_id for item in listing.json()["items"])
+    detail = client.get(f"/api/v1/agent/sessions/{session_id}")
+    assert detail.status_code == 200
+    assert [message["role"] for message in detail.json()["messages"]] == [
+        "user",
+        "assistant",
+    ]
 
 
 def test_query_alerts_tool_returns_empty(clean_agent_tables: Session) -> None:

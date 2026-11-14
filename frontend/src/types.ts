@@ -230,6 +230,7 @@ export interface ChatMessage {
   timestamp: string;
   content: string;
   toolCalls?: ToolCall[];
+  plan?: import('./api').AgentPlanRead | null;
   data?: {
     riskCards?: RiskItem[];
     supplierCards?: Supplier[];

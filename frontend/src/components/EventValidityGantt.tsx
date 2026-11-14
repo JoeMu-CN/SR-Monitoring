@@ -2,16 +2,29 @@ import {useMemo, useState} from 'react';
 import type {RiskItem} from '../types';
 
 const HOUR_MS = 60 * 60 * 1000;
-/** 轴两端各留 5% 余量；跨度很短时至少留 1 小时，避免单点事件贴在轴边上。 */
-const AXIS_PADDING_RATIO = 0.05;
-const MIN_AXIS_PADDING_MS = HOUR_MS;
-/** 只有一个时间点的事件也要有可点击、可看见的宽度。 */
-const MIN_BAR_WIDTH_PERCENT = 1.2;
-/** 全量模式下时间轴的最小宽度：窄屏横向滚动而不是压扁时间。 */
+const DAY_MS = 24 * HOUR_MS;
+/** 全量模式下甘特图内层容器的最小总宽度：短跨度右侧留白，不拉伸日期列。 */
 const FULL_MIN_WIDTH = 560;
+/** 索引列在桌面端的固定宽度，用于约束内层最小宽度（移动端为 150px）。 */
+export const INDEX_COLUMN_WIDTH = 180;
+const ROW_HEIGHT_PX = 28;
+const HEADER_HEIGHT_PX = 32;
+const TOOLTIP_ESTIMATED_HEIGHT_PX = 76;
+/** 抽稀后末日标签与上一个标签的最小像素间距，低于它视为文字会重叠。 */
+const LABEL_MIN_GAP_PX = 24;
 
 const pad2 = (value: number) => String(value).padStart(2, '0');
 const round = (value: number) => Math.round(value * 1000) / 1000;
+
+/** 本地自然日序号：用 UTC 编码年月日，避免夏令时导致的跨天误差。 */
+const dayStamp = (value: Date): number => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
+const startOfDay = (value: Date): Date => new Date(value.getFullYear(), value.getMonth(), value.getDate());
+const addDays = (value: Date, days: number): Date => {
+  const next = new Date(value);
+  next.setDate(next.getDate() + days);
+  return next;
+};
+const dayDifference = (from: Date, to: Date): number => Math.round((dayStamp(to) - dayStamp(from)) / DAY_MS);
 
 /** 组内单个事件的展示模型，字段与后端 merged_events 解耦，缺失时一律降级。 */
 export interface GanttMember {
@@ -43,7 +56,11 @@ export interface GanttRow {
   member: GanttMember;
   leftPercent: number;
   widthPercent: number;
+  /** 条在轴上的起始日期索引（0 起），用于按固定列宽换算像素位置。 */
+  startIndex: number;
   hasRange: boolean;
+  /** 按自然日计算的跨度天数（含首尾日），无区间时为 0。 */
+  days: number;
 }
 
 export interface GanttLayout {
@@ -56,6 +73,10 @@ export interface GanttTick {
   at: Date;
   percent: number;
   label: string;
+  /** 抽稀后是否渲染 M/D 标签；该列为今天时为 true。 */
+  showLabel: boolean;
+  /** 该列是否为今天；轴内最多一列。 */
+  isToday?: boolean;
 }
 
 export type GanttGroupStatus = 'active' | 'partial' | 'expired';
@@ -87,10 +108,16 @@ export function formatGanttMoment(value: string | Date | null | undefined, withY
   return withYear ? `${date.getFullYear()}/${monthDay} ${time}` : `${monthDay} ${time}`;
 }
 
-/** 轴端点标签：一天内只给时分，跨天补上日期。 */
-export function formatGanttAxisLabel(value: Date, spanMs: number): string {
-  if (spanMs <= 24 * HOUR_MS) return `${pad2(value.getHours())}:${pad2(value.getMinutes())}`;
-  return formatGanttMoment(value);
+/** 轴端点与悬停日期的统一格式：只到天，M/D。 */
+export function formatGanttDayLabel(value: string | Date | null | undefined): string {
+  const date = parseGanttTime(value);
+  if (date === null) return '未标注';
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+/** 轴端点标签：按天粒度只给日期，不再出现小时分钟。 */
+export function formatGanttAxisLabel(value: Date, _spanMs?: number): string {
+  return formatGanttDayLabel(value);
 }
 
 /** min ~ max 区间文案；只有一端时降级为「自 …」或「至 …」，两端都没有返回 null。 */
@@ -102,13 +129,6 @@ export function formatGanttRange(start: Date | null, end: Date | null, withYear 
   if (start !== null) return `自 ${formatGanttMoment(start, withYear)}`;
   if (end !== null) return `至 ${formatGanttMoment(end, withYear)}`;
   return null;
-}
-
-/** 左栏摘要按 24 字截断，避免长摘要吃掉时间轴宽度。 */
-export function truncateGanttSummary(summary: string, maxLength = 24): string {
-  const normalized = summary.replace(/\s+/g, ' ').trim();
-  const chars = Array.from(normalized);
-  return chars.length > maxLength ? `${chars.slice(0, maxLength).join('')}…` : normalized;
 }
 
 export function displayStatus(member: GanttMember): GanttDisplayStatus {
@@ -125,8 +145,46 @@ export const GANTT_STATUS_LABEL: Record<GanttDisplayStatus, string> = {
 /* ── 布局计算 ─────────────────────────────────────────────────────────────── */
 
 /**
- * 轴范围取组内 min(开始) ~ max(截止)，两端各留 5%（至少 1 小时）。
- * 没有任何时间的成员 hasRange=false，不画条。
+ * 时间轴分档：按轴包含的自然日数决定每天列宽（像素）。
+ * 固定列宽保证同一档位内「1 天条」明显短于「3 天条」，短跨度组不再被拉伸铺满容器。
+ */
+export function dayColumnWidth(dayCount: number): number {
+  if (dayCount <= 7) return 56;
+  if (dayCount <= 14) return 40;
+  if (dayCount <= 30) return 28;
+  if (dayCount <= 90) return 16;
+  if (dayCount <= 180) return 10;
+  return 6;
+}
+
+/** 日期标签抽稀间隔：按每天列宽决定每隔几天显示一个 M/D，避免文字重叠。 */
+export function ganttLabelStep(dayWidth: number): number {
+  if (dayWidth >= 40) return 1;
+  if (dayWidth >= 28) return 2;
+  if (dayWidth >= 16) return 3;
+  if (dayWidth >= 10) return 7;
+  return 14;
+}
+
+/**
+ * 单列是否显示 M/D 标签：首日、抽稀间隔整点、今天始终显示；
+ * 末日尽量保留，但与上一个标签的像素间距不足时隐藏，避免文字重叠。
+ */
+export function shouldShowTickLabel(index: number, dayCount: number, dayWidth: number): boolean {
+  if (index === 0) return true;
+  const step = ganttLabelStep(dayWidth);
+  if (index % step === 0) return true;
+  if (index === dayCount - 1) {
+    const previousLabelIndex = index - (index % step);
+    return (index - previousLabelIndex) * dayWidth >= LABEL_MIN_GAP_PX;
+  }
+  return false;
+}
+
+/**
+ * 轴范围取组内最早日期的 00:00 到最晚日期的次日 00:00，端点落在日边界，无额外留白。
+ * 条同样按自然日对齐：开始日 00:00 起，截止日次日 00:00 止；单日事件宽度正好 1 天。
+ * 缺开始按轴起点、缺截止按轴终点；两端都缺的成员 hasRange=false，不画条。
  */
 export function buildGanttLayout(
   members: readonly GanttMember[],
@@ -139,87 +197,72 @@ export function buildGanttLayout(
     end: parseGanttTime(member.expiresAt),
   }));
 
-  const times: number[] = [];
+  let earliestDay: Date | null = null;
+  let latestDay: Date | null = null;
   for (const item of prepared) {
-    if (item.start !== null) times.push(item.start.getTime());
-    if (item.end !== null) times.push(item.end.getTime());
+    for (const value of [item.start, item.end]) {
+      if (value === null) continue;
+      const day = startOfDay(value);
+      if (earliestDay === null || dayStamp(day) < dayStamp(earliestDay)) earliestDay = day;
+      if (latestDay === null || dayStamp(day) > dayStamp(latestDay)) latestDay = day;
+    }
   }
-  if (times.length === 0) {
+
+  if (earliestDay === null || latestDay === null) {
     return {
       axisStart: null,
       axisEnd: null,
-      rows: members.map((member) => ({member, leftPercent: 0, widthPercent: 0, hasRange: false})),
+      rows: members.map((member) => ({member, leftPercent: 0, widthPercent: 0, startIndex: 0, hasRange: false, days: 0})),
     };
   }
 
-  const earliest = Math.min(...times);
-  const latest = Math.max(...times);
-  const dataSpan = latest - earliest;
-  const padding = Math.max(dataSpan * AXIS_PADDING_RATIO, MIN_AXIS_PADDING_MS);
-  let axisStartMs = earliest - padding;
-  let axisEndMs = latest + padding;
-  // 单一时间点（开始=截止）时保证轴至少有一小时。
-  if (axisEndMs - axisStartMs < HOUR_MS) {
-    const middle = (axisStartMs + axisEndMs) / 2;
-    axisStartMs = middle - HOUR_MS / 2;
-    axisEndMs = middle + HOUR_MS / 2;
-  }
+  const axisStart = earliestDay;
+  const axisEnd = addDays(latestDay, 1);
+  const dayCount = Math.max(1, dayDifference(axisStart, axisEnd));
 
-  const total = axisEndMs - axisStartMs;
   const rows = prepared.map(({member, start, end}) => {
     if (start === null && end === null) {
-      return {member, leftPercent: 0, widthPercent: 0, hasRange: false};
+      return {member, leftPercent: 0, widthPercent: 0, startIndex: 0, hasRange: false, days: 0};
     }
-    // 缺开始按轴起点算，缺截止按轴终点算（未知边界不画到轴外）。
-    const startMs = start !== null ? start.getTime() : axisStartMs;
-    const endMs = end !== null ? end.getTime() : axisEndMs;
-    const left = Math.min(Math.max(((startMs - axisStartMs) / total) * 100, 0), 100);
-    const width = Math.min(Math.max(((endMs - startMs) / total) * 100, MIN_BAR_WIDTH_PERCENT), 100 - left);
+    const rawStartIndex = start !== null ? dayDifference(axisStart, startOfDay(start)) : 0;
+    const rawEndIndex = end !== null ? dayDifference(axisStart, startOfDay(end)) + 1 : dayCount;
+    const startIndex = Math.min(Math.max(rawStartIndex, 0), dayCount - 1);
+    const endIndex = Math.min(Math.max(rawEndIndex, startIndex + 1), dayCount);
+    const days = Math.max(1, endIndex - startIndex);
     return {
       member,
-      leftPercent: round(left),
-      widthPercent: round(Math.max(width, 0)),
+      leftPercent: round((startIndex / dayCount) * 100),
+      widthPercent: round((days / dayCount) * 100),
+      startIndex,
       hasRange: true,
+      days,
     };
   });
 
-  return {axisStart: new Date(axisStartMs), axisEnd: new Date(axisEndMs), rows};
+  return {axisStart, axisEnd, rows};
 }
 
-/** 刻度按跨度分档：≤24h 用 3/6 小时，≤7d 用天，更长用日期步进。 */
-export function buildGanttTicks(axisStart: Date, axisEnd: Date): GanttTick[] {
-  const total = axisEnd.getTime() - axisStart.getTime();
-  if (total <= 0) return [];
-  const spanHours = total / HOUR_MS;
+/**
+ * 顶部刻度：每天一格，标签 M/D 按列宽抽稀；传入 now 时标出今天所在列。
+ * 今天列不参与抽稀，始终带标签。
+ */
+export function buildGanttTicks(axisStart: Date, axisEnd: Date, now?: Date): GanttTick[] {
+  const dayCount = dayDifference(startOfDay(axisStart), startOfDay(axisEnd));
+  if (dayCount <= 0) return [];
+  const todayStamp = now ? dayStamp(startOfDay(now)) : null;
+  const dayWidth = dayColumnWidth(dayCount);
   const ticks: GanttTick[] = [];
 
-  const push = (date: Date) => {
+  for (let index = 0; index < dayCount; index += 1) {
+    const at = addDays(startOfDay(axisStart), index);
+    const isToday = todayStamp !== null && dayStamp(at) === todayStamp;
     ticks.push({
-      at: date,
-      percent: round(((date.getTime() - axisStart.getTime()) / total) * 100),
-      label: spanHours <= 24
-        ? `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
-        : `${date.getMonth() + 1}/${date.getDate()}`,
+      at,
+      percent: round((index / dayCount) * 100),
+      label: `${at.getMonth() + 1}/${at.getDate()}`,
+      showLabel: isToday || shouldShowTickLabel(index, dayCount, dayWidth),
+      ...(isToday ? {isToday: true} : {}),
     });
-  };
-
-  if (spanHours <= 24) {
-    const stepHours = spanHours <= 12 ? 3 : 6;
-    const cursor = new Date(axisStart);
-    cursor.setMinutes(0, 0, 0);
-    cursor.setHours(Math.ceil(cursor.getHours() / stepHours) * stepHours);
-    while (cursor.getTime() <= axisEnd.getTime() && ticks.length < 12) {
-      if (cursor.getTime() >= axisStart.getTime()) push(new Date(cursor));
-      cursor.setHours(cursor.getHours() + stepHours);
-    }
-    return ticks;
-  }
-
-  const stepDays = spanHours <= 24 * 7 ? 1 : Math.max(1, Math.ceil(spanHours / 24 / 6));
-  const cursor = new Date(axisStart.getFullYear(), axisStart.getMonth(), axisStart.getDate() + 1);
-  while (cursor.getTime() <= axisEnd.getTime() && ticks.length < 10) {
-    push(new Date(cursor));
-    cursor.setDate(cursor.getDate() + stepDays);
   }
   return ticks;
 }
@@ -391,16 +434,22 @@ const TONE_CLASS: Record<GanttDisplayStatus, string> = {
   superseded: 'border border-dashed border-amber-500 bg-amber-500/30',
 };
 
-const LEGEND: ReadonlyArray<{status: GanttDisplayStatus; className: string}> = [
-  {status: 'current', className: 'bg-[#185fa5]'},
-  {status: 'expired', className: 'bg-slate-400 dark:bg-slate-600'},
-  {status: 'superseded', className: 'border border-dashed border-amber-500 bg-amber-500/30'},
-];
+/** 跨度标签落在条内时的文字颜色：深色条用白字，琥珀虚线用深色字。 */
+const TONE_TEXT_CLASS: Record<GanttDisplayStatus, string> = {
+  current: 'text-white',
+  expired: 'text-white',
+  superseded: 'text-amber-900 dark:text-amber-100',
+};
 
 const rowKey = (member: GanttMember, index: number) => `${member.alertId}-${member.eventId}-${index}`;
 
-const barLabel = (member: GanttMember): string => (
-  `${member.summary}；信源：${member.sourceTitle}；有效期：${formatGanttMoment(member.startAt)} 至 ${formatGanttMoment(member.expiresAt)}；状态：${GANTT_STATUS_LABEL[displayStatus(member)]}`
+/** 条与索引列的读屏文案：序号、信源、起止日与状态；摘要交给 tooltip。 */
+const barLabel = (member: GanttMember, index: number): string => (
+  `#${index + 1} ${member.sourceTitle}；开始 ${formatGanttDayLabel(member.startAt)}；截止 ${formatGanttDayLabel(member.expiresAt)}；状态：${GANTT_STATUS_LABEL[displayStatus(member)]}`
+);
+
+const dayRangeLabel = (member: GanttMember): string => (
+  `${formatGanttDayLabel(member.startAt)} – ${formatGanttDayLabel(member.expiresAt)}`
 );
 
 export const EventValidityGantt = ({members, variant = 'full', now, onSelectEvent}: EventValidityGanttProps) => {
@@ -440,21 +489,20 @@ const nowPosition = (axisStart: Date, axisEnd: Date, now: Date): number | null =
   return round(((now.getTime() - axisStart.getTime()) / total) * 100);
 };
 
-const Bar = ({row, variant, onSelectEvent, onActivate}: {
+const Bar = ({row, index, variant, dayWidth, onSelectEvent}: {
   row: GanttRow;
+  index: number;
   variant: GanttVariant;
+  /** full 模式下的每天列宽；传入时用像素定位，保证 3 天条正好是 1 天的 3 倍。 */
+  dayWidth?: number;
   onSelectEvent?: (eventId: number) => void;
-  onActivate?: (member: GanttMember | null) => void;
 }) => {
-  const label = barLabel(row.member);
-  const inner = (
-    <span className={`block w-full ${variant === 'mini' ? 'h-1' : 'h-2.5'} rounded-full ${TONE_CLASS[displayStatus(row.member)]}`} />
-  );
-  const position = {
-    left: `${row.leftPercent}%`,
-    width: `${row.widthPercent}%`,
-  };
-  const shellClass = 'absolute inset-y-0 flex items-center rounded-full transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#185fa5]';
+  const label = barLabel(row.member, index);
+  const key = rowKey(row.member, index);
+  const position = dayWidth === undefined
+    ? {left: `${row.leftPercent}%`, width: `${row.widthPercent}%`}
+    : {left: `${row.startIndex * dayWidth}px`, width: `${row.days * dayWidth}px`};
+  const shellClass = `group absolute top-1/2 z-10 flex ${variant === 'mini' ? 'h-2.5' : 'h-6'} -translate-y-1/2 items-center rounded-full transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#185fa5]`;
 
   return (
     <button
@@ -468,14 +516,57 @@ const Bar = ({row, variant, onSelectEvent, onActivate}: {
         event.stopPropagation();
         onSelectEvent?.(row.member.eventId);
       }}
-      onMouseEnter={() => onActivate?.(row.member)}
-      onMouseLeave={() => onActivate?.(null)}
-      onFocus={() => onActivate?.(row.member)}
-      onBlur={() => onActivate?.(null)}
     >
-      {inner}
+      <span
+        aria-hidden
+        className={`block w-full rounded-full transition group-hover:brightness-110 ${variant === 'mini' ? 'h-1' : 'h-2.5'} ${TONE_CLASS[displayStatus(row.member)]}`}
+      />
     </button>
   );
+};
+
+/** 跨度天数贴在条右侧；靠近轴末端时向左翻转，条占满全宽时落在条内。 */
+const SpanLabel = ({row}: {row: GanttRow}) => {
+  const status = displayStatus(row.member);
+  const rightPercent = row.leftPercent + row.widthPercent;
+  const text = `${Math.max(1, row.days)} 天`;
+  const base = 'pointer-events-none absolute top-1/2 z-10 whitespace-nowrap font-mono text-[10px] leading-none';
+  const outside = `${base} -translate-y-1/2 text-slate-400 dark:text-slate-500`;
+
+  if (rightPercent <= 88) {
+    return (
+      <span
+        data-testid="gantt-span"
+        className={outside}
+        style={{left: `calc(${rightPercent}% + 0.375rem)`}}
+      >
+        {text}
+      </span>
+    );
+  }
+  if (row.leftPercent >= 10) {
+    return (
+      <span
+        data-testid="gantt-span"
+        className={outside}
+        style={{right: `calc(${100 - row.leftPercent}% + 0.375rem)`}}
+      >
+        {text}
+      </span>
+    );
+  }
+  if (row.widthPercent >= 20) {
+    return (
+      <span
+        data-testid="gantt-span"
+        className={`${base} ${TONE_TEXT_CLASS[status]}`}
+        style={{left: `calc(${rightPercent}% - 0.375rem)`, transform: 'translate(-100%, -50%)'}}
+      >
+        {text}
+      </span>
+    );
+  }
+  return null;
 };
 
 const MiniTimeline = ({axisStart, axisEnd, rows, now, onSelectEvent}: TimelineProps) => {
@@ -489,7 +580,7 @@ const MiniTimeline = ({axisStart, axisEnd, rows, now, onSelectEvent}: TimelinePr
           <div key={rowKey(row.member, index)} className="relative h-2.5">
             <span aria-hidden className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-slate-100 dark:bg-slate-800/80" />
             {row.hasRange && (
-              <Bar row={row} variant="mini" onSelectEvent={onSelectEvent} />
+              <Bar row={row} index={index} variant="mini" onSelectEvent={onSelectEvent} />
             )}
           </div>
         ))}
@@ -520,118 +611,142 @@ const MiniTimeline = ({axisStart, axisEnd, rows, now, onSelectEvent}: TimelinePr
 };
 
 const FullTimeline = ({axisStart, axisEnd, rows, now, onSelectEvent}: TimelineProps) => {
+  const ticks = useMemo(() => buildGanttTicks(axisStart, axisEnd, now), [axisStart, axisEnd, now]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const ticks = useMemo(() => buildGanttTicks(axisStart, axisEnd), [axisStart, axisEnd]);
-  const nowPercent = nowPosition(axisStart, axisEnd, now);
   const activeIndex = rows.findIndex((row, index) => rowKey(row.member, index) === activeKey);
-  const activeMember = activeIndex >= 0 ? rows[activeIndex].member : null;
+  const activeRow = activeIndex >= 0 ? rows[activeIndex] : null;
+  const todayTick = ticks.find((tick) => tick.isToday) ?? null;
+  const dayCount = ticks.length;
+  const columnWidthPercent = dayCount > 0 ? 100 / dayCount : 0;
+  // 每天固定像素宽度：同一档位内 1 天条与 3 天条严格成比例，不再随容器拉伸。
+  const dayWidth = dayColumnWidth(dayCount);
+  const timelineWidth = dayCount * dayWidth;
+  // 外层最小宽度只用于窄屏横向滚动，不参与日期列宽计算。
+  const minWidth = Math.max(FULL_MIN_WIDTH, INDEX_COLUMN_WIDTH + timelineWidth);
+  const tooltipTop = Math.max(
+    4,
+    HEADER_HEIGHT_PX + activeIndex * ROW_HEIGHT_PX + ROW_HEIGHT_PX / 2 - 8 - TOOLTIP_ESTIMATED_HEIGHT_PX,
+  );
+  const tooltipStyle = activeRow === null ? undefined : {top: tooltipTop};
 
   return (
-    <div role="group" aria-label="事件有效期甘特图" className="w-full">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <ul className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500 dark:text-slate-400">
-          {LEGEND.map((entry) => (
-            <li key={entry.status} className="flex items-center gap-1">
-              <span aria-hidden className={`inline-block h-2 w-3 rounded-full ${entry.className}`} />
-              {GANTT_STATUS_LABEL[entry.status]}
-            </li>
-          ))}
-          <li className="flex items-center gap-1">
-            <span aria-hidden className="inline-block h-3 w-px border-l border-dashed border-red-500" />
-            今天
-          </li>
-        </ul>
-        {nowPercent === null && (
-          <span className="text-[10px] font-semibold text-red-600 dark:text-red-400">今天在范围外</span>
-        )}
-      </div>
-
-      <div className="mt-2 overflow-x-auto pb-1">
-        <div className="min-w-[560px]" style={{minWidth: FULL_MIN_WIDTH}}>
-          <div className="flex gap-3">
-            <div className="w-[9.5rem] shrink-0" aria-hidden />
-            <div className="relative min-w-0 flex-1">
-              <div className="relative h-6">
-                {ticks.map((tick) => (
-                  <span
-                    key={tick.at.getTime()}
-                    className="absolute top-0 -translate-x-1/2 whitespace-nowrap font-mono text-[10px] text-slate-400 dark:text-slate-500"
-                    style={{left: `${tick.percent}%`}}
-                  >
-                    {tick.label}
+    <div role="group" aria-label="事件有效期甘特图" className="relative w-full">
+      <div className="overflow-x-auto pb-1">
+        {/* 内层宽度 = 索引列 + 时间轴；短跨度右侧留白，不压缩或拉伸日期列。 */}
+        <div className="flex w-max" style={{minWidth}}>
+          {/* 左侧索引列：固定宽度、横向滚动时 sticky，点击与条一致。 */}
+          <div className="sticky left-0 z-20 w-[150px] shrink-0 border-r border-slate-200/80 bg-white dark:border-slate-700/60 dark:bg-slate-800 sm:w-[180px]">
+            <div aria-hidden className="h-8 border-b border-slate-200/80 dark:border-slate-700/60" />
+            {rows.map((row, index) => (
+              <div key={rowKey(row.member, index)} className="h-7 border-b border-slate-100/70 dark:border-slate-800/60">
+                <button
+                  type="button"
+                  data-testid="gantt-index"
+                  aria-label={`#${index + 1} ${row.member.sourceTitle}`}
+                  title={row.member.sourceTitle}
+                  onClick={() => onSelectEvent?.(row.member.eventId)}
+                  onMouseEnter={() => setActiveKey(rowKey(row.member, index))}
+                  onMouseLeave={() => setActiveKey(null)}
+                  onFocus={() => setActiveKey(rowKey(row.member, index))}
+                  onBlur={() => setActiveKey(null)}
+                  className="flex h-full w-full items-center gap-1.5 pr-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#185fa5]"
+                >
+                  <span aria-hidden className="w-6 shrink-0 text-right font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                    #{index + 1}
                   </span>
-                ))}
+                  <span className="line-clamp-1 min-w-0 text-[12px] font-medium text-slate-700 dark:text-slate-200">
+                    {row.member.sourceTitle}
+                  </span>
+                </button>
               </div>
-            </div>
+            ))}
           </div>
 
-          <div className="flex gap-3">
-            <ul className="w-[9.5rem] shrink-0">
-              {rows.map((row, index) => (
-                <li key={rowKey(row.member, index)} className="flex h-7 items-center">
-                  <div className="min-w-0">
-                    <p className="truncate font-mono text-[10px] text-slate-400 dark:text-slate-500" title={row.member.sourceTitle}>
-                      {row.member.sourceTitle}
-                    </p>
-                    <p className="truncate text-[12px] font-medium text-slate-700 dark:text-slate-200" title={row.member.summary}>
-                      {truncateGanttSummary(row.member.summary)}
-                    </p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-
-            <div className="relative min-w-0 flex-1">
-              {ticks.map((tick) => (
-                <span
-                  key={`grid-${tick.at.getTime()}`}
-                  aria-hidden
-                  className="absolute inset-y-0 border-l border-dashed border-slate-200/80 dark:border-slate-700/60"
-                  style={{left: `${tick.percent}%`}}
+          {/* 时间轴：宽度由分档列宽决定，每列固定像素、严格等宽。 */}
+          <div
+            data-testid="gantt-timeline"
+            className="relative shrink-0"
+            style={{width: `${timelineWidth}px`}}
+          >
+            <div aria-hidden className="pointer-events-none absolute inset-0 z-0 flex">
+              {ticks.map((tick, index) => (
+                <div
+                  key={tick.at.getTime()}
+                  data-testid="gantt-day-column"
+                  className={`h-full shrink-0 ${index % 2 === 0 ? 'bg-slate-50/60 dark:bg-slate-800/30' : ''} ${index > 0 ? 'border-l border-slate-200/60 dark:border-slate-700/50' : ''}`}
+                  style={{width: `${dayWidth}px`}}
                 />
               ))}
-              {nowPercent !== null && (
-                <span
-                  data-testid="gantt-today-line"
-                  aria-hidden
-                  className="pointer-events-none absolute inset-y-0 border-l border-dashed border-red-500/80"
-                  style={{left: `${nowPercent}%`}}
-                />
-              )}
-              <ul>
-                {rows.map((row, index) => (
-                  <li key={rowKey(row.member, index)} className="relative h-7">
-                    <span aria-hidden className="absolute inset-x-0 top-1/2 h-2.5 -translate-y-1/2 rounded-full bg-slate-100/80 dark:bg-slate-800/60" />
-                    {row.hasRange && (
-                      <Bar
-                        row={row}
-                        variant="full"
-                        onSelectEvent={onSelectEvent}
-                        onActivate={(member) => setActiveKey(member === null ? null : rowKey(member, index))}
-                      />
-                    )}
-                  </li>
-                ))}
-              </ul>
             </div>
+
+            {todayTick !== null && (
+              <div
+                aria-hidden
+                data-testid="gantt-today-column"
+                className="pointer-events-none absolute bottom-0 top-0 z-0 bg-red-500/5 dark:bg-red-400/5"
+                style={{left: `${todayTick.percent}%`, width: `${columnWidthPercent}%`}}
+              />
+            )}
+
+            <div className="sticky top-0 z-10 h-8 border-b border-slate-200/80 bg-white/95 backdrop-blur-sm dark:border-slate-700/60 dark:bg-slate-800/95">
+              {ticks.map((tick, index) => (
+                <div
+                  key={tick.at.getTime()}
+                  className={`absolute inset-y-0 flex flex-col justify-center gap-0.5 ${dayWidth < 40 && index === 0 ? 'items-start' : dayWidth < 40 && index === dayCount - 1 ? 'items-end' : 'items-center'} ${index > 0 ? 'border-l border-slate-200/60 dark:border-slate-700/50' : ''} ${tick.isToday === true ? 'bg-red-500/5' : ''}`}
+                  style={{left: `${tick.percent}%`, width: `${columnWidthPercent}%`}}
+                >
+                  {tick.isToday === true && (
+                    <span className="rounded-sm bg-red-500/10 px-1 text-[9px] font-semibold leading-none text-red-600 dark:text-red-400">今天</span>
+                  )}
+                  {tick.showLabel && (
+                    <span className={`whitespace-nowrap font-mono text-[10px] leading-none ${tick.isToday === true ? 'text-red-600 dark:text-red-400' : 'text-slate-400 dark:text-slate-500'}`}>
+                      {tick.label}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {rows.map((row, index) => (
+              <div key={rowKey(row.member, index)} className="relative h-7 border-b border-slate-100/70 dark:border-slate-800/60">
+                <span aria-hidden className="absolute inset-x-0 top-1/2 h-2.5 -translate-y-1/2 rounded-full bg-slate-100/70 dark:bg-slate-800/50" />
+                {row.hasRange && (
+                  <Bar row={row} index={index} variant="full" dayWidth={dayWidth} onSelectEvent={onSelectEvent} />
+                )}
+                {row.hasRange && <SpanLabel row={row} />}
+              </div>
+            ))}
+
+            {todayTick !== null && (
+              <span
+                aria-hidden
+                data-testid="gantt-today-line"
+                className="pointer-events-none absolute bottom-0 top-0 z-[5] border-l border-red-500/80"
+                style={{left: `${todayTick.percent}%`}}
+              />
+            )}
+
           </div>
         </div>
       </div>
-
-      {activeMember !== null && (
+      {/* tooltip 锚定左侧索引行，悬停/聚焦索引时出现；放在滚动容器外，避免被横向裁切。 */}
+      {activeRow !== null && tooltipStyle !== undefined && (
         <div
-          className="mt-2 rounded-xl border border-slate-200/70 bg-slate-50/70 px-3 py-2 text-[11px] dark:border-slate-800 dark:bg-slate-900/50"
-          data-testid="gantt-detail"
+          role="tooltip"
+          data-testid="gantt-tooltip"
+          className="pointer-events-none absolute left-[154px] top-0 z-40 w-48 rounded-xl border border-slate-200/80 bg-white/95 p-2 text-left shadow-lg backdrop-blur-sm sm:left-[184px] dark:border-slate-700/70 dark:bg-slate-800/95"
+          style={tooltipStyle}
         >
-          <p className="font-semibold leading-relaxed text-slate-700 dark:text-slate-200">{activeMember.summary}</p>
-          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-500 dark:text-slate-400">
-            <span className="font-mono">{activeMember.sourceTitle}</span>
+          <p className="line-clamp-2 text-[11px] font-semibold leading-snug text-slate-700 dark:text-slate-100">
+            {activeRow.member.summary}
+          </p>
+          <p className="mt-1 truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+            {activeRow.member.sourceTitle}
+          </p>
+          <p className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+            <span className="font-mono">{dayRangeLabel(activeRow.member)}</span>
             <span aria-hidden>·</span>
-            <span>{GANTT_STATUS_LABEL[displayStatus(activeMember)]}</span>
-            <span aria-hidden>·</span>
-            <span className="font-mono">
-              {formatGanttMoment(activeMember.startAt, true)} → {formatGanttMoment(activeMember.expiresAt, true)}
-            </span>
+            <span>{GANTT_STATUS_LABEL[displayStatus(activeRow.member)]}</span>
           </p>
         </div>
       )}

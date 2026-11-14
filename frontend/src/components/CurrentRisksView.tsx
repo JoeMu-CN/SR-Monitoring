@@ -1,7 +1,7 @@
 import {useMemo, useState} from 'react';
 import {useSearchParams} from 'react-router-dom';
 import {AnimatePresence, motion} from 'motion/react';
-import {ChevronDown, ChevronRight, MapPin, RotateCcw, Search, SearchX} from 'lucide-react';
+import {ChevronDown, ChevronRight, RotateCcw, Search, SearchX} from 'lucide-react';
 import {EVENT_TYPE_LABELS, formatProcessingState, formatValidityReasonLabel, formatValidityState, type RiskAlertSummary} from '../api';
 import {riskLevelLabel} from '../riskLevels';
 import type {RiskItem} from '../types';
@@ -194,7 +194,7 @@ export const CurrentRisksView = ({riskItems, summary, expiredItems, expiredTotal
       </section>
 
       <section className="rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+        <div className="flex min-h-[20px] items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
           <span className="text-[13px] font-semibold text-slate-600 dark:text-slate-300">当前风险概览</span>
           <span className="font-mono text-[13px] font-bold text-[#185fa5]">共 {totalCurrent} 条{summary === null ? '（本页已加载）' : '（全库当前）'}</span>
         </div>
@@ -293,7 +293,31 @@ const RiskEventCard = ({item, onSelectRisk, onSelectMember}: RiskEventCardProps)
   const range = formatGanttRange(group.earliestStart, group.latestExpires);
   // 后端已给出组级状态时以服务端口径为准（服务端未部署时回退成员推导）。
   const backendStatus = normalizeGroupStatus((item as unknown as Record<string, unknown>).groupStatus);
-  const groupStatus = GROUP_STATUS_META[backendStatus ?? group.status];
+  const effectiveStatus = backendStatus ?? group.status;
+
+  // 只保留异常状态：active 与 active 的组级状态不再显示徽标。
+  // partial 优先（组内部分失效最重要），其次是撤销/替代/冲突等具体生命周期，最后才是整组失效。
+  const validityAnomaly = item.validityState && item.validityState !== 'active' && item.validityState !== 'expired'
+    ? item.validityState
+    : null;
+  const statusBadge = effectiveStatus === 'partial'
+    ? {label: GROUP_STATUS_META.partial.label, className: GROUP_STATUS_META.partial.className}
+    : validityAnomaly !== null
+      ? {
+        label: formatValidityState(validityAnomaly),
+        className: VALIDITY_BADGE_CLASS[validityAnomaly] ?? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+      }
+      : effectiveStatus === 'expired'
+        ? {label: GROUP_STATUS_META.expired.label, className: GROUP_STATUS_META.expired.className}
+        : null;
+  const reasonLabel = showValidityReason(item.validityReason) && item.validityReason
+    ? formatValidityReasonLabel(item.validityReason.code, item.validityReason.details)
+    : null;
+  const eventTypeLabel = item.eventType ? EVENT_TYPE_LABELS[item.eventType] ?? item.riskType : item.riskType;
+  // 处理状态里 analyzed 没有诊断价值，不单独占位。
+  const showProcessingBadge = Boolean(item.processingState && item.processingState !== 'analyzed');
+  // 单边区间（「至 …」「自 …」）与有效期连写，双侧区间保留空格。
+  const rangeAttachesToLabel = range !== null && (range.startsWith('至') || range.startsWith('自'));
 
   return (
     // 不用 layout 动画：高度变化交给下方 grid 行高过渡，避免 spring 回弹与过冲。
@@ -302,79 +326,81 @@ const RiskEventCard = ({item, onSelectRisk, onSelectMember}: RiskEventCardProps)
       animate={{opacity: 1, y: 0}}
       className="group/card w-full rounded-2xl border border-slate-200/80 bg-white/80 shadow-sm transition hover:border-[#185fa5]/60 hover:shadow-md dark:border-slate-700/60 dark:bg-slate-800/60"
     >
+      {/* 上半区整块可点进详情：标题、摘要、元信息与证据行共享同一点击区域。 */}
       <button
         type="button"
         onClick={() => onSelectRisk(item)}
         className="block w-full rounded-t-2xl px-4 pt-4 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#185fa5]"
       >
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <RiskBadge level={item.level} name={item.levelName} />
-              <ValidityBadge state={item.validityState} />
-              <ProcessingBadge state={item.processingState} />
-              <span className="truncate text-[15px] font-bold text-slate-900 group-hover/card:text-[#185fa5] dark:text-white">{item.companyName}</span>
-            </div>
-            {item.location && (
-              <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-500">
-                <MapPin className="h-3.5 w-3.5" />
-                {item.location}
-              </div>
-            )}
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <RiskBadge level={item.level} name={item.levelName} />
+            <span className="truncate text-[15px] font-bold text-slate-900 group-hover/card:text-[#185fa5] dark:text-white">{item.companyName}</span>
           </div>
-          <span className="whitespace-nowrap text-[11px] font-mono text-slate-400">{item.updatedTime}</span>
+          <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-slate-400">{item.updatedTime}</span>
         </div>
+
         <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-slate-600 dark:text-slate-300">{item.summary}</p>
-        <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-[11px] dark:border-slate-800">
-          <div className="flex flex-wrap items-center gap-1.5">
+
+        {/* 元信息行：事件/信源计数、唯一一处有效期、行尾异常状态徽标。 */}
+        <div
+          data-testid="risk-card-meta"
+          className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400"
+        >
+          {isGroup && (
+            <>
+              <span><span className="font-mono">{group.memberCount}</span> 个事件</span>
+              <span aria-hidden>·</span>
+              <span><span className="font-mono">{group.sourceCount}</span> 个信源</span>
+              {range !== null && <span aria-hidden>·</span>}
+            </>
+          )}
+          {range !== null && (
+            rangeAttachesToLabel
+              ? <span>有效期<span className="font-mono">{range}</span></span>
+              : <span>有效期 <span className="font-mono">{range}</span></span>
+          )}
+          {(statusBadge !== null || showProcessingBadge) && (
+            <span className="ml-auto flex items-center gap-1.5">
+              {statusBadge !== null && (
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusBadge.className}`}>{statusBadge.label}</span>
+              )}
+              <ProcessingBadge state={item.processingState} />
+            </span>
+          )}
+        </div>
+
+        {/* 证据行：只留事件类型与信源短名，右侧「查看详情」是唯一主操作。 */}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-slate-100 pt-2 text-[11px] dark:border-slate-800">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium text-[#185fa5] dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300">{eventTypeLabel}</span>
             {item.source && <SourceBadge name={item.source} />}
-            {item.tags?.map((tag) => (
-              <span key={tag} className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium text-[#185fa5] dark:border-slate-700 dark:bg-slate-900">{tag}</span>
-            ))}
-            <span className="font-mono text-slate-400">AI 置信度 {item.aiConfidence}%</span>
           </div>
-          <span className="flex items-center gap-1 font-bold text-[#185fa5]">查看详情<ChevronRight className="h-3.5 w-3.5" /></span>
+          <span className="flex shrink-0 items-center gap-1 font-bold text-[#185fa5] dark:text-blue-300">查看详情<ChevronRight className="h-3.5 w-3.5" /></span>
         </div>
       </button>
 
       <div className="px-4 pb-4">
-        {isGroup && (
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-            <span className="font-semibold text-slate-700 dark:text-slate-200">{group.memberCount} 个事件</span>
-            <span aria-hidden>·</span>
-            <span>{group.sourceCount} 个信源</span>
-            {range !== null && (
-              <>
-                <span aria-hidden>·</span>
-                <span>有效期 <span className="font-mono text-slate-600 dark:text-slate-300">{range}</span></span>
-              </>
-            )}
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${groupStatus.className}`}>{groupStatus.label}</span>
-          </div>
+        {hasTimeline && (
+          <button
+            type="button"
+            onClick={() => {
+              setExpanded((value) => !value);
+              setEverExpanded(true);
+            }}
+            aria-expanded={expanded}
+            className="mt-2 inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-bold text-[#185fa5] transition hover:bg-[#185fa5]/5 dark:text-blue-300"
+          >
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ease-out motion-reduce:transition-none ${expanded ? 'rotate-180' : ''}`} />
+            {expanded ? '收起事件有效期' : '展开事件有效期'}
+          </button>
         )}
 
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          {hasTimeline ? (
-            <button
-              type="button"
-              onClick={() => {
-                setExpanded((value) => !value);
-                setEverExpanded(true);
-              }}
-              aria-expanded={expanded}
-              className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-bold text-[#185fa5] transition hover:bg-[#185fa5]/5 dark:text-blue-300"
-            >
-              <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ease-out motion-reduce:transition-none ${expanded ? 'rotate-180' : ''}`} />
-              {expanded ? '收起事件有效期' : '展开事件有效期'}
-            </button>
-          ) : <span />}
-        </div>
-
-        {(item.validUntil || item.reviewDueAt || showValidityReason(item.validityReason)) && (
-          <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-[11px] text-slate-500 dark:border-slate-800">
-            {item.validUntil && <div><dt className="inline font-bold">截止</dt> <dd className="inline font-mono">{formatDateTime(item.validUntil)}</dd></div>}
+        {/* 复核与异常原因保留为诊断信息；截止时间已并入元信息行，不再重复。 */}
+        {(item.reviewDueAt || reasonLabel !== null) && (
+          <dl className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
             {item.reviewDueAt && <div><dt className="inline font-bold">复核</dt> <dd className="inline font-mono">{formatDateTime(item.reviewDueAt)}</dd></div>}
-            {showValidityReason(item.validityReason) && item.validityReason && <div><dt className="inline font-bold">原因</dt> <dd className="inline">{formatValidityReasonLabel(item.validityReason.code, item.validityReason.details)}</dd></div>}
+            {reasonLabel !== null && <div><dt className="inline font-bold">原因</dt> <dd className="inline">{reasonLabel}</dd></div>}
           </dl>
         )}
 
@@ -389,7 +415,7 @@ const RiskEventCard = ({item, onSelectRisk, onSelectMember}: RiskEventCardProps)
                 <div
                   aria-hidden={!expanded}
                   inert={!expanded}
-                  className="mt-2 border-t border-slate-100 pt-3 dark:border-slate-800"
+                  className="mt-2"
                 >
                   <EventValidityGantt
                     members={members}
@@ -421,8 +447,11 @@ const RiskBadge = ({level, name}: {level: RiskItem['level']; name: string}) => (
 );
 
 const SourceBadge = ({name}: {name: string}) => (
-  <span className="inline-flex items-center gap-1 rounded-full border border-[#185fa5]/30 bg-[#185fa5]/5 px-2 py-0.5 font-mono font-semibold text-[#185fa5] dark:border-blue-400/30 dark:bg-blue-400/10 dark:text-blue-300">
-    {name}
+  <span
+    title={name}
+    className="inline-flex max-w-[12rem] min-w-0 items-center rounded-full border border-[#185fa5]/30 bg-[#185fa5]/5 px-2 py-0.5 dark:border-blue-400/30 dark:bg-blue-400/10"
+  >
+    <span className="line-clamp-1 font-mono font-semibold text-[#185fa5] dark:text-blue-300">{name}</span>
   </span>
 );
 
@@ -447,16 +476,7 @@ const PROCESSING_BADGE_CLASS: Record<string, string> = {
   classification_failed: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
 };
 
-/** 生命周期未定（null）时不渲染徽标，避免出现空徽标或 "undefined"。 */
-const ValidityBadge = ({state}: {state: string | null | undefined}) => {
-  if (!state) return null;
-  return (
-    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${VALIDITY_BADGE_CLASS[state] ?? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
-      {formatValidityState(state)}
-    </span>
-  );
-};
-
+/** 生命周期异常才展示文字徽标；active 由列表筛选与组级状态承担，不在卡片重复。 */
 /** analyzed 由生命周期徽标承担表达，不单独重复展示。 */
 const ProcessingBadge = ({state}: {state: string | null | undefined}) => {
   if (!state || state === 'analyzed') return null;

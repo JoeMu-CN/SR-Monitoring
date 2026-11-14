@@ -326,8 +326,8 @@ export const RiskEventsView = ({
         </div>
       </section>
 
-      <section className="space-y-3 rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+      <section className="rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60">
+        <div className="flex min-h-[20px] items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
           <span className="text-[13px] font-semibold text-slate-600 dark:text-slate-300">风险事件统计</span>
           {/* 统计卡是全库口径，不随下方筛选变化。 */}
           <span className="text-[11px] text-slate-400">全库口径</span>

@@ -81,7 +81,7 @@ const render = (element: ReactElement, entries: string[] = ['/risks']) => (
 afterEach(cleanup);
 
 describe('当前风险列表有效期状态展示', () => {
-  it('以文本展示 active/expired/revoked/superseded/conflicted/legacy/irrelevant 状态而不只靠颜色', async () => {
+  it('只展示异常生命周期徽标，active 不再重复出现', async () => {
     const user = userEvent.setup();
     const items: RiskItem[] = [
       baseItem({id: '1', validityState: 'active'}),
@@ -95,9 +95,12 @@ describe('当前风险列表有效期状态展示', () => {
 
     render(<CurrentRisksView riskItems={items} summary={null} onSelectRisk={vi.fn()} />);
 
-    expect(screen.getByText('有效')).toBeInTheDocument();
+    // active 是正常态：首行与元信息行都不再出现「有效」徽标
+    expect(screen.queryByText('有效')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', {name: '已失效'}));
-    expect(screen.getByText('已过期')).toBeInTheDocument();
+    const expiredCard = screen.getByText('过期供应商').closest('article');
+    if (expiredCard === null) throw new Error('过期供应商卡片未渲染');
+    expect(within(expiredCard).getByText('已失效')).toBeInTheDocument();
     expect(screen.getByText('已撤销')).toBeInTheDocument();
     expect(screen.getByText('已替代')).toBeInTheDocument();
     expect(screen.getByText('冲突')).toBeInTheDocument();
@@ -126,7 +129,7 @@ describe('当前风险列表有效期状态展示', () => {
     expect(screen.queryByText('undefined')).not.toBeInTheDocument();
   });
 
-  it('展示截止时间与复核时间；无异常的「存在有效信号支撑」不再展示，且不暴露策略版本', () => {
+  it('有效期只在元信息行出现一次；复核时间保留，且不暴露策略版本', () => {
     render(
       <CurrentRisksView
         riskItems={[baseItem({validityReason: {code: 'effective_signal_support', anchor_source: 'published_at', details: {}}})]}
@@ -135,7 +138,13 @@ describe('当前风险列表有效期状态展示', () => {
       />,
     );
 
-    expect(screen.getByText('截止')).toBeInTheDocument();
+    const card = screen.getByText('示例供应商').closest('article');
+    if (card === null) throw new Error('示例供应商卡片未渲染');
+    const meta = within(card).getByTestId('risk-card-meta');
+    // 有效期只此一处：旧的展开区「截止」行已删除
+    expect(within(meta).getAllByText(/有效期/)).toHaveLength(1);
+    expect(within(meta).getByText(/至|~|自/)).toBeInTheDocument();
+    expect(screen.queryByText('截止')).not.toBeInTheDocument();
     expect(screen.getByText('复核')).toBeInTheDocument();
     expect(screen.queryByText('原因')).not.toBeInTheDocument();
     expect(screen.queryByText('存在有效信号支撑')).not.toBeInTheDocument();
@@ -307,19 +316,22 @@ describe('当前风险概览：全库计数与单页列表口径分离', () => {
 });
 
 describe('组内事件有效期（按供应商视图）', () => {
-  it('一级摘要给出事件数、信源数与有效期范围，并标注部分失效', () => {
+  it('元信息行给出事件数、信源数与有效期范围，并标注部分失效', () => {
     render(<CurrentRisksView riskItems={[partialGroup()]} summary={null} onSelectRisk={vi.fn()} />);
 
-    expect(screen.getByText('2 个事件')).toBeInTheDocument();
-    expect(screen.getByText('2 个信源')).toBeInTheDocument();
+    const card = screen.getByText('组内事件供应商').closest('article');
+    if (card === null) throw new Error('组内事件卡片未渲染');
+    const meta = within(card).getByTestId('risk-card-meta');
+    expect(meta).toHaveTextContent('2 个事件');
+    expect(meta).toHaveTextContent('2 个信源');
     // 组内最早开始 9/1 至最晚截止 9/5；断言区间分隔存在，避免把时区写死
-    expect(screen.getByText(/ ~ /)).toBeInTheDocument();
-    expect(screen.getByText('部分失效')).toBeInTheDocument();
+    expect(meta).toHaveTextContent(/ ~ /);
+    expect(within(meta).getByText('部分失效')).toBeInTheDocument();
     // 取消 mini 甘特：默认不展示时间条，需显式展开
     expect(screen.queryAllByTestId('gantt-bar')).toHaveLength(0);
   });
 
-  it('点击「展开事件有效期」展示 full 甘特图，含图例与事件标签', async () => {
+  it('点击「展开事件有效期」展示 full 甘特图，含索引列与时间条', async () => {
     const user = userEvent.setup();
     render(<CurrentRisksView riskItems={[partialGroup()]} summary={null} onSelectRisk={vi.fn()} />);
 
@@ -331,10 +343,16 @@ describe('组内事件有效期（按供应商视图）', () => {
 
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const chart = screen.getByRole('group', {name: '事件有效期甘特图'});
-    expect(within(chart).getByText('已被替代')).toBeInTheDocument();
-    expect(within(chart).getByText('今天')).toBeInTheDocument();
+    expect(within(chart).getAllByTestId('gantt-bar')).toHaveLength(2);
+    // 索引列只保留序号与信源短名
+    expect(within(chart).getByText('#1')).toBeInTheDocument();
+    expect(within(chart).getByText('#2')).toBeInTheDocument();
     expect(within(chart).getByText('信源 A')).toBeInTheDocument();
     expect(within(chart).getByText('地方应急办')).toBeInTheDocument();
+    // 图例、今天的范围提示与底部详情框都已移除
+    expect(within(chart).queryByText('已被替代')).not.toBeInTheDocument();
+    expect(within(chart).queryByText('今天在范围外')).not.toBeInTheDocument();
+    expect(within(chart).queryByTestId('gantt-detail')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', {name: '收起事件有效期'}));
     expect(screen.queryByRole('group', {name: '事件有效期甘特图'})).not.toBeInTheDocument();
@@ -389,10 +407,43 @@ describe('组内事件有效期（按供应商视图）', () => {
 
     expect(screen.queryAllByTestId('gantt-bar')).toHaveLength(0);
     expect(screen.getByRole('button', {name: '展开事件有效期'})).toBeInTheDocument();
-    expect(screen.queryByText(/个事件$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/个事件/)).not.toBeInTheDocument();
     expect(screen.queryByText('部分失效')).not.toBeInTheDocument();
-    // 单条不再重复 min ~ max 的组摘要，仍保留原有截止/复核信息
-    expect(screen.getByText('截止')).toBeInTheDocument();
+    // 单条不重复事件/信源计数，但有效期仍只在元信息行出现一次
+    const card = screen.getByText('示例供应商').closest('article');
+    if (card === null) throw new Error('单条卡片未渲染');
+    const meta = within(card).getByTestId('risk-card-meta');
+    expect(within(meta).getAllByText(/有效期/)).toHaveLength(1);
+    expect(screen.queryByText('截止')).not.toBeInTheDocument();
+  });
+});
+
+describe('供应商风险卡片信息层级', () => {
+  it('证据行只保留事件类型与截断信源，不再展示 AI 置信度与匹配理由', () => {
+    const longSource = '某省应急管理厅关于强降雨期间交通管制的完整通报标题';
+    render(
+      <CurrentRisksView
+        riskItems={[baseItem({
+          source: longSource,
+          tags: ['含洪水关键词', '关联华东仓储节点'],
+        })]}
+        summary={null}
+        onSelectRisk={vi.fn()}
+      />,
+    );
+
+    const card = screen.getByText('示例供应商').closest('article');
+    if (card === null) throw new Error('示例供应商卡片未渲染');
+    expect(within(card).getByText('物流')).toBeInTheDocument();
+    expect(within(card).getByText('查看详情')).toBeInTheDocument();
+
+    const source = within(card).getByText(longSource);
+    expect(source).toHaveClass('line-clamp-1');
+    expect(source.parentElement).toHaveClass('max-w-[12rem]');
+
+    expect(within(card).queryByText(/AI 置信度/)).not.toBeInTheDocument();
+    expect(within(card).queryByText('含洪水关键词')).not.toBeInTheDocument();
+    expect(within(card).queryByText('关联华东仓储节点')).not.toBeInTheDocument();
   });
 });
 

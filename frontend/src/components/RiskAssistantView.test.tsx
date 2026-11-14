@@ -42,7 +42,7 @@ const renderAssistant = (options: RenderOptions = {}) => {
 
 const queryInput = () => screen.getByPlaceholderText('请输入自然语言对话查询') as HTMLInputElement;
 
-const PRESET_QUERY = '查询当前启用的所有 P1 严重风险提醒';
+const PRESET_QUERY = '查询当前启用的所有 P1 重大风险提醒';
 
 // jsdom 未实现 Element#scrollIntoView；该组件挂载与消息更新时滚动到底部会调用它。
 beforeAll(() => {

@@ -15,6 +15,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type {DimensionInputsRead, DimensionTraceRead} from '../api';
+import {RISK_LEVEL_NAMES} from '../riskLevels';
 import type {MonitoringDimension} from '../types';
 import {displaySourceName} from '../sourceDisplay';
 
@@ -109,12 +110,8 @@ const SEVERITY_LABELS: Record<string, string> = {
   low: '低',
 };
 
-const LEVEL_NAMES: Record<string, string> = {
-  P1: '重大风险',
-  P2: '高风险',
-  P3: '中风险',
-  P4: '低风险',
-};
+// 等级中文名统一取自 riskLevels；保留 Record<string, string> 形状以便判定非 P1–P4 枚举值。
+const LEVEL_NAMES: Record<string, string> = RISK_LEVEL_NAMES;
 
 const LEVEL_CHIP_CLASS: Record<string, string> = {
   P1: 'bg-[#C92A2A]',

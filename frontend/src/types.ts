@@ -7,7 +7,7 @@ export interface RiskItem {
   location?: string;
   country?: string;
   level: RiskLevel;
-  levelName: string; // e.g. "严重", "高风险", "中度", "轻微关注"
+  levelName: string; // 等级中文名，统一取自 riskLevels：P1 重大风险 / P2 高风险 / P3 中风险 / P4 低风险
   riskType: string; // 事件类型中文标签，e.g. "自然灾害", "司法风险"
   /** 事件类型原始码（后端 event_type），用于按风险类型筛选；历史数据可能缺失。 */
   eventType?: string;
@@ -117,7 +117,7 @@ export interface Supplier {
   tier: string;
   category: string; // e.g. 微电子元件, 特种溶剂
   suppliedProduct: string; // 供应产品
-  monitoringStatus: 'normal' | 'high_risk' | 'paused'; // 正常监控 | 高危预警 | 暂停监控
+  monitoringStatus: 'normal' | 'high_risk' | 'paused'; // 正常监控 | 存在当前风险 | 暂停监控
   riskLevel?: RiskLevel;
   riskScore?: number;
   lastUpdated: string;

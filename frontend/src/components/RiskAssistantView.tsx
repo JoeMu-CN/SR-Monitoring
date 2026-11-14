@@ -1,24 +1,27 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {api, type AgentStatusRead, type ToolCallRead} from '../api';
+import {riskLevelName} from '../riskLevels';
 import type {RiskItem, Supplier, ChatMessage, ToolCall, ExternalCompanyCheck, TianYanChaQuota, RiskLevel} from '../types';
 import {RiskAssistantStepTimeline} from './RiskAssistantStepTimeline';
 import {useRiskAssistantStepTimeline} from './useRiskAssistantStepTimeline';
 
-// 供应商卡片徽标按真实当前等级显示，等级名称与 RiskDetailView 一致；无当前等级才是「正常监控」。
-const RISK_LEVEL_BADGE: Record<RiskLevel, {label: string; className: string}> = {
-  P1: {label: '重大风险', className: 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'},
-  P2: {label: '高风险', className: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'},
-  P3: {label: '中风险', className: 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'},
-  P4: {label: '低风险', className: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'},
+// 供应商卡片徽标按真实当前等级显示，等级名称统一取自 riskLevels（P1 重大风险…），
+// 无当前等级才是「正常监控」。
+const RISK_LEVEL_BADGE_CLASS: Record<RiskLevel, string> = {
+  P1: 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300',
+  P2: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+  P3: 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300',
+  P4: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
 };
+const levelBadge = (level: RiskLevel) => ({label: riskLevelName(level), className: RISK_LEVEL_BADGE_CLASS[level]});
 
 const NO_RISK_BADGE = {
   label: '正常监控',
   className: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
 };
 
-// 额度徽标复用与 RISK_LEVEL_BADGE 相同的「状态 → 文案 + 样式」映射模式。
+// 额度徽标复用与 RISK_LEVEL_BADGE_CLASS 相同的「状态 → 文案 + 样式」映射模式。
 // 文案与颜色统一由 quotaCard.status 驱动，避免右上角写死绿色「额度充裕」而与真实额度脱节。
 // normal=充裕（绿）、warning=不足（琥珀，仅当数据源已给出该状态）、exceeded=耗尽（红）。
 const QUOTA_STATUS_BADGE: Record<TianYanChaQuota['status'], {label: string; className: string}> = {
@@ -96,7 +99,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
 
   // Preset query shortcuts
   const presetQueries = [
-    '查询当前启用的所有 P1 严重风险提醒',
+    '查询当前启用的所有 P1 重大风险提醒',
     '查询深圳和苏州地区的重点供应商及供应产品',
     '核查【杭州智造科技有限公司】的工商登记信息（清单外）',
     '查询天眼查 API 今日和本月调用额度',
@@ -557,10 +560,10 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
                                 </div>
                                 <span
                                   className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                    (sup.riskLevel ? RISK_LEVEL_BADGE[sup.riskLevel] : NO_RISK_BADGE).className
+                                    (sup.riskLevel ? levelBadge(sup.riskLevel) : NO_RISK_BADGE).className
                                   }`}
                                 >
-                                  {(sup.riskLevel ? RISK_LEVEL_BADGE[sup.riskLevel] : NO_RISK_BADGE).label}
+                                  {(sup.riskLevel ? levelBadge(sup.riskLevel) : NO_RISK_BADGE).label}
                                 </span>
                               </div>
 

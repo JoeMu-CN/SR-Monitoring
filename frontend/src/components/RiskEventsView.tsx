@@ -20,6 +20,7 @@ import {
   type RiskEventClusterSummary,
   type RiskEventState,
 } from '../api';
+import {riskLevelLabel} from '../riskLevels';
 import type {RiskLevel} from '../types';
 
 /** /risks 的两种视图口径：事件（默认）/ 供应商。 */
@@ -53,12 +54,12 @@ const STATE_OPTIONS: ReadonlyArray<{value: RiskEventState; label: string}> = [
   {value: 'expired', label: '已失效'},
 ];
 
-/** 等级筛选选项：文案与供应商视图的筛选栏保持一致。 */
+/** 等级筛选选项：文案与供应商视图同源于 riskLevels，不再各自维护中文字面量。 */
 const LEVEL_OPTIONS: ReadonlyArray<{value: RiskLevel; label: string}> = [
-  {value: 'P1', label: 'P1 严重'},
-  {value: 'P2', label: 'P2 高风险'},
-  {value: 'P3', label: 'P3 中度'},
-  {value: 'P4', label: 'P4 轻微'},
+  {value: 'P1', label: riskLevelLabel('P1')},
+  {value: 'P2', label: riskLevelLabel('P2')},
+  {value: 'P3', label: riskLevelLabel('P3')},
+  {value: 'P4', label: riskLevelLabel('P4')},
 ];
 
 /**

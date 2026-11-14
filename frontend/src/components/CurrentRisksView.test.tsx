@@ -268,7 +268,7 @@ describe('当前风险概览：全库计数与单页列表口径分离', () => {
     const overviewCard = screen.getByText('当前风险概览').closest('section');
     if (overviewCard === null) throw new Error('当前风险概览卡片未渲染');
     expect(within(overviewCard).getByText('共 94 条（全库当前）')).toBeInTheDocument();
-    const p4Cell = within(overviewCard).getByText('P4 轻微').parentElement;
+    const p4Cell = within(overviewCard).getByText('P4 低风险').parentElement;
     if (p4Cell === null) throw new Error('P4 概览单元未渲染');
     expect(within(p4Cell).getByText('93')).toBeInTheDocument();
     // 页脚同时给出两个口径，不再用单页条数冒充全库总量

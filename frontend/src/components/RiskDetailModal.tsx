@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { riskLevelLabel } from '../riskLevels';
 import { RiskItem } from '../types';
 
 interface RiskDetailModalProps {
@@ -131,11 +132,11 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
               {/* Risk Band Graphic */}
               <div className="space-y-1 pt-1">
                 <div className="flex h-6 rounded-md overflow-hidden text-[10px] font-bold font-mono text-white">
-                  <div className="flex-1 bg-[#64748B] flex items-center justify-center">P4 (低)</div>
-                  <div className="flex-1 bg-[#2563EB] flex items-center justify-center">P3 (中)</div>
-                  <div className="flex-1 bg-[#D97706] flex items-center justify-center">P2 (高)</div>
+                  <div className="flex-1 bg-[#64748B] flex items-center justify-center">{riskLevelLabel('P4')}</div>
+                  <div className="flex-1 bg-[#2563EB] flex items-center justify-center">{riskLevelLabel('P3')}</div>
+                  <div className="flex-1 bg-[#D97706] flex items-center justify-center">{riskLevelLabel('P2')}</div>
                   <div className="flex-1 bg-[#C92A2A] flex items-center justify-center ring-2 ring-red-900 shadow-md">
-                    P1 (严重)
+                    {riskLevelLabel('P1')}
                   </div>
                 </div>
               </div>

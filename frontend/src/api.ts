@@ -1,3 +1,4 @@
+import {riskLevelName} from './riskLevels';
 import type {DataSource, MonitoringDimension, RiskItem, RiskLevel, Supplier} from './types';
 
 /* ── 有效期策略类型（任务 8-10 后端已实现，任务 11 前端对齐） ───────── */
@@ -1826,7 +1827,6 @@ export const api = {
   }),
 };
 
-const levelNames: Record<RiskLevel, string> = {P1: '重大风险', P2: '高风险', P3: '中风险', P4: '低风险'};
 // 事件类型与事件细类共用同一张中文表（对齐后端 workbench_router 的标签口径）；
 // 未登记的值一律回落到原始码，不裸露空白。风险类型筛选复用同一张表，不再另建词表。
 export const EVENT_TYPE_LABELS: Record<string, string> = {
@@ -1865,7 +1865,7 @@ export function mapRiskAlert(alert: RiskAlertRead): RiskItem {
   const eventCategoryRaw = alert.event_subtype ?? alert.event_type;
   return {
     id: String(alert.id), companyName: alert.supplier_name, vendorId: String(alert.supplier_id),
-    level: alert.level, levelName: levelNames[alert.level], riskType: EVENT_TYPE_LABELS[alert.event_type] ?? alert.event_type,
+    level: alert.level, levelName: riskLevelName(alert.level), riskType: EVENT_TYPE_LABELS[alert.event_type] ?? alert.event_type,
     eventType: alert.event_type,
     summary: alert.event_summary, aiConfidence: Math.round(alert.confidence * 1000) / 10,
     updatedTime: formatDateTime(alert.updated_at), matchType: alert.match_type,

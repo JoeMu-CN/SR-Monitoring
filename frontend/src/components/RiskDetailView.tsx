@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ArrowLeft, Download, MessageCircleQuestion, RefreshCw, ShieldAlert} from 'lucide-react';
 import {ApiError, api, mapRiskAlert, type EventDetailRead, type RiskAlertRead} from '../api';
+import {riskLevelName} from '../riskLevels';
 import type {RiskItem} from '../types';
 import {displayStatus, parseGanttTime, toGanttMember, type GanttDisplayStatus} from './EventValidityGantt';
 import {RiskDetailEvidenceSections} from './RiskDetailEvidenceSections';
@@ -16,10 +17,6 @@ interface RiskDetailViewProps {
 
 const levelClassName: Record<RiskAlertRead['level'], string> = {
   P1: 'bg-[#C92A2A]', P2: 'bg-[#D97706]', P3: 'bg-[#2563EB]', P4: 'bg-[#64748B]',
-};
-
-const levelName: Record<RiskAlertRead['level'], string> = {
-  P1: '重大风险', P2: '高风险', P3: '中风险', P4: '低风险',
 };
 
 const errorMessage = (caught: unknown, fallback: string): string => caught instanceof Error ? caught.message : fallback;
@@ -171,7 +168,7 @@ export const RiskDetailView = ({alertId, onAskAssistant, onClose, onExportReport
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start lg:gap-x-6">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className={`rounded-md px-2.5 py-0.5 text-[12px] font-bold text-white ${levelClassName[alert.level]}`}>{alert.level} {levelName[alert.level]}</span>
+              <span className={`rounded-md px-2.5 py-0.5 text-[12px] font-bold text-white ${levelClassName[alert.level]}`}>{alert.level} {riskLevelName(alert.level)}</span>
               <span className="rounded-full border border-[#185fa5]/30 bg-[#185fa5]/5 px-2 py-0.5 text-[11px] font-semibold text-[#004782] dark:border-blue-400/30 dark:bg-blue-400/10 dark:text-blue-300">{alert.status === 'current' ? '当前有效' : '已失效'}</span>
               <ValidityStateBadge validityState={alert.validity_state} processingState={alert.processing_state} />
             </div>

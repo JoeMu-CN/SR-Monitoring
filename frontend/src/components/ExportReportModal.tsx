@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { riskLevelLabel } from '../riskLevels';
 import { RiskItem } from '../types';
 
 interface ExportReportModalProps {
@@ -38,9 +39,9 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
       return;
     }
     if (format === 'csv') {
-      const header = ['风险ID', '供应商', '等级', '风险类型', '摘要', '风险分', '置信度', '更新时间'];
+      const header = ['风险ID', '供应商', '风险等级', '风险类型', '摘要', '风险分', '置信度', '更新时间'];
       const escape = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-      const rows = reportItems.map((risk) => [risk.id, risk.companyName, risk.level, risk.riskType, risk.summary,
+      const rows = reportItems.map((risk) => [risk.id, risk.companyName, riskLevelLabel(risk.level), risk.riskType, risk.summary,
         includeScore ? risk.overallScore ?? '' : '', risk.aiConfidence, risk.updatedTime].map(escape).join(','));
       downloadBlob(`\uFEFF${[header.map(escape).join(','), ...rows].join('\n')}`, 'text/csv;charset=utf-8', 'csv');
     } else {
@@ -73,7 +74,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
           <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-xl text-[13px] space-y-1">
             <div className="font-bold text-[#004782]">当前选中对象:</div>
             <div className="font-bold text-slate-800">{selectedRisk.companyName}</div>
-            <div className="text-[11px] text-slate-500">ID: {selectedRisk.vendorId} | 风险等级: {selectedRisk.level}</div>
+            <div className="text-[11px] text-slate-500">ID: {selectedRisk.vendorId} | 风险等级: {riskLevelLabel(selectedRisk.level)}</div>
           </div>
         )}
 

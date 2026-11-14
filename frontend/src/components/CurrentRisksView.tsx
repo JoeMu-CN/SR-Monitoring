@@ -3,6 +3,7 @@ import {useSearchParams} from 'react-router-dom';
 import {AnimatePresence, motion} from 'motion/react';
 import {ChevronDown, ChevronRight, MapPin, RotateCcw, Search, SearchX} from 'lucide-react';
 import {EVENT_TYPE_LABELS, formatProcessingState, formatValidityReasonLabel, formatValidityState, type RiskAlertSummary} from '../api';
+import {riskLevelLabel} from '../riskLevels';
 import type {RiskItem} from '../types';
 import {
   EventValidityGantt,
@@ -150,10 +151,10 @@ export const CurrentRisksView = ({riskItems, summary, expiredItems, expiredTotal
               className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-bold text-[#185fa5] outline-none dark:border-slate-700 dark:bg-slate-900"
             >
               <option value="all">全部</option>
-              <option value="P1">P1 严重</option>
-              <option value="P2">P2 高风险</option>
-              <option value="P3">P3 中度</option>
-              <option value="P4">P4 轻微</option>
+              <option value="P1">{riskLevelLabel('P1')}</option>
+              <option value="P2">{riskLevelLabel('P2')}</option>
+              <option value="P3">{riskLevelLabel('P3')}</option>
+              <option value="P4">{riskLevelLabel('P4')}</option>
             </select>
           </label>
           {typeOptions.length > 1 && (
@@ -198,10 +199,10 @@ export const CurrentRisksView = ({riskItems, summary, expiredItems, expiredTotal
           <span className="font-mono text-[13px] font-bold text-[#185fa5]">共 {totalCurrent} 条{summary === null ? '（本页已加载）' : '（全库当前）'}</span>
         </div>
         <div className="grid grid-cols-2 divide-x pt-3 dark:divide-slate-800 sm:grid-cols-4">
-          <LevelSummary label="P1 严重" value={overviewCounts.P1} color="text-[#C92A2A]" />
-          <LevelSummary label="P2 高风险" value={overviewCounts.P2} color="text-[#D97706]" />
-          <LevelSummary label="P3 中度" value={overviewCounts.P3} color="text-[#2563EB]" />
-          <LevelSummary label="P4 轻微" value={overviewCounts.P4} color="text-[#64748B]" />
+          <LevelSummary label={riskLevelLabel('P1')} value={overviewCounts.P1} color="text-[#C92A2A]" />
+          <LevelSummary label={riskLevelLabel('P2')} value={overviewCounts.P2} color="text-[#D97706]" />
+          <LevelSummary label={riskLevelLabel('P3')} value={overviewCounts.P3} color="text-[#2563EB]" />
+          <LevelSummary label={riskLevelLabel('P4')} value={overviewCounts.P4} color="text-[#64748B]" />
         </div>
       </section>
 

@@ -2,6 +2,7 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type {DashboardGeoRiskPoint, DashboardGeoRiskSitePoint} from '../api';
+import {riskLevelLabel} from '../riskLevels';
 import type {RiskLevel} from '../types';
 
 /**
@@ -377,10 +378,10 @@ export const OverviewMap = ({riskPoints, riskSites, unlocatedCount, loading = fa
                 : '颜色=最高风险等级，大小=提醒数；空心=有供应商但暂无命中风险；放大后切换为站点明细'
             }
           >
-            <span className="flex items-center gap-1" title="P1 严重"><i className="h-1.5 w-1.5 rounded-full bg-[#ff4d4f]" />P1</span>
-            <span className="flex items-center gap-1" title="P2 高风险"><i className="h-1.5 w-1.5 rounded-full bg-[#ffa940]" />P2</span>
-            <span className="flex items-center gap-1" title="P3 中度"><i className="h-1.5 w-1.5 rounded-full bg-[#4da3ff]" />P3</span>
-            <span className="flex items-center gap-1" title="P4 轻微关注"><i className="h-1.5 w-1.5 rounded-full bg-[#7f8ea3]" />P4</span>
+            <span className="flex items-center gap-1" title={riskLevelLabel('P1')}><i className="h-1.5 w-1.5 rounded-full bg-[#ff4d4f]" />P1</span>
+            <span className="flex items-center gap-1" title={riskLevelLabel('P2')}><i className="h-1.5 w-1.5 rounded-full bg-[#ffa940]" />P2</span>
+            <span className="flex items-center gap-1" title={riskLevelLabel('P3')}><i className="h-1.5 w-1.5 rounded-full bg-[#4da3ff]" />P3</span>
+            <span className="flex items-center gap-1" title={riskLevelLabel('P4')}><i className="h-1.5 w-1.5 rounded-full bg-[#7f8ea3]" />P4</span>
             <span className="flex items-center gap-1" title="暂无命中风险"><i className="h-1.5 w-1.5 rounded-full border border-sky-300/80" />无风险</span>
           </div>
         </div>

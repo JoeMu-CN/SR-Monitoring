@@ -1,5 +1,6 @@
 import React from 'react';
 import {ForcedRuleRead, GlobalScoringConfigRead} from '../api';
+import {riskLevelLabel} from '../riskLevels';
 import {GLOBAL_DRAFT_NOT_LOADED_ERROR, RuleEngineMode, useRuleEngineContext} from './RuleEngineContext';
 
 /** 匹配类型展示标签：与后端 MatchType 字面量一一对应（无独立选项接口，直接作为可选项） */
@@ -17,12 +18,12 @@ const MATCH_TYPE_LABELS: Record<string, string> = {
 
 const MATCH_TYPE_OPTIONS = Object.keys(MATCH_TYPE_LABELS).map((value) => ({value, label: MATCH_TYPE_LABELS[value] ?? value}));
 
-/** 强制等级：后端 Level 字面量 P1–P4；P1 最高 */
+/** 强制等级：后端 Level 字面量 P1–P4；中文名统一取自 riskLevels（P1 重大风险…）。 */
 const FORCED_LEVEL_LABELS: Record<string, string> = {
-  P1: 'P1（最高）',
-  P2: 'P2（高）',
-  P3: 'P3（中）',
-  P4: 'P4（低）',
+  P1: riskLevelLabel('P1'),
+  P2: riskLevelLabel('P2'),
+  P3: riskLevelLabel('P3'),
+  P4: riskLevelLabel('P4'),
 };
 const FORCED_LEVEL_VALUES = Object.keys(FORCED_LEVEL_LABELS);
 

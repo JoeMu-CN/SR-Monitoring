@@ -2,6 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useSearchParams} from 'react-router-dom';
 import {AlertTriangle, RefreshCw} from 'lucide-react';
 import {api, ApiError, mapRiskAlert, type DashboardAnalytics, type DashboardSummary, type DashboardWindowDays} from '../api';
+import {riskLevelLabel} from '../riskLevels';
 import {displaySourceName} from '../sourceDisplay';
 import type {RiskItem, RiskLevel} from '../types';
 import type {MonitoringHealthSnapshot} from '../useMonitoringHealth';
@@ -26,10 +27,10 @@ const SOURCE_BAR_COLORS = ['#38bdf8', '#64748B', '#f59e0b', '#ff4d4f', '#2563EB'
 const REFRESH_INTERVAL_MS = 60_000;
 
 const LEVEL_SEGMENTS = [
-  {level: 'P1', label: 'P1 严重', color: 'bg-[#ff4d4f]', text: '#ff4d4f'},
-  {level: 'P2', label: 'P2 高风险', color: 'bg-[#ffa940]', text: '#ffa940'},
-  {level: 'P3', label: 'P3 中度', color: 'bg-[#4da3ff]', text: '#4da3ff'},
-  {level: 'P4', label: 'P4 轻微关注', color: 'bg-[#7f8ea3]', text: '#7f8ea3'},
+  {level: 'P1', label: riskLevelLabel('P1'), color: 'bg-[#ff4d4f]', text: '#ff4d4f'},
+  {level: 'P2', label: riskLevelLabel('P2'), color: 'bg-[#ffa940]', text: '#ffa940'},
+  {level: 'P3', label: riskLevelLabel('P3'), color: 'bg-[#4da3ff]', text: '#4da3ff'},
+  {level: 'P4', label: riskLevelLabel('P4'), color: 'bg-[#7f8ea3]', text: '#7f8ea3'},
 ] as const;
 
 const LEVEL_RANK: Record<RiskLevel, number> = {P1: 0, P2: 1, P3: 2, P4: 3};
@@ -342,8 +343,8 @@ export const OverviewView = ({onSelectRisk, onViewAllRisks, onViewRiskLevels, on
             <div className="overview-kpi-grid grid grid-cols-2 gap-2">
               <Kpi label="活跃供应商" value={summary.active_supplier_total} suffix="监控中" tone="sky" testId="overview-metric-active" onClick={onViewSuppliers} />
               <Kpi label="当前风险总计" value={summary.total_current} suffix="当前有效" tone="slate" testId="overview-metric-total" onClick={() => onViewRiskLevels()} />
-              <Kpi label="高危预警 P1" value={levelCount('P1')} suffix="需处置" tone="red" testId="overview-metric-p1" onClick={() => onViewRiskLevels('P1')} />
-              <Kpi label="高风险 P2" value={levelCount('P2')} suffix="跟踪中" tone="amber" testId="overview-metric-p2" onClick={() => onViewRiskLevels('P2')} />
+              <Kpi label={riskLevelLabel('P1')} value={levelCount('P1')} suffix="需处置" tone="red" testId="overview-metric-p1" onClick={() => onViewRiskLevels('P1')} />
+              <Kpi label={riskLevelLabel('P2')} value={levelCount('P2')} suffix="跟踪中" tone="amber" testId="overview-metric-p2" onClick={() => onViewRiskLevels('P2')} />
             </div>
 
             <section data-testid="severity-bar" className="rounded-xl border border-sky-400/15 bg-[linear-gradient(180deg,rgba(12,30,54,0.82),rgba(6,14,27,0.62))] p-3">

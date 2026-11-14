@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pytest import MonkeyPatch
 from risk_validity_fixtures import SignalSpec, linked_risk
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 import app.agent.budget as budget_module
@@ -34,9 +34,12 @@ from app.agent.service import (
     chat_source_onboarding,
 )
 from app.agent.tools import (
+    GetAlertDetailTool,
     GetBudgetTool,
+    GetSupplier360Tool,
     QueryCurrentAlertsTool,
     QuerySuppliersTool,
+    ReadOnlyVerifyCompanyTool,
     VerifyCompanyTool,
     build_tools,
 )
@@ -49,7 +52,7 @@ from app.agent.tyc_gateway import (
 from app.auth.models import User
 from app.database import engine
 from app.signals.models import DataSource, RawSignal
-from app.suppliers.models import Supplier
+from app.suppliers.models import Supplier, SupplierProduct, SupplierSite
 
 
 @pytest.fixture
@@ -302,6 +305,8 @@ def test_two_agents_use_disjoint_tools_and_sessions(
     assert risk_llm.tool_names == {
         "query_suppliers",
         "query_current_alerts",
+        "get_alert_detail",
+        "get_supplier_360",
         "verify_company",
         "get_budget",
     }
@@ -534,6 +539,200 @@ def test_query_suppliers_tool(clean_agent_tables: Session) -> None:
     result = asyncio.run(QuerySuppliersTool().execute({"keyword": "测试"}, clean_agent_tables))
     assert result["total"] == 1
     assert result["items"][0]["legal_name"] == "测试供应商有限公司"  # type: ignore[index]
+
+
+def test_query_suppliers_matches_site_city_and_product(
+    clean_agent_tables: Session,
+) -> None:
+    supplier = Supplier(
+        supplier_code="SUP-CITY-1",
+        legal_name="深圳测试制造有限公司",
+        country_code="CN",
+    )
+    clean_agent_tables.add(supplier)
+    clean_agent_tables.flush()
+    clean_agent_tables.add_all(
+        [
+            SupplierSite(
+                supplier_id=supplier.id,
+                site_name="深圳宝安工厂",
+                country_code="CN",
+                region="广东省",
+                city="深圳市",
+                district="宝安区",
+                address="宝安区测试路 1 号",
+            ),
+            SupplierProduct(
+                supplier_id=supplier.id,
+                name="微电子元件",
+                keywords=["芯片", "元件"],
+            ),
+        ]
+    )
+    clean_agent_tables.flush()
+
+    by_city = asyncio.run(
+        QuerySuppliersTool().execute({"keyword": "深圳"}, clean_agent_tables)
+    )
+    by_product = asyncio.run(
+        QuerySuppliersTool().execute({"keyword": "微电子"}, clean_agent_tables)
+    )
+    assert by_city["total"] == 1
+    assert by_city["items"][0]["supplier_code"] == "SUP-CITY-1"  # type: ignore[index]
+    assert by_product["total"] == 1
+    assert by_product["items"][0]["supplier_code"] == "SUP-CITY-1"  # type: ignore[index]
+
+
+def test_get_alert_detail_tool_returns_score_and_source(
+    clean_agent_tables: Session,
+) -> None:
+    now_utc = datetime.now(UTC)
+    risk = linked_risk(
+        clean_agent_tables,
+        (SignalSpec("agent-alert-detail", valid_until=now_utc + timedelta(days=1)),),
+        now_utc=now_utc,
+    )
+    result = asyncio.run(
+        GetAlertDetailTool().execute({"alert_id": risk.alert.id}, clean_agent_tables)
+    )
+    assert result["status"] == "success"
+    assert isinstance(result["alert"], dict)
+    assert result["alert"]["score_detail"] == {"rule_version": "rule-v1"}
+    assert isinstance(result["match"], dict)
+    assert result["match"]["reasons"] == ["测试"]
+    assert isinstance(result["event"], dict)
+    assert result["event"]["id"] == risk.event.id
+    assert isinstance(result["source"], dict)
+    assert result["source"]["title"] == "agent-alert-detail"
+
+
+def test_get_supplier_360_returns_alerts_and_events(
+    clean_agent_tables: Session,
+) -> None:
+    now_utc = datetime.now(UTC)
+    risk = linked_risk(
+        clean_agent_tables,
+        (SignalSpec("agent-supplier-360", valid_until=now_utc + timedelta(days=1)),),
+        now_utc=now_utc,
+    )
+    result = asyncio.run(
+        GetSupplier360Tool(now_utc=now_utc).execute(
+            {"name": "任务 8 供应商"}, clean_agent_tables
+        )
+    )
+    assert result["status"] == "success"
+    assert isinstance(result["supplier"], dict)
+    assert result["supplier"]["legal_name"] == "任务 8 供应商"
+    assert result["current_alert_count"] >= 1
+    assert isinstance(result["recent_events"], list)
+    assert result["recent_events"][0]["event_id"] == risk.event.id
+
+
+def test_readonly_verify_company_registered_supplier_returns_database_evidence(
+    clean_agent_tables: Session, enable_tyc: None
+) -> None:
+    supplier = Supplier(
+        supplier_code="SUP-RO-1",
+        legal_name="只读核查测试有限公司",
+        country_code="CN",
+        enabled=True,
+    )
+    clean_agent_tables.add(supplier)
+    clean_agent_tables.flush()
+    _seed_tyc_signal(
+        clean_agent_tables,
+        supplier,
+        title="天眼查核查：只读核查测试有限公司",
+        content="企业：只读核查测试有限公司；登记状态：存续",
+        raw_payload={"status": "success", "company_name": "只读核查测试有限公司"},
+    )
+    before = clean_agent_tables.scalar(
+        select(func.count()).select_from(RawSignal)
+    )
+    result = asyncio.run(
+        ReadOnlyVerifyCompanyTool().execute(
+            {"company_name": "只读核查测试有限公司"}, clean_agent_tables
+        )
+    )
+    after = clean_agent_tables.scalar(select(func.count()).select_from(RawSignal))
+    assert result["status"] == "success"
+    assert result["source"] == "database"
+    assert result["scope"] == "monitored_supplier"
+    assert result["requires_confirmation"] is True
+    assert "alert_ids" not in result
+    assert after == before
+
+
+def test_chat_history_does_not_duplicate_current_question(
+    clean_agent_tables: Session,
+) -> None:
+    class CapturingLLM(FakeAgentLLM):
+        def __init__(self) -> None:
+            self.messages: list[dict[str, object]] = []
+
+        async def respond(
+            self,
+            messages: list[dict[str, object]],
+            tools: list[dict[str, object]],
+        ) -> LLMResponse:
+            del tools
+            self.messages = messages
+            return LLMResponse(content="收到")
+
+    llm = CapturingLLM()
+    asyncio.run(chat(clean_agent_tables, "第一问", llm=llm, owner_user_id=1))
+    user_texts = [
+        str(message.get("content"))
+        for message in llm.messages
+        if message.get("role") == "user"
+    ]
+    assert user_texts.count("第一问") == 1
+
+
+def test_chat_replays_tool_evidence_digest_on_next_turn(
+    clean_agent_tables: Session,
+) -> None:
+    now_utc = datetime.now(UTC)
+    linked_risk(
+        clean_agent_tables,
+        (SignalSpec("agent-evidence-digest", valid_until=now_utc + timedelta(days=1)),),
+        now_utc=now_utc,
+    )
+    first = asyncio.run(
+        chat(clean_agent_tables, "今天有什么风险？", llm=FakeAgentLLM(), owner_user_id=1)
+    )
+    assert first.tool_calls
+
+    class CapturingLLM(FakeAgentLLM):
+        def __init__(self) -> None:
+            self.messages: list[dict[str, object]] = []
+
+        async def respond(
+            self,
+            messages: list[dict[str, object]],
+            tools: list[dict[str, object]],
+        ) -> LLMResponse:
+            del tools
+            self.messages = messages
+            return LLMResponse(content="收到")
+
+    llm = CapturingLLM()
+    asyncio.run(
+        chat(
+            clean_agent_tables,
+            "刚才第一条是什么？",
+            session_id=first.session_id,
+            llm=llm,
+            owner_user_id=1,
+        )
+    )
+    history_text = "\n".join(
+        str(message.get("content"))
+        for message in llm.messages
+        if message.get("role") == "assistant"
+    )
+    assert "[上一轮工具证据摘要]" in history_text
+    assert "query_current_alerts" in history_text
 
 
 def test_query_alerts_tool_returns_empty(clean_agent_tables: Session) -> None:

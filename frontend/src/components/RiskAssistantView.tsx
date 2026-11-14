@@ -38,13 +38,13 @@ interface RiskAssistantViewProps {
   onSelectSupplier: (supplier: Supplier) => void;
   pendingQuery?: string | null;
   onClearPendingQuery?: () => void;
-  // 清单内供应商核查会真实写入正式告警；助手回答落地后由父级重取风险列表，
-  // 避免页面停留在核查前的旧快照（以前必须刷新浏览器才更新）。
+  // 历史/未来写核查可能创建或更新正式告警；若工具返回 alert_ids，由父级重取风险列表，
+  // 避免页面停留在核查前的旧快照。当前助手默认只读，正常对话不会触发。
   onAlertsChanged?: () => Promise<void>;
 }
 
-// 清单内核查（verify_company）按规则引擎创建或更新正式告警，返回的 alert_ids 非空
-// 才是风险列表失效的唯一信号；只读工具与未产生告警的核查都不需要重取。
+// 历史/未来写核查（verify_company）若返回 alert_ids，才说明正式告警被创建或更新；
+// 当前助手默认加载只读核查工具，不会产生 alert_ids，因此正常对话不会触发重取。
 const writesRiskAlerts = (calls: readonly ToolCallRead[]): boolean =>
   calls.some((call) => {
     if (call.name !== 'verify_company') return false;
@@ -66,7 +66,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
     id: 'msg-welcome',
     sender: 'assistant',
     timestamp: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-    content: `您好！我是 **SR 风险查询助手**。我可以帮助您查询当前启用的重点供应商、生产地点、供应产品，以及筛选当前有效的 P1–P4 风险提醒。天眼查网关启用后，还可发起清单外企业一次性工商核查并查询调用额度。`,
+    content: `您好！我是 **SR 风险查询助手**。我可以帮助您查询当前启用的重点供应商、生产地点、供应产品，筛选当前有效的 P1–P4 风险提醒，解释单条提醒的评分明细与证据链，以及查看单家供应商的当前告警和近期事件。天眼查网关启用后，还可执行只读企业核查并查询调用额度。`,
   });
 
   const [messages, setMessages] = useState<ChatMessage[]>(() => [welcomeMessage()]);
@@ -177,6 +177,10 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
     const resolvedCandidates = candidates.length > 0
       ? candidates
       : (contentFields?.candidateNames ?? []).map((name) => ({name, creditCode: '未披露', status: '未披露'}));
+    const scope = result.scope === 'monitored_supplier'
+      || (result.scope === undefined && result.source === 'database')
+      ? 'monitored_supplier'
+      : 'external';
     return {
       companyName: firstExternalField('核查企业', result.company_name, contentFields?.companyName, candidates[0]?.name),
       registrationNo: firstExternalField('未披露', result.credit_code, contentFields?.creditCode, candidates[0]?.creditCode),
@@ -184,14 +188,17 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
       candidates: resolvedCandidates,
       checkTime: new Date().toLocaleString('zh-CN'),
       source: result.source === 'database' ? '库内已采集核查' : '天眼查 MCP 实时核查',
-      isExternal: true,
+      isExternal: scope === 'external',
+      scope,
     };
   };
 
   const toolDescription: Record<string, string> = {
     query_suppliers: '检索启用中的重点供应商、地点与产品',
     query_current_alerts: '检索当前有效的 P1–P4 风险提醒',
-    verify_company: '执行清单外企业一次性工商核查',
+    get_alert_detail: '查看单条提醒的评分明细与证据链',
+    get_supplier_360: '查看供应商档案、当前告警与近期事件',
+    verify_company: '只读企业核查（清单内返回已采集证据）',
     get_budget: '查询天眼查真实调用额度',
   };
 
@@ -649,7 +656,9 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
                             info
                           </span>
                           <span>
-                            此结果为清单外企业一次性核查快照，不自动加入内部常态监控，无对应内部供应商编码。
+                            {msg.data.externalCheckCard.isExternal
+                              ? '此结果为清单外企业一次性核查快照，不自动加入内部常态监控，无对应内部供应商编码。'
+                              : '该供应商在监控清单内；实时完整核查会写入正式告警，请在供应商页确认后执行。以下为最近一次已采集证据。'}
                           </span>
                         </div>
                       </div>

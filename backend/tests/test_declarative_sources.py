@@ -468,6 +468,8 @@ def test_admin_tools_are_hidden_without_current_message_confirmation() -> None:
     assert viewer_names == {
         "query_suppliers",
         "query_current_alerts",
+        "get_alert_detail",
+        "get_supplier_360",
         "verify_company",
         "get_budget",
     }

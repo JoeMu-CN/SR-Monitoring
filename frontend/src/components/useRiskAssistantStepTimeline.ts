@@ -24,7 +24,9 @@ export interface StepRow {
 const STEP_TOOL_LABEL: Record<string, string> = {
   query_suppliers: '检索重点供应商、地点与产品',
   query_current_alerts: '检索当前有效 P1–P4 风险提醒',
-  verify_company: '执行清单外企业工商核查',
+  get_alert_detail: '查看提醒评分明细与证据链',
+  get_supplier_360: '查看供应商档案与近期事件',
+  verify_company: '只读企业核查',
   get_budget: '查询天眼查调用额度',
 };
 

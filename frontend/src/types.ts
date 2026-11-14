@@ -211,6 +211,8 @@ export interface ExternalCompanyCheck {
   checkTime: string;
   source: string;
   isExternal: boolean;
+  /** monitored_supplier：清单内供应商的已采集证据；external：清单外一次性核查。 */
+  scope?: 'external' | 'monitored_supplier';
 }
 
 export interface TianYanChaQuota {

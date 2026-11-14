@@ -1,5 +1,6 @@
 """两类 Agent 的独立会话编排。"""
 
+import json
 import re
 from datetime import UTC, datetime
 from typing import cast
@@ -153,6 +154,9 @@ async def _chat(
     active_session = _load_or_create_session(
         session, session_id, agent_kind, owner_user_id
     )
+    # 先取历史、再落当前问题：否则当前问题会同时出现在 history 和 question 中，
+    # 模型同一轮看到两遍同一句话。
+    history = _recent_history(session, active_session.id)
     session.add(
         AgentMessage(
             session_id=active_session.id,
@@ -162,7 +166,6 @@ async def _chat(
     )
     session.commit()
 
-    history = _recent_history(session, active_session.id)
     active_llm = llm or get_agent_llm()
     on_step: StepCallback | None = None
     if run_token is not None:
@@ -245,9 +248,51 @@ def _recent_history(session: Session, session_id: int) -> list[dict[str, str]]:
         .limit(HISTORY_WINDOW)
     ).all()
     return [
-        {"role": message.role, "content": message.content}
+        {"role": message.role, "content": _history_content(message)}
         for message in reversed(rows)
     ]
+
+
+def _history_content(message: AgentMessage) -> str:
+    """assistant 历史附带紧凑工具证据摘要，让追问能引用上一轮结果。
+
+    只回放摘要（状态/计数/前三条/关键 ID），不回放原始大 JSON，避免上下文膨胀。
+    """
+    if message.role != "assistant" or not message.tool_calls:
+        return message.content
+    digest = _tool_evidence_digest(message.tool_calls)
+    if not digest:
+        return message.content
+    return f"{message.content}\n\n[上一轮工具证据摘要]\n{digest}"
+
+
+def _tool_evidence_digest(tool_calls: list[dict[str, object]]) -> str:
+    lines: list[str] = []
+    for call in tool_calls:
+        name = str(call.get("name") or "")
+        result = call.get("result")
+        if not isinstance(result, dict):
+            continue
+        summary: dict[str, object] = {
+            key: result[key]
+            for key in (
+                "status",
+                "total",
+                "alert_ids",
+                "supplier_id",
+                "supplier_code",
+                "company_name",
+                "event_id",
+                "current_alert_count",
+            )
+            if key in result
+        }
+        items = result.get("items")
+        if isinstance(items, list) and items:
+            summary["items"] = items[:3]
+        text = json.dumps(summary, ensure_ascii=False, default=str)
+        lines.append(f"- {name}: {text[:600]}")
+    return "\n".join(lines)[:2400]
 
 
 def _load_or_create_onboarding_draft(

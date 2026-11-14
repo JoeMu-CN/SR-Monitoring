@@ -8,6 +8,7 @@ from app.risks.grouping import (
     event_time_window,
     group_alert_members,
     location_region_key,
+    region_keys_overlap,
     representative,
     should_merge,
     should_merge_event,
@@ -133,6 +134,95 @@ class TestShouldMerge:
         right = _member(2)
         assert should_merge(left, right) is False
 
+    def test_province_wide_and_local_weather_merge(self) -> None:
+        """全国性公告（仅省级）与地方事件属于同一区域语义。"""
+        left = _member(1, regions=frozenset({"region:山东省"}))
+        right = _member(2, regions=frozenset({"city:山东省:潍坊市"}))
+        assert should_merge(left, right) is True
+
+    def test_hierarchy_overlap_does_not_cross_event_type(self) -> None:
+        left = _member(1, regions=frozenset({"region:山东省"}))
+        right = _member(
+            2,
+            event_type="geological",
+            regions=frozenset({"district:山东省:潍坊市:青州市"}),
+        )
+        assert should_merge(left, right) is False
+
+
+class TestRegionKeysOverlap:
+    """地区判断改为层级包含：省级键覆盖同省下级键，不再要求键完全相同。"""
+
+    def test_province_covers_city(self) -> None:
+        province = frozenset({"region:山东省"})
+        city = frozenset({"city:山东省:潍坊市"})
+        assert region_keys_overlap(province, city) is True
+        assert region_keys_overlap(city, province) is True
+
+    def test_province_covers_district(self) -> None:
+        assert (
+            region_keys_overlap(
+                frozenset({"region:山东省"}),
+                frozenset({"district:山东省:潍坊市:青州市"}),
+            )
+            is True
+        )
+
+    def test_city_covers_its_districts(self) -> None:
+        city = frozenset({"city:山东省:潍坊市"})
+        district = frozenset({"district:山东省:潍坊市:青州市"})
+        assert region_keys_overlap(city, district) is True
+        assert region_keys_overlap(district, city) is True
+
+    def test_municipality_city_without_province_matches_district(self) -> None:
+        """city::天津市（省级为空）只按城市名比较，兼容直辖市的两种写法。"""
+        assert (
+            region_keys_overlap(
+                frozenset({"city::天津市"}),
+                frozenset({"district:天津市:天津市:静海区"}),
+            )
+            is True
+        )
+
+    def test_identical_keys_overlap(self) -> None:
+        keys = frozenset({"district:山东省:潍坊市:青州市"})
+        assert region_keys_overlap(keys, keys) is True
+
+    def test_different_provinces_do_not_overlap(self) -> None:
+        assert (
+            region_keys_overlap(
+                frozenset({"region:山东省"}),
+                frozenset({"city:江苏省:苏州市"}),
+            )
+            is False
+        )
+
+    def test_same_province_different_cities_do_not_overlap(self) -> None:
+        assert (
+            region_keys_overlap(
+                frozenset({"city:山东省:潍坊市"}),
+                frozenset({"city:山东省:济南市"}),
+            )
+            is False
+        )
+        assert (
+            region_keys_overlap(
+                frozenset({"district:山东省:潍坊市:青州市"}),
+                frozenset({"district:山东省:济南市:历下区"}),
+            )
+            is False
+        )
+
+    def test_empty_set_never_overlaps(self) -> None:
+        assert region_keys_overlap(frozenset(), frozenset({"region:山东省"})) is False
+        assert region_keys_overlap(frozenset({"region:山东省"}), frozenset()) is False
+        assert region_keys_overlap(frozenset(), frozenset()) is False
+
+    def test_invalid_keys_do_not_overlap(self) -> None:
+        invalid = frozenset({"bogus:山东省"})
+        assert region_keys_overlap(invalid, invalid) is False
+        assert region_keys_overlap(invalid, frozenset({"region:山东省"})) is False
+
 
 class TestEventLevelMerge:
     """事件级聚类复用同一套规则：同类型 + 地区相交 + 时间窗重叠。"""
@@ -217,6 +307,20 @@ class TestEventLevelMerge:
             is True
         )
 
+    def test_province_wide_and_local_events_merge(self) -> None:
+        """全国性（省级）与地方（市级/区县）事件按层级包含归入同一簇。"""
+        assert (
+            should_merge_event(
+                left_event_type="weather",
+                left_region_keys=frozenset({"region:山东省"}),
+                left_window=self.WINDOW,
+                right_event_type="weather",
+                right_region_keys=frozenset({"district:山东省:潍坊市:青州市"}),
+                right_window=self.WINDOW,
+            )
+            is True
+        )
+
 
 class TestGrouping:
     def test_transitive_group_of_three(self) -> None:
@@ -234,6 +338,32 @@ class TestGrouping:
             ]
         )
         assert len(groups) == 3
+
+    def test_national_and_local_weather_events_form_one_group(self) -> None:
+        """同供应商的全国性与地方性天气事件层级相交，合并为一组；跨类型仍分开。"""
+        groups = group_alert_members(
+            [
+                _member(1, regions=frozenset({"region:山东省"})),
+                _member(2, regions=frozenset({"city:山东省:潍坊市"})),
+                _member(
+                    3, regions=frozenset({"district:山东省:潍坊市:青州市"})
+                ),
+                _member(
+                    4,
+                    event_type="geological",
+                    regions=frozenset({"region:山东省"}),
+                ),
+            ]
+        )
+        assert len(groups) == 2
+        weather_group = next(
+            group for group in groups if group[0].event_type == "weather"
+        )
+        assert {member.alert_id for member in weather_group} == {1, 2, 3}
+        geological_group = next(
+            group for group in groups if group[0].event_type == "geological"
+        )
+        assert [member.alert_id for member in geological_group] == [4]
 
     def test_representative_prefers_higher_level(self) -> None:
         group = [

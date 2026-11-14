@@ -6,7 +6,8 @@
 
 - 事件、匹配、提醒全部保留，分组只决定列表/详情里哪些提醒合并成一条展示；
 - 区域按事件地点最细一级取键（区县 → 市 → 省），带层级前缀，避免"天津市河北区"
-  与"河北省"这类同名跨省误并；
+  与"河北省"这类同名跨省误并；比较时按层级包含视为相交（``region:山东省`` 与
+  ``city:山东省:潍坊市`` 属同一区域），而不是要求键完全相等；
 - 时间取事件区间 ``[start_at, end_at]``，缺失时回落到 ``created_at`` / ``valid_until``；
 - 事件类型必须相同（weather 只与 weather 合并），允许跨信源；
 - 任一地点解析不出区域键，或时间区间缺失到无法判断时，保守地不参与合并。
@@ -76,6 +77,86 @@ def event_region_keys(locations: Iterable[object]) -> frozenset[str]:
     return frozenset(keys)
 
 
+# 区域键的层级序号：region < city < district，比较时只做单侧包含判断。
+_KEY_LEVEL_RANK = {"region": 0, "city": 1, "district": 2}
+
+# 解析后的区域键：(层级, 省, 市, 区县)，未使用的层级为空串。
+_ParsedRegionKey = tuple[str, str, str, str]
+
+
+def _parse_region_key(key: str) -> _ParsedRegionKey | None:
+    """解析层级区域键；格式不符或缺少关键层级时返回 ``None``（视为无效键）。
+
+    支持三种格式：``region:{region}``、``city:{region}:{city}``（region 可为空）、
+    ``district:{region}:{city}:{district}``（region 可为空）。
+    """
+    parts = key.split(":")
+    level = parts[0]
+    if level == "region" and len(parts) == 2 and parts[1]:
+        return ("region", parts[1], "", "")
+    if level == "city" and len(parts) == 3 and parts[2]:
+        return ("city", parts[1], parts[2], "")
+    if level == "district" and len(parts) == 4 and parts[2] and parts[3]:
+        return ("district", parts[1], parts[2], parts[3])
+    return None
+
+
+def _region_keys_intersect(left: str, right: str) -> bool:
+    """两个区域键是否按层级包含视为相交。
+
+    规则：键相同 → 相交；``region:R`` 覆盖同省的 city/district；
+    city 与 district 需城市名相同，且省名不冲突。
+    ``city::天津市`` 这类省级为空的键只按城市名比较，兼容直辖市的两种写法。
+    """
+    left_parsed = _parse_region_key(left)
+    right_parsed = _parse_region_key(right)
+    # 无效键不参与合并，避免格式异常的键因字符串相同而误并。
+    if left_parsed is None or right_parsed is None:
+        return False
+    if left_parsed == right_parsed:
+        return True
+
+    # 让层级低（region）的一侧在前，统一按「粗粒度覆盖细粒度」比较。
+    coarse, fine = left_parsed, right_parsed
+    if _KEY_LEVEL_RANK[coarse[0]] > _KEY_LEVEL_RANK[fine[0]]:
+        coarse, fine = fine, coarse
+    coarse_level, coarse_region, coarse_city, _ = coarse
+    _, fine_region, fine_city, _ = fine
+
+    if coarse_level == "region":
+        # 省级键只覆盖同省的下级键；下级键省级为空时无法判定，保守不合并。
+        return bool(fine_region) and coarse_region == fine_region
+
+    if coarse_level == "city":
+        # city 与 city/district：城市名必须相同。
+        if coarse_city != fine_city:
+            return False
+        if not coarse_region:
+            # 省级为空的 city 键（如 city::天津市）只比较城市名。
+            return True
+        return bool(fine_region) and coarse_region == fine_region
+
+    # 两侧都是 district：区县名、城市名（若都有）和省份（若都有）都要一致。
+    if coarse_city and fine_city and coarse_city != fine_city:
+        return False
+    return not (coarse_region and fine_region) or coarse_region == fine_region
+
+
+def region_keys_overlap(left: frozenset[str], right: frozenset[str]) -> bool:
+    """两组区域键是否有任意一对按层级包含相交。
+
+    纯函数、对称、无副作用：任一侧为空集合时返回 ``False``（保持保守策略），
+    无法解析的键按不相交处理。
+    """
+    if not left or not right:
+        return False
+    return any(
+        _region_keys_intersect(left_key, right_key)
+        for left_key in left
+        for right_key in right
+    )
+
+
 def event_time_window(
     *,
     start_at: datetime | None,
@@ -110,12 +191,12 @@ def windows_overlap(
 
 
 def should_merge(left: AlertGroupMember, right: AlertGroupMember) -> bool:
-    """两条提醒是否属于同一展示组：同桶 + 时间重叠 + 区域有交集。"""
+    """两条提醒是否属于同一展示组：同桶 + 时间重叠 + 区域层级相交。"""
     if left.bucket != right.bucket:
         return False
     if not left.region_keys or not right.region_keys:
         return False
-    if not (left.region_keys & right.region_keys):
+    if not region_keys_overlap(left.region_keys, right.region_keys):
         return False
     return windows_overlap(
         (left.start_at, left.end_at), (right.start_at, right.end_at)
@@ -133,8 +214,8 @@ def should_merge_event(
 ) -> bool:
     """两个事件是否属于同一展示簇。
 
-    与提醒级 ``should_merge`` 同源：事件类型相同、两侧区域键都非空且有交集、
-    时间窗重叠才合并；缺地区或时间窗无法判定时保守地不合并（各自成簇）。
+    与提醒级 ``should_merge`` 同源：事件类型相同、两侧区域键都非空且按层级
+    包含相交、时间窗重叠才合并；缺地区或时间窗无法判定时保守地不合并（各自成簇）。
     区别只在维度：提醒级还要求同供应商，事件级不区分供应商（一个事件可关联
     多个供应商，簇仍是一个）。
     """
@@ -142,7 +223,7 @@ def should_merge_event(
         return False
     if not left_region_keys or not right_region_keys:
         return False
-    if not (left_region_keys & right_region_keys):
+    if not region_keys_overlap(left_region_keys, right_region_keys):
         return False
     if left_window is None or right_window is None:
         return False

@@ -318,6 +318,71 @@ class TestClusterMerging:
             f"weather:浙江省宁波市:{NOW.date().isoformat()}"
         )
 
+    def test_province_wide_and_local_weather_events_form_one_cluster(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        """省级公告与市/区县地方事件按层级包含合并为一个事件簇。"""
+        supplier = _supplier(db_session, "CLU-HIER")
+        province = _event(
+            db_session,
+            "clu-hier-province",
+            region="山东省",
+            city=None,
+            start_at=NOW,
+            end_at=NOW + 3 * DAY,
+        )
+        city = _event(
+            db_session,
+            "clu-hier-city",
+            region="山东省",
+            city="潍坊市",
+            start_at=NOW + DAY,
+            end_at=NOW + 3 * DAY,
+        )
+        district = _event(
+            db_session,
+            "clu-hier-district",
+            region="山东省",
+            city="潍坊市",
+            district="青州市",
+            start_at=NOW,
+            end_at=NOW + 2 * DAY,
+        )
+        # 不同省、不同类型：都不应与上面的簇合并。
+        other_city = _event(
+            db_session,
+            "clu-hier-other-city",
+            region="江苏省",
+            city="苏州市",
+            start_at=NOW,
+            end_at=NOW + 2 * DAY,
+        )
+        other_type = _event(
+            db_session,
+            "clu-hier-other-type",
+            event_type="geological",
+            region="山东省",
+            city="潍坊市",
+            start_at=NOW,
+            end_at=NOW + 2 * DAY,
+        )
+        for event in (province, city, district, other_city, other_type):
+            _alert(db_session, event, supplier)
+        db_session.commit()
+
+        payload = _clusters(client)
+
+        assert payload["total"] == 3
+        merged = next(
+            item for item in payload["items"] if item["event_count"] == 3
+        )
+        assert {member["event_id"] for member in merged["members"]} == {
+            province.id,
+            city.id,
+            district.id,
+        }
+        assert merged["cluster_id"].startswith("weather:")
+
     def test_missing_region_or_non_overlapping_window_never_merges(
         self, client: TestClient, db_session: Session
     ) -> None:

@@ -130,9 +130,9 @@ export const sourceSignalsPath = (sourceId: string, scope: SourceSignalScope, pa
   `${routePaths.sources}/${sourceId}/signals?scope=${scope}&page=${page}`
 );
 
-export type SupplierStatusFilter = 'all' | 'normal' | 'high_risk' | 'paused';
+export type SupplierStatusFilter = 'all' | 'active' | 'normal' | 'high_risk' | 'paused';
 
-const supplierStatusFilters: readonly SupplierStatusFilter[] = ['all', 'normal', 'high_risk', 'paused'];
+const supplierStatusFilters: readonly SupplierStatusFilter[] = ['all', 'active', 'normal', 'high_risk', 'paused'];
 
 export const isSupplierStatusFilter = (value: string | null): value is SupplierStatusFilter => (
   value !== null && supplierStatusFilters.includes(value as SupplierStatusFilter)

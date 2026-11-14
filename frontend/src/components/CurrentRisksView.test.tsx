@@ -1,5 +1,7 @@
-import {cleanup, render, screen, within} from '@testing-library/react';
+import {cleanup, render as baseRender, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type {ReactElement} from 'react';
+import {MemoryRouter} from 'react-router-dom';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import type {RiskAlertSummary} from '../api';
 import type {RiskItem, RiskItemMergedEvent} from '../types';
@@ -71,6 +73,10 @@ const partialGroup = (): RiskItem => groupedItem({id: '1', companyName: '组内�
   }),
   mergedEvent(),
 ]);
+
+const render = (element: ReactElement, entries: string[] = ['/risks']) => (
+  baseRender(<MemoryRouter initialEntries={entries}>{element}</MemoryRouter>)
+);
 
 afterEach(cleanup);
 
@@ -387,5 +393,22 @@ describe('组内事件有效期（按供应商视图）', () => {
     expect(screen.queryByText('部分失效')).not.toBeInTheDocument();
     // 单条不再重复 min ~ max 的组摘要，仍保留原有截止/复核信息
     expect(screen.getByText('截止')).toBeInTheDocument();
+  });
+});
+
+describe('当前风险列表 URL 等级筛选', () => {
+  it('从 ?level=P1 进入时直接按 P1 过滤', () => {
+    const items = [
+      baseItem({id: '1', companyName: 'P1供应商', level: 'P1'}),
+      baseItem({id: '2', companyName: 'P2供应商', level: 'P2'}),
+    ];
+    render(
+      <CurrentRisksView riskItems={items} summary={null} onSelectRisk={vi.fn()} />,
+      ['/risks?level=P1'],
+    );
+
+    expect(screen.getByLabelText('风险等级')).toHaveValue('P1');
+    expect(screen.getByText('P1供应商')).toBeInTheDocument();
+    expect(screen.queryByText('P2供应商')).not.toBeInTheDocument();
   });
 });

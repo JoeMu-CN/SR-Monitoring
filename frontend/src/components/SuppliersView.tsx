@@ -9,6 +9,7 @@ const SEARCH_DEBOUNCE_MS = 300;
 
 const statusOptions: ReadonlyArray<readonly [SupplierStatusFilter, string]> = [
   ['all', '全部'],
+  ['active', '监控中'],
   ['high_risk', '当前风险'],
   ['normal', '正常监控'],
   ['paused', '暂停监控'],

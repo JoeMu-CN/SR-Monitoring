@@ -45,7 +45,7 @@ import {RuleEngineView} from './components/RuleEngineView';
 import {SCHEDULER_LOG_PERMISSION, SchedulerLiveView} from './components/SchedulerLiveView';
 import {SuppliersView} from './components/SuppliersView';
 import {UsersManagementView} from './components/UsersManagementView';
-import {eventDetailPath, riskDetailPath, routePaths, routePermissions} from './routes';
+import {eventDetailPath, riskDetailPath, routePaths, routePermissions, suppliersPath} from './routes';
 import {monitoringHealthRefreshMsForPath, useMonitoringHealth} from './useMonitoringHealth';
 
 const SIDEBAR_STAGE_STORAGE_KEY = 'sr-sidebar-collapsed';
@@ -551,7 +551,7 @@ export function App() {
   const riskRouteView = <RiskRouteView riskItems={riskItems} summary={riskAlertSummary} expiredItems={expiredRiskItems} expiredTotal={expiredRiskTotal} expiredLoading={expiredRiskLoading} expiredError={expiredRiskError} onLoadExpired={loadExpiredRisks} onAskAssistant={handleAskAssistant} onCloseDetail={() => navigate(routePaths.risks)} onExportReport={(risk) => { setReportRisk(risk); setIsExportModalOpen(true); navigate(routePaths.risks); }} onSelectRisk={selectRisk} onRequestError={handleDetailRequestError} />;
   const eventClusterPage = eventClusterPages[riskState] ?? null;
   const routeViews: RouteViews = {
-    overview: <OverviewView onSelectRisk={selectRisk} onViewAllRisks={() => navigate(routePaths.risks)} onRequestError={handleDetailRequestError} monitoringHealth={monitoringHealth} eventSummary={eventClusterSummary} />,
+    overview: <OverviewView onSelectRisk={selectRisk} onViewAllRisks={() => navigate(routePaths.risks)} onViewRiskLevels={(level) => { setRiskViewMode('suppliers'); navigate(level ? `${routePaths.risks}?level=${level}` : routePaths.risks); }} onViewSuppliers={() => navigate(suppliersPath('', 'active'))} onRequestError={handleDetailRequestError} monitoringHealth={monitoringHealth} />,
     // /risks 默认「事件」视图；「供应商」视图复用现有供应商维度列表（含 /risks/:alertId 详情）。
     // 标题与页签在 App 层只渲染一份、位置固定：切换子视图只替换下方面板，导航不会跳动。
     risks: (

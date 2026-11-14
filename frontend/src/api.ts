@@ -645,7 +645,7 @@ export interface SupplierCollection {
   total: number;
 }
 
-export type SupplierStatusFilter = 'all' | 'normal' | 'high_risk' | 'paused';
+export type SupplierStatusFilter = 'all' | 'active' | 'normal' | 'high_risk' | 'paused';
 
 // 后端 GET /api/v1/suppliers 的 limit 上限为 100（Query(le=100)），全量加载按该上限分页拉取。
 export const SUPPLIER_MAX_LIMIT = 100;
@@ -653,6 +653,7 @@ export const SUPPLIER_MAX_LIMIT = 100;
 // 监控状态在后端只有 enabled 与 has_current_alert 两个维度，这里固定四种前端语义的映射。
 const supplierStatusFilterParams: Record<SupplierStatusFilter, ReadonlyArray<readonly [string, string]>> = {
   all: [],
+  active: [['enabled', 'true']],
   normal: [['enabled', 'true'], ['has_current_alert', 'false']],
   high_risk: [['enabled', 'true'], ['has_current_alert', 'true']],
   paused: [['enabled', 'false']],

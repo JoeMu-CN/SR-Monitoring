@@ -558,8 +558,8 @@ describe('App loadData：Agent 状态接口失败不阻塞只读角色主数据'
     expect(await screen.findByText('供应链风险监控总览大屏')).toBeInTheDocument();
     // 最近风险提醒（来自 dashboardSummary.recent_alerts）正常渲染
     expect((await screen.findAllByText('示例精密电子有限公司')).length).toBeGreaterThan(0);
-    // 主 KPI 已改为事件口径：当前风险事件 22（来自事件簇汇总）
-    expect(screen.getByTestId('overview-metric-total')).toHaveTextContent('22');
+    // 主 KPI 使用当前风险提醒总数（本测试数据为 1），不是事件簇汇总。
+    expect(screen.getByTestId('overview-metric-total')).toHaveTextContent('1');
     expect(screen.queryByText('权限不足')).not.toBeInTheDocument();
   });
 
@@ -895,7 +895,7 @@ describe('App /overview 与 loadData 解耦', () => {
     renderApp('/overview');
 
     expect(await screen.findByText('供应链风险监控总览大屏')).toBeInTheDocument();
-    expect(await screen.findByTestId('overview-metric-total')).toHaveTextContent('22');
+    expect(await screen.findByTestId('overview-metric-total')).toHaveTextContent('1');
     expect(screen.queryByText('正在加载供应链风险数据…')).not.toBeInTheDocument();
   });
 
@@ -906,7 +906,7 @@ describe('App /overview 与 loadData 解耦', () => {
     renderApp('/overview');
 
     expect(await screen.findByText('供应链风险监控总览大屏')).toBeInTheDocument();
-    expect(await screen.findByTestId('overview-metric-total')).toHaveTextContent('22');
+    expect(await screen.findByTestId('overview-metric-total')).toHaveTextContent('1');
   });
 
   it('summary 返回 401 时经 App 统一处理清理会话并退回登录页', async () => {
@@ -977,7 +977,7 @@ describe('App 监控健康只读诊断', () => {
     const banner = await screen.findByTestId('monitoring-health-banner', {}, {timeout: 5000});
     expect(banner).toHaveAttribute('data-state', 'degraded');
     expect(banner.textContent).toContain('当前监控链路异常');
-    expect(screen.queryByTestId('overview-metric-total')).toHaveTextContent('22');
+    expect(screen.queryByTestId('overview-metric-total')).toHaveTextContent('1');
   });
 
   it('/sources 页同样接入诊断：来源新鲜度与健康横幅均按权限请求', async () => {

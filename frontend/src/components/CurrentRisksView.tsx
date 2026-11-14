@@ -1,4 +1,5 @@
 import {useMemo, useState} from 'react';
+import {useSearchParams} from 'react-router-dom';
 import {AnimatePresence, motion} from 'motion/react';
 import {ChevronDown, ChevronRight, MapPin, RotateCcw, Search, SearchX} from 'lucide-react';
 import {EVENT_TYPE_LABELS, formatProcessingState, formatValidityReasonLabel, formatValidityState, type RiskAlertSummary} from '../api';
@@ -14,6 +15,9 @@ import {
 } from './EventValidityGantt';
 
 const RISK_LEVELS = ['P1', 'P2', 'P3', 'P4'] as const;
+const isRiskLevel = (value: string | null): value is (typeof RISK_LEVELS)[number] => (
+  value !== null && RISK_LEVELS.includes(value as (typeof RISK_LEVELS)[number])
+);
 /** 无异常的有效期原因：每个当前有效事件都会带，展示出来只是噪音。 */
 const SILENT_VALIDITY_REASONS = new Set(['effective_signal_support', 'active']);
 
@@ -47,10 +51,20 @@ const countByLevel = (levels: readonly {readonly level: string; readonly count: 
   ])) as Record<(typeof RISK_LEVELS)[number], number>;
 
 export const CurrentRisksView = ({riskItems, summary, expiredItems, expiredTotal, expiredLoading, expiredError, onLoadExpired, onSelectRisk}: CurrentRisksViewProps) => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  // 等级筛选写入 URL，供总览 KPI 直接跳转到对应等级；非法值回落全部。
+  const levelParam = searchParams.get('level');
+  const selectedLevel = isRiskLevel(levelParam) ? levelParam : 'all';
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedLevel, setSelectedLevel] = useState('all');
   const [selectedType, setSelectedType] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'valid' | 'invalid'>('valid');
+
+  const selectLevel = (level: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (level === 'all') next.delete('level');
+    else next.set('level', level);
+    setSearchParams(next, {replace: true});
+  };
 
   // 已失效口径优先使用独立数据源；未接入时保持旧行为（在 current 数据上本地过滤）。
   const invalidItems = expiredItems ?? riskItems.filter((item) => item.status === 'invalid');
@@ -99,7 +113,7 @@ export const CurrentRisksView = ({riskItems, summary, expiredItems, expiredTotal
 
   const reset = () => {
     setSearchTerm('');
-    setSelectedLevel('all');
+    selectLevel('all');
     setSelectedType('all');
     setStatusFilter('valid');
   };
@@ -132,7 +146,7 @@ export const CurrentRisksView = ({riskItems, summary, expiredItems, expiredTotal
             <select
               aria-label="风险等级"
               value={selectedLevel}
-              onChange={(event) => setSelectedLevel(event.target.value)}
+              onChange={(event) => selectLevel(event.target.value)}
               className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-bold text-[#185fa5] outline-none dark:border-slate-700 dark:bg-slate-900"
             >
               <option value="all">全部</option>

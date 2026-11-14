@@ -130,6 +130,8 @@ interface RenderOptions {
   readonly index?: number;
   readonly onSelectRisk?: (item: RiskItem) => void;
   readonly onViewAllRisks?: () => void;
+  readonly onViewRiskLevels?: (level?: 'P1' | 'P2' | 'P3' | 'P4') => void;
+  readonly onViewSuppliers?: () => void;
   readonly onRequestError?: (error: ApiError) => void;
   readonly monitoringHealth?: MonitoringHealthSnapshot;
 }
@@ -137,6 +139,8 @@ interface RenderOptions {
 const renderOverview = (options: RenderOptions = {}) => {
   const onSelectRisk = options.onSelectRisk ?? vi.fn();
   const onViewAllRisks = options.onViewAllRisks ?? vi.fn();
+  const onViewRiskLevels = options.onViewRiskLevels ?? vi.fn();
+  const onViewSuppliers = options.onViewSuppliers ?? vi.fn();
   const onRequestError = options.onRequestError ?? vi.fn();
   const result = render(
     <MemoryRouter initialEntries={[...(options.entries ?? ['/overview'])]} initialIndex={options.index}>
@@ -148,6 +152,8 @@ const renderOverview = (options: RenderOptions = {}) => {
               <OverviewView
                 onSelectRisk={onSelectRisk}
                 onViewAllRisks={onViewAllRisks}
+                onViewRiskLevels={onViewRiskLevels}
+                onViewSuppliers={onViewSuppliers}
                 onRequestError={onRequestError}
                 monitoringHealth={options.monitoringHealth ?? readyHealth(monitoringHealthOk)}
               />
@@ -159,7 +165,7 @@ const renderOverview = (options: RenderOptions = {}) => {
       </Routes>
     </MemoryRouter>,
   );
-  return {onSelectRisk, onViewAllRisks, onRequestError, ...result};
+  return {onSelectRisk, onViewAllRisks, onViewRiskLevels, onViewSuppliers, onRequestError, ...result};
 };
 
 beforeEach(() => {
@@ -502,6 +508,26 @@ describe('OverviewView 导航回调', () => {
 
     await user.click(await screen.findByRole('button', {name: /全部风险/}));
     expect(onViewAllRisks).toHaveBeenCalledTimes(1);
+  });
+
+  it('KPI 卡片可点击跳转到供应商与对应风险等级', async () => {
+    const onViewRiskLevels = vi.fn();
+    const onViewSuppliers = vi.fn();
+    const user = userEvent.setup();
+    renderOverview({onViewRiskLevels, onViewSuppliers});
+    await screen.findByText('供应链风险监控总览大屏');
+
+    await user.click(screen.getByTestId('overview-metric-active'));
+    expect(onViewSuppliers).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByTestId('overview-metric-total'));
+    expect(onViewRiskLevels).toHaveBeenLastCalledWith();
+
+    await user.click(screen.getByTestId('overview-metric-p1'));
+    expect(onViewRiskLevels).toHaveBeenLastCalledWith('P1');
+
+    await user.click(screen.getByTestId('overview-metric-p2'));
+    expect(onViewRiskLevels).toHaveBeenLastCalledWith('P2');
   });
 
   it('点击最近风险行触发 onSelectRisk 并携带映射后的风险项', async () => {

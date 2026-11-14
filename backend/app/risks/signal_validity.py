@@ -162,8 +162,10 @@ def classify_pending_signal(
 
 
 def signal_validity_window(signal: RawSignal) -> ValidityWindow | None:
+    state = signal.validity_state
     if (
-        signal.validity_state != ValidityState.ACTIVE
+        state is None
+        or state != ValidityState.ACTIVE
         or signal.validity_profile is None
         or signal.validity_mode is None
         or signal.valid_from is None
@@ -172,7 +174,7 @@ def signal_validity_window(signal: RawSignal) -> ValidityWindow | None:
     return ValidityWindow(
         profile=ValidityProfile(signal.validity_profile),
         mode=ValidityMode(signal.validity_mode),
-        state=ValidityState(signal.validity_state),
+        state=ValidityState(state),
         valid_from=signal.valid_from,
         valid_until=signal.valid_until,
         review_due_at=signal.review_due_at,

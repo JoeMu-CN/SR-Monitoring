@@ -63,7 +63,10 @@ _ANCHOR_FAILURE: dict[str, tuple[VerificationStatus, str]] = {
     "busy": ("busy", "天眼查额度锁繁忙，本次未完成核查"),
     "empty": ("empty", "天眼查未检索到该企业主体记录，本次未产生有效证据"),
 }
-_DEFAULT_ANCHOR_FAILURE = ("error", "天眼查主体锚定失败，本次未完成核查")
+_DEFAULT_ANCHOR_FAILURE: tuple[VerificationStatus, str] = (
+    "error",
+    "天眼查主体锚定失败，本次未完成核查",
+)
 
 # 已完整取数的维度状态；其余（error/quota_exhausted/busy/not_configured）计入
 # 未完成维度。

@@ -17,9 +17,11 @@ from calendar import monthrange
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Lock
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, func, or_, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -765,10 +767,13 @@ def age_pending_signal_priorities(
         )
         if not oldest_ids:
             return 0
-        result = session.execute(
-            update(RawSignal)
-            .where(RawSignal.id.in_(oldest_ids))
-            .values(priority=func.least(RawSignal.priority + 5, 90))
+        result = cast(
+            CursorResult[Any],
+            session.execute(
+                update(RawSignal)
+                .where(RawSignal.id.in_(oldest_ids))
+                .values(priority=func.least(RawSignal.priority + 5, 90))
+            ),
         )
         session.commit()
         return int(result.rowcount or 0)

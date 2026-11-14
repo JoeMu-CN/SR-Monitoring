@@ -39,7 +39,9 @@ from app.agent.tyc_report import (
 )
 
 #: 上下文语义版本：升版即表示字段或预算语义变化，历史数据不自动回填。
-ANALYSIS_CONTEXT_VERSION: Final[str] = "tyc-analysis-context-v1"
+ANALYSIS_CONTEXT_VERSION: Final[Literal["tyc-analysis-context-v1"]] = (
+    "tyc-analysis-context-v1"
+)
 #: ``raw_data`` 中仅供模型消费的私有字段；报告解析方只剔除这些键。
 PRIVATE_RAW_FIELD: Final[str] = "analysis_context"
 PRIVATE_RAW_FIELDS: Final[frozenset[str]] = frozenset({PRIVATE_RAW_FIELD})

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -34,8 +34,9 @@ def current_alert_rows(
     filters = [current_alert_condition(now_utc)]
     if supplier_id is not None:
         filters.append(SupplierEventMatch.supplier_id == supplier_id)
-    return list(
-        session.execute(
+    return [
+        cast(AlertRow, row)
+        for row in session.execute(
             select(RiskAlert, SupplierEventMatch, RiskEvent, Supplier)
             .join(SupplierEventMatch, RiskAlert.match_id == SupplierEventMatch.id)
             .join(RiskEvent, SupplierEventMatch.event_id == RiskEvent.id)
@@ -43,7 +44,7 @@ def current_alert_rows(
             .where(*filters)
             .order_by(RiskAlert.id)
         ).all()
-    )
+    ]
 
 
 def group_current_rows(

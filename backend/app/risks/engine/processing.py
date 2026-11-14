@@ -236,7 +236,7 @@ def process_event(
     if analysis.status != "succeeded" or analysis.result is None:
         raise ValueError("AI 分析尚未成功")
     if not is_raw_signal_effective(signal, now_utc=now):
-        raise InactiveRiskSignalError(signal.id, signal.validity_state)
+        raise InactiveRiskSignalError(signal.id, str(signal.validity_state))
     result = SignalAnalysisResult.model_validate(analysis.result)
     # 画像报告：服务端确定性注入主体、稳定身份与唯一目标供应商（其余信号原样通过）。
     result, profile_target = resolve_profile_target(session, signal, result)

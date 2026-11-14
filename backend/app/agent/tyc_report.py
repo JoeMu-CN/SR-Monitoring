@@ -157,7 +157,7 @@ def build_risk_report(
 
 
 # 命中维度展示顺序：风险等级高的在前，无等级的最后。
-_RISK_LEVEL_ORDER: dict[RiskLevel, int] = {
+_RISK_LEVEL_ORDER: dict[RiskLevel | None, int] = {
     RiskLevel.HIGH: 0,
     RiskLevel.ALERT: 1,
     RiskLevel.MEDIUM: 2,

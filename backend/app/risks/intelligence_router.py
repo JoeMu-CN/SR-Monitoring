@@ -11,12 +11,14 @@
 也不引入任何写接口（生成只由 Scheduler 触发）。
 """
 
-from typing import Annotated, Any
+from collections.abc import Sequence
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import Row, func, select
 from sqlalchemy.orm import Session
 
+from app.ai.intelligence_schemas import IntelligenceCategory
 from app.auth.models import User
 from app.auth.security import PERM_RISK_VIEW, require_permission
 from app.database import get_session
@@ -34,7 +36,7 @@ RiskView = Annotated[User, Depends(require_permission(PERM_RISK_VIEW))]
 
 
 def _report_rows(
-    session: Session, rows: list[tuple[IntelligenceReport, RiskEvent]]
+    session: Session, rows: Sequence[Row[tuple[IntelligenceReport, RiskEvent]]]
 ) -> list[IntelligenceReportRead]:
     """批量取事件的首条信号与信源，避免逐条查询；孤儿事件用安全默认值兜底。"""
     signals: dict[int, RawSignal] = {}
@@ -70,7 +72,8 @@ def _report_rows(
             IntelligenceReportRead(
                 id=report.id,
                 event_id=event.id,
-                category=report.category,
+                # category 由 ck_intelligence_reports_category 约束在 policy/industry。
+                category=cast(IntelligenceCategory, report.category),
                 status=report.status,
                 title=signal.title if signal is not None else "信号源已失效",
                 event_summary=event.summary,

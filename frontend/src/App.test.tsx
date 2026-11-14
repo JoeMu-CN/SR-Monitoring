@@ -51,6 +51,7 @@ vi.mock('./api', async (importOriginal) => {
       eventDetail: vi.fn(),
       dashboardSummary: vi.fn(),
       chat: vi.fn(),
+      streamChat: vi.fn(),
       chatSteps: vi.fn(),
       suppliers: vi.fn(),
       supplierAll: vi.fn(),
@@ -481,6 +482,16 @@ const defaultMocks = (overrides: {permissions?: string[]; user?: AuthUser; agent
   vi.mocked(api.riskEventClusterSummary).mockResolvedValue(eventClusterSummaryOk);
   // 助手运行期步骤轮询：默认返回空快照，未发送消息的用例不会被定时器干扰。
   vi.mocked(api.chatSteps).mockResolvedValue({run_token: 'test-run', status: 'done', steps: []});
+  // 组件走流式端点；默认委托给被 mock 的 chat，既有断言仍观察 chat 调用。
+  vi.mocked(api.streamChat).mockImplementation(async (question, sessionId, runToken, handlers) => {
+    const response = await vi.mocked(api.chat)(question, sessionId, runToken);
+    if (!response) {
+      handlers.onError?.('助手服务暂时不可用');
+      return;
+    }
+    handlers.onToken?.(response.answer);
+    handlers.onDone?.(response);
+  });
   vi.mocked(api.dashboardSummary).mockResolvedValue(dashboardSummaryOk);
   vi.mocked(api.suppliers).mockResolvedValue({items: [supplierBackend], total: 1, limit: 20, offset: 0});
   vi.mocked(api.supplierAll).mockResolvedValue({items: [supplierBackend], total: 1});

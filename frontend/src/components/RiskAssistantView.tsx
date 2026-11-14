@@ -119,7 +119,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
   const stepTimeline = useRiskAssistantStepTimeline();
   const stepRows = stepTimeline.rows;
   const stopStepsPolling = stepTimeline.stop;
-  const startStepsPolling = stepTimeline.start;
+  const pushStep = stepTimeline.push;
 
   const scrollToBottom = () => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -234,6 +234,12 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
     query_current_alerts: '检索当前有效的 P1–P4 风险提醒',
     get_alert_detail: '查看单条提醒的评分明细与证据链',
     get_supplier_360: '查看供应商档案、当前告警与近期事件',
+    query_alert_trend: '查看风险趋势与分布',
+    get_monitoring_status: '查看监控运行状态',
+    query_intelligence: '检索政策/行业情报',
+    list_research_reports: '检索研究报告',
+    get_research_report: '读取研究报告引用',
+    analyze_region_impact: '按地区近似分析影响',
     verify_company: '只读企业核查（清单内返回已采集证据）',
     get_budget: '查询天眼查真实调用额度',
   };
@@ -317,39 +323,89 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
 
     // 每次发送使用新的运行令牌；start 内部会先作废上一轮并清空旧步骤，再按 700ms 增量轮询。
     const runToken = createRunToken();
+    const assistantId = `asst-${runToken}`;
     activeRunTokenRef.current = runToken;
     setCancelling(false);
-    startStepsPolling(runToken);
+    // 流式路径直接消费 SSE step 事件，不再启动 700ms 步骤轮询。
+    stopStepsPolling();
+    setMessages((prev) => [...prev, {
+      id: assistantId,
+      sender: 'assistant',
+      timestamp: new Date().toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}),
+      content: '',
+    }]);
 
     try {
-      const response = await api.chat(queryText, sessionId, runToken);
-      // 运行期间用户重置/切换会话后，迟到的旧响应不得写入新视图。
-      if (activeRunTokenRef.current !== runToken) return;
-      setSessionId(response.session_id);
-      const responseMsg = buildResponseMessage(response.answer, response.tool_calls, response.plan, response.answer_detail);
-      setMessages((prev) => [...prev, responseMsg]);
-      // 核查已写入告警：立即重取风险列表，不必等浏览器刷新。
-      // 刷新失败只追加次级提示，不得把已成功的核查改写成查询失败。
-      if (onAlertsChanged && writesRiskAlerts(response.tool_calls)) {
-        try {
-          await onAlertsChanged();
-        } catch (caught) {
-          const reason = caught instanceof Error ? caught.message : '未知原因';
-          setMessages((prev) => [...prev, {
-            id: `asst-refresh-${Date.now()}`,
-            sender: 'assistant',
-            timestamp: new Date().toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}),
-            content: `风险列表刷新失败：${reason}。全部风险事件页仍显示核查前的数据，请手动刷新页面。`,
-          }]);
-        }
-      }
+      await api.streamChat(queryText, sessionId, runToken, {
+        onPlan: (plan) => {
+          if (activeRunTokenRef.current !== runToken) return;
+          setMessages((prev) => prev.map((message) => (
+            message.id === assistantId ? {...message, plan} : message
+          )));
+        },
+        onStep: (step) => {
+          if (activeRunTokenRef.current !== runToken) return;
+          pushStep(step.kind, step.tool);
+        },
+        onToken: (text) => {
+          if (activeRunTokenRef.current !== runToken) return;
+          setMessages((prev) => prev.map((message) => (
+            message.id === assistantId
+              ? {...message, content: `${message.content}${text}`}
+              : message
+          )));
+        },
+        onDone: (response) => {
+          if (activeRunTokenRef.current !== runToken) return;
+          setSessionId(response.session_id);
+          const responseMsg = buildResponseMessage(
+            response.answer,
+            response.tool_calls,
+            response.plan,
+            response.answer_detail,
+          );
+          setMessages((prev) => prev.map((message) => (
+            message.id === assistantId ? {...responseMsg, id: assistantId} : message
+          )));
+          // 核查已写入告警：立即重取风险列表，不必等浏览器刷新。
+          // 刷新失败只追加次级提示，不得把已成功的核查改写成查询失败。
+          if (onAlertsChanged && writesRiskAlerts(response.tool_calls)) {
+            void onAlertsChanged().catch((caught) => {
+              const reason = caught instanceof Error ? caught.message : '未知原因';
+              setMessages((prev) => [...prev, {
+                id: `asst-refresh-${Date.now()}`,
+                sender: 'assistant',
+                timestamp: new Date().toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}),
+                content: `风险列表刷新失败：${reason}。全部风险事件页仍显示核查前的数据，请手动刷新页面。`,
+              }]);
+            });
+          }
+        },
+        onError: (message) => {
+          if (activeRunTokenRef.current !== runToken) return;
+          setMessages((prev) => prev.map((item) => (
+            item.id === assistantId
+              ? {
+                ...item,
+                content: item.content
+                  ? `${item.content}\n\n查询中断：${message}`
+                  : `查询失败：${message}。请检查服务状态后重试。`,
+              }
+              : item
+          )));
+        },
+      });
     } catch (caught) {
-      setMessages((prev) => [...prev, {
-        id: `asst-error-${Date.now()}`,
-        sender: 'assistant',
-        timestamp: new Date().toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}),
-        content: `查询失败：${caught instanceof Error ? caught.message : '助手服务暂时不可用'}。请检查服务状态后重试。`,
-      }]);
+      if (activeRunTokenRef.current === runToken) {
+        setMessages((prev) => prev.map((message) => (
+          message.id === assistantId
+            ? {
+              ...message,
+              content: `查询失败：${caught instanceof Error ? caught.message : '助手服务暂时不可用'}。请检查服务状态后重试。`,
+            }
+            : message
+        )));
+      }
     } finally {
       // 只有当前运行仍属于本轮时才收口；重置/新发送后迟到的旧响应不得停掉新轮询。
       if (activeRunTokenRef.current === runToken) {
@@ -359,7 +415,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
         setIsTyping(false);
       }
     }
-  }, [input, isTyping, onAlertsChanged, riskItems, sessionId, suppliers, startStepsPolling, stopStepsPolling]);
+  }, [input, isTyping, onAlertsChanged, pushStep, riskItems, sessionId, suppliers, stopStepsPolling]);
 
   const mapHistoryMessage = (message: AgentMessageRead): ChatMessage => {
     const toolCalls: ToolCall[] = (message.tool_calls ?? []).map((call, index) => ({

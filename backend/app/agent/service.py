@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import cast
 
@@ -45,8 +46,11 @@ from app.agent.turn_tracker import (
     record_step,
     start_run,
 )
+from app.config import AGENT_COMPOSE_ENABLED, AGENT_PLANNER_ENABLED
 
 logger = logging.getLogger(__name__)
+
+EventSink = Callable[[dict[str, object]], None]
 
 HISTORY_WINDOW = 8
 RISK_QUERY = "risk_query"
@@ -72,13 +76,12 @@ async def chat(
     llm: AgentLLM | None = None,
     owner_user_id: int,
     run_token: str | None = None,
+    event_sink: EventSink | None = None,
 ) -> ChatResponse:
-    """风险查询 Agent：不加载信息源写入工具。
+    """风险查询 Agent：只加载只读工具；清单内核查只读已采集证据。
 
-    ``verify_company`` 对清单内启用供应商有已批准的副作用（写入一条核查证据
-    信号并按规则引擎创建或更新正式告警）；其余工具只读。
-
-    ``run_token`` 存在时，会把真实执行步骤记录到进程内追踪表供前端轮询。
+    ``run_token`` 存在时，会把真实执行步骤记录到进程内追踪表供前端轮询；
+    ``event_sink`` 存在时，把计划、步骤、token 和最终响应以事件形式推送。
     """
     return await _chat(
         session,
@@ -90,6 +93,7 @@ async def chat(
         tools=build_tools(now_utc=datetime.now(UTC)),
         system_prompt=AGENT_SYSTEM_PROMPT,
         run_token=run_token,
+        event_sink=event_sink,
     )
 
 
@@ -175,6 +179,7 @@ async def _chat(
     system_prompt: str,
     persisted_question: str | None = None,
     run_token: str | None = None,
+    event_sink: EventSink | None = None,
 ) -> ChatResponse:
     active_session = _load_or_create_session(
         session, session_id, agent_kind, owner_user_id
@@ -192,15 +197,34 @@ async def _chat(
     session.commit()
 
     active_llm = llm or get_agent_llm()
+
+    def emit(event: dict[str, object]) -> None:
+        if event_sink is not None:
+            event_sink(event)
+
+    def finish(response: ChatResponse) -> ChatResponse:
+        emit({"type": "done", "response": response.model_dump(mode="json")})
+        return response
+
+    async def on_token(text: str) -> None:
+        emit({"type": "token", "text": text})
+
     on_step: StepCallback | None = None
     if run_token is not None:
         start_run(run_token, owner_user_id)
-        on_step = _step_recorder(run_token)
+        on_step = _step_recorder(run_token, event_sink)
 
     plan: AgentTaskPlan | None = None
     effective_prompt = system_prompt
-    if agent_kind == RISK_QUERY:
+    if agent_kind == RISK_QUERY and AGENT_PLANNER_ENABLED:
         plan = await _safe_plan(active_llm, question, history)
+        plan_read = _plan_read(plan)
+        emit(
+            {
+                "type": "plan",
+                "plan": plan_read.model_dump(mode="json") if plan_read else None,
+            }
+        )
         if (
             plan is not None
             and plan.clarification
@@ -227,11 +251,13 @@ async def _chat(
                     error=None,
                     plan=plan,
                 )
-            return ChatResponse(
-                session_id=active_session.id,
-                answer=answer,
-                tool_calls=[],
-                plan=_plan_read(plan),
+            return finish(
+                ChatResponse(
+                    session_id=active_session.id,
+                    answer=answer,
+                    tool_calls=[],
+                    plan=plan_read,
+                )
             )
         if plan is not None:
             effective_prompt = f"{system_prompt}\n\n【本轮任务计划】\n{plan.to_prompt()}"
@@ -249,6 +275,7 @@ async def _chat(
             system_prompt=effective_prompt,
             on_step=on_step,
             cancel_check=(lambda: is_cancelled(run_token)) if run_token else None,
+            on_token=on_token if event_sink is not None else None,
         )
     except AgentCancelled:
         cancelled = True
@@ -281,11 +308,13 @@ async def _chat(
             )
         )
         session.commit()
-        return ChatResponse(
-            session_id=active_session.id,
-            answer=answer,
-            tool_calls=[],
-            plan=_plan_read(plan),
+        return finish(
+            ChatResponse(
+                session_id=active_session.id,
+                answer=answer,
+                tool_calls=[],
+                plan=_plan_read(plan),
+            )
         )
 
     tool_records = [
@@ -297,7 +326,7 @@ async def _chat(
         for call in result.tool_calls
     ]
     answer_detail = None
-    if result.tool_calls:
+    if result.tool_calls and AGENT_COMPOSE_ENABLED:
         try:
             answer_detail = await compose_answer(
                 active_llm,
@@ -320,12 +349,14 @@ async def _chat(
         )
     )
     session.commit()
-    return ChatResponse(
-        session_id=active_session.id,
-        answer=_redact_sensitive_text(result.answer),
-        tool_calls=result.tool_calls,
-        plan=_plan_read(plan),
-        answer_detail=answer_detail,
+    return finish(
+        ChatResponse(
+            session_id=active_session.id,
+            answer=_redact_sensitive_text(result.answer),
+            tool_calls=result.tool_calls,
+            plan=_plan_read(plan),
+            answer_detail=answer_detail,
+        )
     )
 
 
@@ -401,11 +432,15 @@ def _persist_run(
         logger.exception("Agent 运行记录落库失败：token=%s", run_token)
 
 
-def _step_recorder(run_token: str) -> StepCallback:
+def _step_recorder(
+    run_token: str, event_sink: EventSink | None = None
+) -> StepCallback:
     """构造绑定 run_token 的步骤回调，避免在 ReAct 循环内反复捕获上下文。"""
 
     def record(kind: str, tool: str | None) -> None:
         record_step(run_token, kind, tool)
+        if event_sink is not None:
+            event_sink({"type": "step", "kind": kind, "tool": tool})
 
     return record
 

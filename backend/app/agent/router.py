@@ -1,6 +1,11 @@
+import asyncio
+import json
+import logging
+from contextlib import suppress
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
@@ -39,6 +44,7 @@ from app.signals.models import DataSource
 
 router = APIRouter(prefix="/api/v1", tags=["风险查询助手"])
 source_agent_router = APIRouter(prefix="/api/v1", tags=["信息源接入助手"])
+logger = logging.getLogger(__name__)
 SessionDependency = Annotated[Session, Depends(get_session)]
 RiskQueryUser = Annotated[User, Depends(require_permission(PERM_RISK_QUERY_USE))]
 SourceAgentUser = Annotated[User, Depends(require_permission(PERM_SOURCE_AGENT_USE))]
@@ -75,6 +81,83 @@ async def chat_endpoint(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"风险查询助手暂时不可用：{exc}",
         ) from exc
+
+
+@router.post("/chat/stream")
+async def chat_stream_endpoint(
+    payload: ChatRequest,
+    session: SessionDependency,
+    user: RiskQueryUser,
+    _csrf: CsrfGuard,
+    request: Request,
+) -> StreamingResponse:
+    """SSE 流式风险查询：plan/step/token/done/error 事件。
+
+    复用与 ``/chat`` 相同的服务编排、权限、运行记录与持久化；仅在客户端
+    断开时取消后台任务，不额外写业务表或调用外部采集。
+    """
+    queue: asyncio.Queue[dict[str, object]] = asyncio.Queue()
+
+    def sink(event: dict[str, object]) -> None:
+        queue.put_nowait(event)
+
+    async def run_chat() -> None:
+        try:
+            await chat(
+                session,
+                payload.question,
+                session_id=payload.session_id,
+                owner_user_id=user.id,
+                run_token=payload.run_token,
+                event_sink=sink,
+            )
+        except AgentSessionAccessError as exc:
+            queue.put_nowait({"type": "error", "message": str(exc)})
+        except AgentConfigurationError as exc:
+            queue.put_nowait({"type": "error", "message": str(exc)})
+        except AgentError as exc:
+            queue.put_nowait(
+                {"type": "error", "message": f"风险查询助手暂时不可用：{exc}"}
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("风险查询助手流式运行失败")
+            queue.put_nowait(
+                {"type": "error", "message": "风险查询助手暂时不可用"}
+            )
+        finally:
+            queue.put_nowait({"type": "__end__"})
+
+    task = asyncio.create_task(run_chat())
+
+    async def event_stream():
+        try:
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15)
+                except TimeoutError:
+                    if await request.is_disconnected():
+                        break
+                    yield ": ping\n\n"
+                    continue
+                if event.get("type") == "__end__":
+                    break
+                if await request.is_disconnected():
+                    break
+                yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+        finally:
+            if not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/chat/steps/{run_token}", response_model=AgentRunStepsRead)

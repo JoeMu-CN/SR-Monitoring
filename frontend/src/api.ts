@@ -1169,6 +1169,14 @@ export interface AgentAnswerRead {
   proposed_actions: AgentProposedActionRead[];
 }
 
+export interface ChatStreamHandlers {
+  onPlan?: (plan: AgentPlanRead | null) => void;
+  onStep?: (step: {kind: AgentStepKind; tool: string | null}) => void;
+  onToken?: (text: string) => void;
+  onDone?: (response: ChatResponse) => void;
+  onError?: (message: string) => void;
+}
+
 export interface ChatResponse {
   session_id: number;
   answer: string;
@@ -1664,6 +1672,95 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+async function streamChat(
+  payload: {question: string; session_id: number | null; run_token: string | null},
+  handlers: ChatStreamHandlers,
+): Promise<void> {
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+  });
+  if (typeof document !== 'undefined') {
+    const csrfCookie = document.cookie.split('; ').find((item) => item.split('=', 1)[0].endsWith('_csrf'));
+    if (csrfCookie) headers.set('X-CSRF-Token', csrfCookie.split('=').slice(1).join('='));
+  }
+  const response = await fetch('/api/v1/chat/stream', {
+    method: 'POST',
+    headers,
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as {detail?: unknown} | null;
+    throw new ApiError(response.status, formatDetail(body?.detail, response.status), body?.detail);
+  }
+  if (response.body === null) {
+    throw new Error('浏览器不支持流式响应');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finished = false;
+
+  const dispatch = (block: string): void => {
+    const data = block
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trim())
+      .join('\n');
+    if (!data) return;
+    let event: Record<string, unknown>;
+    try {
+      event = JSON.parse(data) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    switch (event.type) {
+      case 'plan':
+        handlers.onPlan?.((event.plan as AgentPlanRead | null) ?? null);
+        break;
+      case 'step': {
+        const kind = typeof event.kind === 'string' ? event.kind : '';
+        if (kind === 'analyzing' || kind === 'tool_start' || kind === 'tool_done' || kind === 'finalizing') {
+          handlers.onStep?.({
+            kind,
+            tool: typeof event.tool === 'string' ? event.tool : null,
+          });
+        }
+        break;
+      }
+      case 'token':
+        if (typeof event.text === 'string') handlers.onToken?.(event.text);
+        break;
+      case 'done':
+        finished = true;
+        handlers.onDone?.(event.response as ChatResponse);
+        break;
+      case 'error':
+        finished = true;
+        handlers.onError?.(typeof event.message === 'string' ? event.message : '风险查询助手暂时不可用');
+        break;
+      default:
+        break;
+    }
+  };
+
+  while (true) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, {stream: true});
+    let boundary = buffer.indexOf('\n\n');
+    while (boundary >= 0) {
+      dispatch(buffer.slice(0, boundary));
+      buffer = buffer.slice(boundary + 2);
+      boundary = buffer.indexOf('\n\n');
+    }
+  }
+  if (!finished) {
+    handlers.onError?.('流式连接中断，请重试');
+  }
+}
+
 export const api = {
   auth: {
     me: () => request<AuthMeResponse>('/api/v1/auth/me'),
@@ -1862,6 +1959,15 @@ export const api = {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({question, session_id: sessionId, run_token: runToken ?? null}),
   }),
+  streamChat: (
+    question: string,
+    sessionId: number | null,
+    runToken: string | null,
+    handlers: ChatStreamHandlers,
+  ) => streamChat(
+    {question, session_id: sessionId, run_token: runToken},
+    handlers,
+  ),
   chatSteps: (runToken: string) => request<AgentRunStepsRead>(`/api/v1/chat/steps/${encodeURIComponent(runToken)}`),
   cancelChatRun: (runToken: string) => request<{status: string}>(`/api/v1/chat/runs/${encodeURIComponent(runToken)}/cancel`, {method: 'POST'}),
   agentSessions: () => request<AgentSessionListResponse>('/api/v1/agent/sessions'),

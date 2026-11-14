@@ -13,6 +13,7 @@ vi.mock('../api', async (importOriginal) => {
     api: {
       ...actual.api,
       chat: vi.fn(),
+      streamChat: vi.fn(),
       chatSteps: vi.fn(),
       cancelChatRun: vi.fn(),
       agentSessions: vi.fn(),
@@ -59,6 +60,12 @@ beforeAll(() => {
 beforeEach(() => {
   // 本组测试只观察「是否发送」与「发送了什么」，用挂起 Promise 避免响应渲染干扰计数。
   vi.mocked(api.chat).mockReturnValue(new Promise<ChatResponse>(() => {}));
+  // 默认流式实现委托给被 mock 的 chat：既有断言仍观察 chat 调用，组件走流式路径。
+  vi.mocked(api.streamChat).mockImplementation(async (question, sessionId, runToken, handlers) => {
+    const response = await vi.mocked(api.chat)(question, sessionId, runToken);
+    handlers.onToken?.(response.answer);
+    handlers.onDone?.(response);
+  });
   // 默认步骤轮询返回空步列表；个别用例再覆盖为真实步骤，避免未打桩导致定时器回调抛错。
   vi.mocked(api.chatSteps).mockResolvedValue({run_token: 'test-run', status: 'running', steps: []});
 });
@@ -394,35 +401,30 @@ describe('RiskAssistantView 核查写入告警后触发风险列表刷新', () =
   });
 });
 
-// 运行期增量轮询：真实执行步骤应在助手回复前逐条展示，替换旧的单行只读查询文案。
+// 运行期增量步骤：流式路径直接消费 SSE step 事件，在助手回复前逐条展示。
 describe('RiskAssistantView 运行期执行步骤时间线', () => {
-  const stepsResponse = {
-    run_token: 'test-run',
-    status: 'running' as const,
-    steps: [
-      {index: 1, kind: 'analyzing' as const, tool: null, detail: null},
-      {index: 2, kind: 'tool_start' as const, tool: 'query_suppliers', detail: null},
-      {index: 3, kind: 'tool_done' as const, tool: 'query_current_alerts', detail: null},
-    ],
-  };
-
-  it('发送后周期性调用 chatSteps，按真实事件逐行合并展示，且不再显示旧的单行只读查询指示器', async () => {
-    vi.mocked(api.chatSteps).mockResolvedValue(stepsResponse);
+  it('消费 SSE step 事件逐行合并展示，不再轮询 chatSteps', async () => {
+    vi.mocked(api.streamChat).mockImplementation(async (_question, _sessionId, _runToken, handlers) => {
+      handlers.onStep?.({kind: 'analyzing', tool: null});
+      handlers.onStep?.({kind: 'tool_start', tool: 'query_suppliers'});
+      handlers.onStep?.({kind: 'tool_done', tool: 'query_current_alerts'});
+      // 保持运行中，让时间线在断言期间可见。
+      await new Promise(() => {});
+    });
     const user = userEvent.setup();
     renderAssistant();
 
     await user.type(queryInput(), '查询重点供应商');
     await user.click(screen.getByRole('button', {name: /发送/}));
 
-    // 700ms 周期轮询：等待第一次步进数据到达。
-    await waitFor(() => expect(api.chatSteps).toHaveBeenCalled(), {timeout: 3000});
-    expect(api.chatSteps).toHaveBeenCalledWith(expect.any(String));
-
     // 3 条真实事件对应 3 行；行按事件时序逐行展开，因此逐个等待而不是一次性断言。
     expect(await screen.findByText('正在理解问题', {}, {timeout: 3000})).toBeInTheDocument();
     expect(await screen.findByText('检索重点供应商、地点与产品', {}, {timeout: 3000})).toBeInTheDocument();
     // 缺少匹配 tool_start 的 tool_done 仍单独成行，绝不丢事件。
     expect(await screen.findByText('检索当前有效 P1–P4 风险提醒', {}, {timeout: 3000})).toBeInTheDocument();
+
+    // 流式路径不再发起步骤轮询。
+    expect(api.chatSteps).not.toHaveBeenCalled();
 
     // 没有行首图标，只有末尾的完成对钩。
     const timeline = screen.getByTestId('execution-steps');
@@ -520,6 +522,27 @@ describe('RiskAssistantView 计划、停止与历史会话', () => {
 
     await waitFor(() => expect(api.cancelChatRun).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.cancelChatRun).mock.calls[0][0]).toEqual(expect.any(String));
+  });
+
+  it('流式 token 逐步渲染为同一条助手消息', async () => {
+    vi.mocked(api.streamChat).mockImplementation(async (_question, _sessionId, _runToken, handlers) => {
+      handlers.onToken?.('流式');
+      handlers.onToken?.('回答');
+      handlers.onDone?.({
+        session_id: 1,
+        answer: '流式回答',
+        tool_calls: [],
+        plan: null,
+        answer_detail: null,
+      });
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await user.type(queryInput(), '查询风险');
+    await user.click(screen.getByRole('button', {name: /发送/}));
+
+    expect(await screen.findByText('流式回答')).toBeInTheDocument();
   });
 
   it('历史会话列表可打开并恢复消息', async () => {

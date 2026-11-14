@@ -237,6 +237,11 @@ def _bool_env(name: str, default: bool = False) -> bool:
     }
 
 
+# 额外模型调用的降级开关：关闭后仍保留 ReAct 工具查询与自由文本回答。
+AGENT_PLANNER_ENABLED = _bool_env("AGENT_PLANNER_ENABLED", True)
+AGENT_COMPOSE_ENABLED = _bool_env("AGENT_COMPOSE_ENABLED", True)
+
+
 def _csv_env(name: str, default: str) -> tuple[str, ...]:
     return tuple(
         item.strip()

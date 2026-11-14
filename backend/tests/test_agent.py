@@ -19,7 +19,14 @@ from sqlalchemy.orm import Session
 import app.agent.budget as budget_module
 from app.agent.answer import compose_answer
 from app.agent.budget import get_tyc_usage, record_tyc_usage
-from app.agent.engine import AgentError, FakeAgentLLM, LLMResponse, ToolCallSpec, run_agent
+from app.agent.engine import (
+    AgentError,
+    FakeAgentLLM,
+    LLMResponse,
+    OpenAICompatibleAgentLLM,
+    ToolCallSpec,
+    run_agent,
+)
 from app.agent.insight_tools import (
     AnalyzeRegionImpactTool,
     GetMonitoringStatusTool,
@@ -73,6 +80,7 @@ from app.agent.tyc_gateway import (
     build_tyc_gateway,
 )
 from app.auth.models import User
+from app.config import AISettings
 from app.database import engine
 from app.research.models import ResearchReport, ResearchTask
 from app.risks.intelligence_models import IntelligenceReport
@@ -1004,6 +1012,26 @@ def test_compose_answer_filters_unknown_evidence_refs() -> None:
     assert answer.next_questions == ["还要看什么？"]
 
 
+def test_agent_planner_and_compose_switches(
+    clean_agent_tables: Session, monkeypatch: MonkeyPatch
+) -> None:
+    import app.agent.service as agent_service
+
+    monkeypatch.setattr(agent_service, "AGENT_PLANNER_ENABLED", False)
+    monkeypatch.setattr(agent_service, "AGENT_COMPOSE_ENABLED", False)
+    response = asyncio.run(
+        chat(
+            clean_agent_tables,
+            "今天有什么风险？",
+            llm=FakeAgentLLM(),
+            owner_user_id=1,
+        )
+    )
+    assert response.plan is None
+    assert response.answer_detail is None
+    assert response.tool_calls
+
+
 def test_chat_returns_structured_answer(clean_agent_tables: Session) -> None:
     class StructuredLLM(FakeAgentLLM):
         async def respond(
@@ -1602,6 +1630,97 @@ def test_build_tyc_gateway_ignores_env_key(
     assert isinstance(gateway, UnconfiguredTycGateway)
     result = asyncio.run(gateway.verify("测试公司"))
     assert result["status"] == "not_configured"
+
+
+def test_openai_compatible_stream_respond_parses_sse_and_tool_calls() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=(
+                'data: {"choices":[{"delta":{"content":"流式"}}]}\n\n'
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1",'
+                '"function":{"name":"get_budget","arguments":"{}"}}]}}]}\n\n'
+                "data: [DONE]\n\n"
+            ).encode(),
+        )
+
+    llm = OpenAICompatibleAgentLLM(
+        AISettings(
+            provider="openai-compatible",
+            base_url="https://example.test/v1",
+            model="test-model",
+            api_key="test-key",
+            timeout_seconds=5,
+            max_retries=0,
+        ),
+        transport=httpx.MockTransport(handler),
+    )
+    tokens: list[str] = []
+
+    async def on_token(text: str) -> None:
+        tokens.append(text)
+
+    result = asyncio.run(
+        llm.stream_respond([{"role": "user", "content": "你好"}], [], on_token)
+    )
+    assert tokens == ["流式"]
+    assert result.content == "流式"
+    assert result.tool_calls[0].name == "get_budget"
+    assert result.tool_calls[0].id == "call_1"
+
+
+def test_chat_stream_endpoint_emits_plan_token_and_done(
+    client: TestClient, clean_agent_tables: Session, monkeypatch: MonkeyPatch
+) -> None:
+    import app.agent.service as agent_service
+
+    monkeypatch.setattr(agent_service, "get_agent_llm", lambda: FakeAgentLLM())
+    with client.stream(
+        "POST",
+        "/api/v1/chat/stream",
+        json={"question": "今天有什么风险？", "run_token": "run-stream-1"},
+    ) as response:
+        assert response.status_code == 200
+        text = "".join(response.iter_text())
+    assert '"type": "plan"' in text
+    assert '"type": "step"' in text
+    assert '"type": "token"' in text
+    assert '"type": "done"' in text
+
+
+def test_run_agent_uses_streaming_llm_token_callback(
+    clean_agent_tables: Session,
+) -> None:
+    class StreamingLLM(FakeAgentLLM):
+        async def stream_respond(
+            self,
+            messages: list[dict[str, object]],
+            tools: list[dict[str, object]],
+            on_token,
+        ) -> LLMResponse:
+            del messages, tools
+            await on_token("流式")
+            await on_token("回答")
+            return LLMResponse(content="流式回答")
+
+    tokens: list[str] = []
+
+    async def collect_token(text: str) -> None:
+        tokens.append(text)
+
+    result = asyncio.run(
+        run_agent(
+            clean_agent_tables,
+            "你好",
+            [],
+            llm=StreamingLLM(),
+            tools=[],
+            on_token=collect_token,
+        )
+    )
+    assert tokens == ["流式", "回答"]
+    assert result.answer == "流式回答"
 
 
 def test_chat_endpoint(

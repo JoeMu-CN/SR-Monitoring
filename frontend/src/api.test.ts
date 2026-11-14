@@ -1181,3 +1181,58 @@ describe('行情事件类型与细类中文标签', () => {
     expect(mapRiskAlert(marketAlert('market', null)).eventCategory).toBe('市场行情');
   });
 });
+
+describe('API 流式助手', () => {
+  it('按 SSE data 行派发 token 与 done', async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"token","text":"流式"}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"token","text":"回答"}\n\n'));
+        controller.enqueue(encoder.encode(
+          'data: {"type":"done","response":{"session_id":1,"answer":"流式回答","tool_calls":[]}}\n\n',
+        ));
+        controller.close();
+      },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(body, {status: 200}));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('document', {cookie: 'srm_session_csrf=csrf-stream'});
+
+    const tokens: string[] = [];
+    let doneResponse: unknown = null;
+    await api.streamChat('查询风险', null, 'run-1', {
+      onToken: (text) => tokens.push(text),
+      onDone: (response) => {
+        doneResponse = response;
+      },
+    });
+
+    expect(tokens).toEqual(['流式', '回答']);
+    expect(doneResponse).toMatchObject({session_id: 1, answer: '流式回答'});
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/chat/stream',
+      expect.objectContaining({method: 'POST', credentials: 'include'}),
+    );
+  });
+
+  it('流结束但未收到 done 时回调 onError', async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"token","text":"半截"}\n\n'));
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, {status: 200})));
+    vi.stubGlobal('document', {cookie: ''});
+
+    const errors: string[] = [];
+    await api.streamChat('查询风险', null, 'run-2', {
+      onToken: () => {},
+      onError: (message) => errors.push(message),
+    });
+
+    expect(errors).toEqual(['流式连接中断，请重试']);
+  });
+});

@@ -6,7 +6,7 @@
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -123,6 +123,160 @@ class OpenAICompatibleAgentLLM:
                 await asyncio.sleep(0.5 * (2**attempt))
         raise AgentError("Agent 模型请求失败")
 
+    async def stream_respond(
+        self,
+        messages: list[dict[str, object]],
+        tools: list[dict[str, object]],
+        on_token: Callable[[str], Awaitable[None]],
+    ) -> LLMResponse:
+        """OpenAI 兼容 SSE 流式响应；工具调用增量在结束时汇总。"""
+        endpoint = f"{self.settings.base_url.rstrip('/')}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.settings.api_key}",
+            "Content-Type": "application/json",
+        }
+        payload: dict[str, object] = {
+            "model": self.settings.model,
+            "temperature": 0,
+            "messages": messages,
+            "stream": True,
+        }
+        if tools:
+            payload["tools"] = tools
+        emitted = False
+
+        async def emit(text: str) -> None:
+            nonlocal emitted
+            emitted = True
+            await on_token(text)
+
+        for attempt in range(self.settings.max_retries + 1):
+            try:
+                return await self._stream_once(endpoint, headers, payload, emit)
+            except _RetryableAgentError as exc:
+                # 已经向用户吐出 token 后不再重试，避免重复内容。
+                if emitted or attempt >= self.settings.max_retries:
+                    raise AgentError("Agent 模型流式请求在重试后仍失败") from exc
+                await asyncio.sleep(0.5 * (2**attempt))
+        raise AgentError("Agent 模型流式请求失败")
+
+    async def _stream_once(
+        self,
+        endpoint: str,
+        headers: dict[str, str],
+        payload: dict[str, object],
+        emit: Callable[[str], Awaitable[None]],
+    ) -> LLMResponse:
+        content_parts: list[str] = []
+        tool_calls: dict[int, dict[str, object]] = {}
+        try:
+            async with httpx.AsyncClient(
+                timeout=self.settings.timeout_seconds,
+                transport=self.transport,
+            ) as client:
+                async with client.stream(
+                    "POST", endpoint, headers=headers, json=payload
+                ) as response:
+                    if response.status_code == 429 or response.status_code >= 500:
+                        raise _RetryableAgentError("Agent 模型流式服务暂时不可用")
+                    if response.status_code >= 400:
+                        raise AgentError(
+                            f"Agent 模型流式请求失败（HTTP {response.status_code}）"
+                        )
+                    content_type = response.headers.get("content-type", "")
+                    if "text/event-stream" not in content_type:
+                        # 少数兼容端点忽略 stream=true，直接返回普通 Chat Completions。
+                        raw = await response.aread()
+                        try:
+                            body = json.loads(raw)
+                            message = body["choices"][0]["message"]
+                            content = message.get("content")
+                            calls = [
+                                ToolCallSpec(
+                                    name=call["function"]["name"],
+                                    arguments=_parse_arguments(
+                                        call["function"].get("arguments")
+                                    ),
+                                    id=str(call.get("id") or ""),
+                                )
+                                for call in message.get("tool_calls") or []
+                            ]
+                        except (
+                            KeyError,
+                            IndexError,
+                            TypeError,
+                            ValueError,
+                            json.JSONDecodeError,
+                        ) as exc:
+                            raise AgentError("Agent 模型流式响应格式无效") from exc
+                        if isinstance(content, str) and content:
+                            content_parts.append(content)
+                            await emit(content)
+                        return LLMResponse(
+                            content=content if isinstance(content, str) else None,
+                            tool_calls=calls,
+                        )
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if not data or data == "[DONE]":
+                            continue
+                        try:
+                            chunk = json.loads(data)
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(chunk, dict):
+                            continue
+                        choices = chunk.get("choices")
+                        if not isinstance(choices, list) or not choices:
+                            continue
+                        choice = choices[0]
+                        if not isinstance(choice, dict):
+                            continue
+                        delta = choice.get("delta")
+                        if not isinstance(delta, dict):
+                            continue
+                        text = delta.get("content")
+                        if isinstance(text, str) and text:
+                            content_parts.append(text)
+                            await emit(text)
+                        for raw_call in delta.get("tool_calls") or []:
+                            if not isinstance(raw_call, dict):
+                                continue
+                            index = _stream_index(raw_call.get("index"))
+                            entry = tool_calls.setdefault(
+                                index,
+                                {"id": "", "name": "", "arguments": ""},
+                            )
+                            if isinstance(raw_call.get("id"), str):
+                                entry["id"] = raw_call["id"]
+                            function = raw_call.get("function")
+                            if not isinstance(function, dict):
+                                continue
+                            if isinstance(function.get("name"), str):
+                                entry["name"] = str(entry["name"]) + function["name"]
+                            if isinstance(function.get("arguments"), str):
+                                entry["arguments"] = (
+                                    str(entry["arguments"]) + function["arguments"]
+                                )
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            raise _RetryableAgentError("Agent 模型流式网络请求失败") from exc
+
+        calls = [
+            ToolCallSpec(
+                name=str(tool_calls[index]["name"]),
+                arguments=_parse_arguments(tool_calls[index]["arguments"]),
+                id=str(tool_calls[index]["id"] or ""),
+            )
+            for index in sorted(tool_calls)
+            if str(tool_calls[index]["name"]).strip()
+        ]
+        return LLMResponse(
+            content="".join(content_parts) or None,
+            tool_calls=calls,
+        )
+
     async def _request(
         self,
         endpoint: str,
@@ -206,6 +360,14 @@ def _parse_arguments(raw: object) -> dict[str, object]:
     return {}
 
 
+def _stream_index(value: object) -> int:
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value)
+    return 0
+
+
 def _last_tool_result(messages: list[dict[str, object]]) -> dict[str, object] | None:
     for message in reversed(messages):
         role = message.get("role")
@@ -253,6 +415,24 @@ def _emit_step(on_step: StepCallback | None, kind: str, tool: str | None) -> Non
     on_step(kind, tool)
 
 
+async def _respond_maybe_stream(
+    llm: AgentLLM,
+    messages: list[dict[str, object]],
+    tools: list[dict[str, object]],
+    on_token: Callable[[str], Awaitable[None]] | None,
+) -> LLMResponse:
+    """优先使用提供方的流式方法；不支持时把完整内容作为单个 token 回调。"""
+    if on_token is None:
+        return await llm.respond(messages, tools)
+    streamer = getattr(llm, "stream_respond", None)
+    if callable(streamer):
+        return await streamer(messages, tools, on_token)
+    response = await llm.respond(messages, tools)
+    if response.content:
+        await on_token(response.content)
+    return response
+
+
 async def run_agent(
     session: Session,
     question: str,
@@ -264,11 +444,13 @@ async def run_agent(
     system_prompt: str = AGENT_SYSTEM_PROMPT,
     on_step: StepCallback | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    on_token: Callable[[str], Awaitable[None]] | None = None,
 ) -> AgentRunResult:
     """执行 ReAct 循环：模型请求工具 → 本地执行 → 结果回填 → 直到模型给出最终回答。
 
     ``on_step`` 只上报真实发生的模型调用与工具执行，便于前端轮询展示；
-    ``cancel_check`` 在步骤之间协作式检查停止标志，不保证中断在途模型请求。
+    ``cancel_check`` 在步骤之间协作式检查停止标志，不保证中断在途模型请求；
+    ``on_token`` 在提供方支持时接收内容增量，不支持时收到一次完整内容。
     不改变既有返回值与异常语义。
     """
     messages: list[dict[str, object]] = [
@@ -284,7 +466,7 @@ async def run_agent(
         if cancel_check is not None and cancel_check():
             raise AgentCancelled("用户已停止本次查询")
         _emit_step(on_step, STEP_ANALYZING, None)
-        response = await llm.respond(messages, tool_specs)
+        response = await _respond_maybe_stream(llm, messages, tool_specs, on_token)
         if response.tool_calls:
             if cancel_check is not None and cancel_check():
                 raise AgentCancelled("用户已停止本次查询")

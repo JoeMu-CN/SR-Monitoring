@@ -1,6 +1,6 @@
 """风险事件簇（事件级聚合）与事件级口径契约测试。
 
-覆盖：同类型/地区相交/时间窗重叠才聚类、缺地区不合并、事件按 event_id 去重、
+覆盖：同类型/地点键完全相同/时间窗重叠才聚类、缺地区不合并、事件按 event_id 去重、
 active / partially_expired / expired 三态、分页与排序、已失效实时判活与失效原因，
 以及 /risk-event-clusters/summary 与 /risk-alerts/summary、/dashboard/summary 的
 同一 as_of 口径自洽。夹具数据自造，数值不要求等于生产库。
@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.risks.event_clusters import EventSnapshot, _build_member
 from app.risks.models import (
     EventLocation,
     RiskAlert,
@@ -218,7 +219,7 @@ class TestClusterMerging:
     def test_merges_same_type_region_and_overlap_across_sources(
         self, client: TestClient, db_session: Session
     ) -> None:
-        """同类型 + 地区相交 + 时间窗重叠跨信源合并；事件按 event_id 去重。"""
+        """同类型 + 相同地点 + 时间窗重叠跨信源合并；事件按 event_id 去重。"""
         supplier_a = _supplier(db_session, "CLU-A")
         supplier_b = _supplier(db_session, "CLU-B")
         supplier_c = _supplier(db_session, "CLU-C")
@@ -318,10 +319,10 @@ class TestClusterMerging:
             f"weather:浙江省宁波市:{NOW.date().isoformat()}"
         )
 
-    def test_province_wide_and_local_weather_events_form_one_cluster(
+    def test_province_wide_and_local_weather_events_form_separate_clusters(
         self, client: TestClient, db_session: Session
     ) -> None:
-        """省级公告与市/区县地方事件按层级包含合并为一个事件簇。"""
+        """省级、市级、区县级是不同地点：事件簇按精确地点各自成簇，不做层级桥接。"""
         supplier = _supplier(db_session, "CLU-HIER")
         province = _event(
             db_session,
@@ -348,7 +349,7 @@ class TestClusterMerging:
             start_at=NOW,
             end_at=NOW + 2 * DAY,
         )
-        # 不同省、不同类型：都不应与上面的簇合并。
+        # 不同省、不同类型：同样各自成簇。
         other_city = _event(
             db_session,
             "clu-hier-other-city",
@@ -372,16 +373,32 @@ class TestClusterMerging:
 
         payload = _clusters(client)
 
-        assert payload["total"] == 3
-        merged = next(
-            item for item in payload["items"] if item["event_count"] == 3
+        # 五个事件互不合并：省级、市级、区县级、外省、跨类型各成一簇。
+        assert payload["total"] == 5
+        assert all(cluster["event_count"] == 1 for cluster in payload["items"])
+        event_ids = [
+            member["event_id"]
+            for cluster in payload["items"]
+            for member in cluster["members"]
+        ]
+        assert sorted(event_ids) == sorted(
+            [province.id, city.id, district.id, other_city.id, other_type.id]
         )
-        assert {member["event_id"] for member in merged["members"]} == {
-            province.id,
-            city.id,
-            district.id,
+        # 山东的三个天气事件地点标签各不相同，未因层级包含被桥接成一簇。
+        weather_labels = {
+            cluster["region_label"]
+            for cluster in payload["items"]
+            if cluster["event_type"] == "weather"
+            and cluster["region_label"].startswith("山东省")
         }
-        assert merged["cluster_id"].startswith("weather:")
+        assert weather_labels == {"山东省", "山东省潍坊市", "山东省潍坊市青州市"}
+        assert len(
+            {
+                cluster["cluster_id"]
+                for cluster in payload["items"]
+                if cluster["event_type"] == "weather"
+            }
+        ) == 4
 
     def test_missing_region_or_non_overlapping_window_never_merges(
         self, client: TestClient, db_session: Session
@@ -883,3 +900,174 @@ class TestRiskAlertEventFields:
         assert suppliers[0]["alert_id"] is not None
         assert _as_datetime(suppliers[0]["expires_at"]) == NOW + 2 * DAY
         assert suppliers[1]["expires_at"] is None
+
+
+class TestClusterMemberSuppliers:
+    """成员级供应商清单：与 supplier_count 同口径，一供应商一行。"""
+
+    def test_member_lists_suppliers_matching_supplier_count(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        event = _event(db_session, "sup-count", start_at=NOW, end_at=NOW + 2 * DAY)
+        alpha = _supplier(db_session, "SUP-ALPHA", "阿尔法供应商")
+        beta = _supplier(db_session, "SUP-BETA", "贝塔供应商")
+        _alert(
+            db_session,
+            event,
+            alpha,
+            level="P2",
+            score=70,
+            expires_at=NOW + 2 * DAY,
+        )
+        _alert(db_session, event, beta, level="P4", score=40)
+        db_session.commit()
+
+        cluster = _cluster_by_region(_clusters(client), "浙江省宁波市")
+        member = cluster["members"][0]
+
+        assert member["supplier_count"] == 2
+        assert len(member["suppliers"]) == member["supplier_count"]
+        by_id = {row["supplier_id"]: row for row in member["suppliers"]}
+        assert set(by_id) == {alpha.id, beta.id}
+        # 字段完整：名称、等级、状态、截止时间、提醒 ID。
+        assert by_id[alpha.id]["supplier_name"] == "阿尔法供应商"
+        assert by_id[alpha.id]["level"] == "P2"
+        assert by_id[alpha.id]["score"] == 70
+        assert by_id[alpha.id]["alert_status"] == "current"
+        assert _as_datetime(by_id[alpha.id]["expires_at"]) == NOW + 2 * DAY
+        assert by_id[alpha.id]["alert_id"] is not None
+        assert by_id[alpha.id]["version_superseded"] is False
+        # 簇级供应商数与成员清单一致。
+        assert cluster["supplier_count"] == 2
+
+    def test_multi_version_supplier_keeps_single_current_row(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        """同一供应商多版本提醒只保留一条，且优先当前有效版本。"""
+        event = _event(db_session, "sup-version", start_at=NOW, end_at=NOW + 2 * DAY)
+        supplier = _supplier(db_session, "SUP-VERSION", "版本供应商")
+        _alert(
+            db_session,
+            event,
+            supplier,
+            level="P4",
+            score=30,
+            status="expired",
+            rule_version="rule-v1",
+        )
+        latest = _alert(
+            db_session,
+            event,
+            supplier,
+            level="P1",
+            score=90,
+            expires_at=NOW + DAY,
+            rule_version="rule-v2",
+        )
+        db_session.commit()
+
+        member = _cluster_by_region(_clusters(client), "浙江省宁波市")["members"][0]
+
+        assert member["supplier_count"] == 1
+        assert len(member["suppliers"]) == 1
+        row = member["suppliers"][0]
+        assert row["supplier_id"] == supplier.id
+        assert row["alert_id"] == latest.id
+        assert row["level"] == "P1"
+        assert row["score"] == 90
+        assert row["alert_status"] == "current"
+        assert row["version_superseded"] is False
+
+    def test_suppliers_sorted_by_level_then_name(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        event = _event(db_session, "sup-sort", start_at=NOW, end_at=NOW + 2 * DAY)
+        low = _supplier(db_session, "SUP-SORT-P3", "丙供应商")
+        high = _supplier(db_session, "SUP-SORT-P1", "乙供应商")
+        middle = _supplier(db_session, "SUP-SORT-P2", "甲供应商")
+        _alert(db_session, event, low, level="P3")
+        _alert(db_session, event, high, level="P1")
+        _alert(db_session, event, middle, level="P2")
+        db_session.commit()
+
+        member = _cluster_by_region(_clusters(client), "浙江省宁波市")["members"][0]
+
+        assert [row["level"] for row in member["suppliers"]] == ["P1", "P2", "P3"]
+        assert [row["supplier_id"] for row in member["suppliers"]] == [
+            high.id,
+            middle.id,
+            low.id,
+        ]
+
+    def test_current_and_expired_views_both_expose_suppliers(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        live_event = _event(
+            db_session, "sup-live", start_at=NOW, end_at=NOW + 2 * DAY
+        )
+        live_supplier = _supplier(db_session, "SUP-LIVE", "在用供应商")
+        _alert(db_session, live_event, live_supplier, level="P2")
+
+        dead_event = _event(
+            db_session,
+            "sup-dead",
+            region="广东省",
+            city="深圳市",
+            validity_state="expired",
+            start_at=NOW,
+            end_at=NOW + 2 * DAY,
+        )
+        dead_supplier = _supplier(db_session, "SUP-DEAD", "失效供应商")
+        _alert(
+            db_session,
+            dead_event,
+            dead_supplier,
+            level="P3",
+            status="expired",
+        )
+        db_session.commit()
+
+        current_member = _cluster_by_region(_clusters(client), "浙江省宁波市")[
+            "members"
+        ][0]
+        assert current_member["supplier_count"] == 1
+        assert [row["supplier_name"] for row in current_member["suppliers"]] == [
+            "在用供应商"
+        ]
+        assert current_member["suppliers"][0]["alert_status"] == "current"
+
+        expired_clusters = _clusters(client, state="expired")["items"]
+        expired_member = next(
+            member
+            for cluster in expired_clusters
+            for member in cluster["members"]
+            if member["event_id"] == dead_event.id
+        )
+        assert expired_member["supplier_count"] == 1
+        assert [row["supplier_name"] for row in expired_member["suppliers"]] == [
+            "失效供应商"
+        ]
+        assert expired_member["suppliers"][0]["alert_status"] == "expired"
+        assert expired_member["suppliers"][0]["alert_id"] is not None
+
+    def test_member_without_alerts_returns_empty_supplier_list(self) -> None:
+        """没有提醒的成员返回空清单（不再回查数据库）。"""
+        snapshot = EventSnapshot(
+            event_id=1,
+            event_type="weather",
+            summary="无供应商事件",
+            validity_state="expired",
+            start_at=None,
+            created_at=NOW,
+            window=None,
+            region_keys=frozenset(),
+            source_code="",
+            source_title="",
+            published_at=None,
+            alerts=(),
+        )
+
+        member = _build_member(snapshot)
+
+        assert member.suppliers == []
+        assert member.supplier_count == 0

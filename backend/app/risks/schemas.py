@@ -116,6 +116,22 @@ class RiskAlertSummary(BaseModel):
     total_clusters: int = 0
 
 
+class EventSupplierAlertRead(BaseModel):
+    """事件详情内的受影响供应商：一行一个供应商的最新提醒。"""
+
+    supplier_id: int
+    supplier_name: str
+    level: str
+    score: int
+    # 提醒状态原始码（current / expired）。
+    alert_status: str
+    expires_at: datetime | None
+    # 该供应商的提醒是否已被同事件的新版本提醒取代。
+    version_superseded: bool
+    # 对应提醒 ID，供前端跳转提醒详情；契约未强制，缺失时只做展示。
+    alert_id: int | None = None
+
+
 class RiskEventClusterMemberRead(BaseModel):
     """事件簇内的单个成员事件；同一事件只出现一次（按 event_id 去重）。"""
 
@@ -133,6 +149,8 @@ class RiskEventClusterMemberRead(BaseModel):
     max_level: str
     # 失效原因；仍有效（没有失效提醒行）时为 null。
     expired_reason: str | None = None
+    # 该事件涉及的供应商清单；与 supplier_count 同口径（同一 basis 去重）。
+    suppliers: list[EventSupplierAlertRead] = Field(default_factory=list)
 
 
 class RiskEventClusterRead(BaseModel):
@@ -288,22 +306,6 @@ class EventSignalEvidence(BaseModel):
     collected_at: datetime
     validity_state: str | None
     processing_state: str = "pending_classification"
-
-
-class EventSupplierAlertRead(BaseModel):
-    """事件详情内的受影响供应商：一行一个供应商的最新提醒。"""
-
-    supplier_id: int
-    supplier_name: str
-    level: str
-    score: int
-    # 提醒状态原始码（current / expired）。
-    alert_status: str
-    expires_at: datetime | None
-    # 该供应商的提醒是否已被同事件的新版本提醒取代。
-    version_superseded: bool
-    # 对应提醒 ID，供前端跳转提醒详情；契约未强制，缺失时只做展示。
-    alert_id: int | None = None
 
 
 class EventDetailRead(BaseModel):

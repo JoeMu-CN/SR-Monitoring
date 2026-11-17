@@ -6,8 +6,15 @@
 
 - 事件、匹配、提醒全部保留，分组只决定列表/详情里哪些提醒合并成一条展示；
 - 区域按事件地点最细一级取键（区县 → 市 → 省），带层级前缀，避免"天津市河北区"
-  与"河北省"这类同名跨省误并；比较时按层级包含视为相交（``region:山东省`` 与
-  ``city:山东省:潍坊市`` 属同一区域），而不是要求键完全相等；
+  与"河北省"这类同名跨省误并；
+- 两套地区口径，不可互换：
+  - **供应商组**（:func:`should_merge`，``/risk-alerts`` 列表）：同供应商视角下
+    允许层级包含（``region:山东省`` 与 ``city:山东省:潍坊市`` 视为同一区域），
+    避免同一供应商的全国公告与地方事件被拆成多张卡；使用
+    :func:`region_keys_overlap`；
+  - **事件簇**（:func:`should_merge_event`，``/risk-event-clusters`` 事件视图）：
+    要求地点键完全一致（``left.region_keys & right.region_keys``），不做层级桥接，
+    否则「全国冷空气 → 天津市气象台 → 静海区气象台」会被并成一簇，丢失地点差异；
 - 时间取事件区间 ``[start_at, end_at]``，缺失时回落到 ``created_at`` / ``valid_until``；
 - 事件类型必须相同（weather 只与 weather 合并），允许跨信源；
 - 任一地点解析不出区域键，或时间区间缺失到无法判断时，保守地不参与合并。
@@ -145,6 +152,9 @@ def _region_keys_intersect(left: str, right: str) -> bool:
 def region_keys_overlap(left: frozenset[str], right: frozenset[str]) -> bool:
     """两组区域键是否有任意一对按层级包含相交。
 
+    仅供**供应商组**（:func:`should_merge`）使用；事件簇要求地点键完全一致，
+    不要用它判断事件是否同簇。
+
     纯函数、对称、无副作用：任一侧为空集合时返回 ``False``（保持保守策略），
     无法解析的键按不相交处理。
     """
@@ -191,7 +201,13 @@ def windows_overlap(
 
 
 def should_merge(left: AlertGroupMember, right: AlertGroupMember) -> bool:
-    """两条提醒是否属于同一展示组：同桶 + 时间重叠 + 区域层级相交。"""
+    """两条提醒是否属于同一展示组：同桶 + 时间重叠 + 区域层级相交。
+
+    这是**供应商组**口径（同供应商 + 同事件类型 + 层级包含），公告类信源常见
+    「省级公告 + 市级/区县级事件」同属一次天气过程，按层级视为同区域可避免同一
+    供应商被拆成多张卡。事件簇走 :func:`should_merge_event`，口径不同，不要在
+    这里改成精确交集。
+    """
     if left.bucket != right.bucket:
         return False
     if not left.region_keys or not right.region_keys:
@@ -214,16 +230,21 @@ def should_merge_event(
 ) -> bool:
     """两个事件是否属于同一展示簇。
 
-    与提醒级 ``should_merge`` 同源：事件类型相同、两侧区域键都非空且按层级
-    包含相交、时间窗重叠才合并；缺地区或时间窗无法判定时保守地不合并（各自成簇）。
-    区别只在维度：提醒级还要求同供应商，事件级不区分供应商（一个事件可关联
-    多个供应商，簇仍是一个）。
+    与提醒级 ``should_merge`` 的区别在于两处口径，不可互换：
+
+    - 地区要求**地点键完全一致**（精确交集），不做层级桥接：全国冷空气公告
+      （``region:全国``）、天津市气象台（``city:天津市:天津市``）与静海区气象台
+      （``district:天津市:天津市:静海区``）是不同地点，各自成簇；
+    - 不区分供应商：一个事件可关联多个供应商，簇仍是一个。
+
+    事件类型相同、两侧地区键都非空且存在完全相同的键、时间窗重叠才合并；
+    缺地区或时间窗无法判定时保守地不合并（各自成簇）。
     """
     if left_event_type != right_event_type:
         return False
     if not left_region_keys or not right_region_keys:
         return False
-    if not region_keys_overlap(left_region_keys, right_region_keys):
+    if not (left_region_keys & right_region_keys):
         return False
     if left_window is None or right_window is None:
         return False

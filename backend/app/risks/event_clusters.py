@@ -6,8 +6,8 @@
 本模块只做读侧聚合，不改表、不迁移数据：
 
 - 先按 ``event_id`` 去重（同一事件的多条匹配/提醒只保留一个事件成员）；
-- 按 ``event_type`` 分桶，地区键相交且时间窗重叠才合并；缺地区或时间窗无法判定
-  时保守地各自成簇；
+- 按 ``event_type`` 分桶，地区键完全相同（精确地点，不做层级桥接）且时间窗重叠
+  才合并；缺地区或时间窗无法判定时保守地各自成簇；
 - 地区键与时间窗直接复用 :mod:`app.risks.grouping` 的 ``event_region_keys`` /
   ``event_time_window`` / ``should_merge_event``，不复制规则；
 - 实时判活统一走 :func:`app.risks.query_validity.live_alert_ids`（内部即
@@ -46,11 +46,13 @@ from app.risks.models import (
 )
 from app.risks.query_validity import live_alert_ids
 from app.risks.schemas import (
+    EventSupplierAlertRead,
     LevelCount,
     RiskEventClusterMemberRead,
     RiskEventClusterRead,
 )
 from app.signals.models import DataSource, RawSignal
+from app.suppliers.models import Supplier
 
 LEVEL_ORDER: Final[dict[str, int]] = {"P1": 0, "P2": 1, "P3": 2, "P4": 3}
 STATE_CURRENT: Final = "current"
@@ -74,6 +76,7 @@ class AlertSnapshot:
     alert_id: int
     match_id: int
     supplier_id: int
+    supplier_name: str
     level: str
     score: int
     expires_at: datetime | None
@@ -157,11 +160,15 @@ def load_event_snapshots(
     now_utc: datetime,
     event_ids: Sequence[int] | None = None,
 ) -> list[EventSnapshot]:
-    """装载事件快照（含全部提醒），按同一 ``now_utc`` 固化判活结果。"""
+    """装载事件快照（含全部提醒），按同一 ``now_utc`` 固化判活结果。
+
+    查询一次 join ``Supplier`` 取回供应商名，避免在构建成员清单时逐条回查（N+1）。
+    """
     statement = (
-        select(RiskEvent, RiskAlert, SupplierEventMatch)
+        select(RiskEvent, RiskAlert, SupplierEventMatch, Supplier)
         .join(SupplierEventMatch, SupplierEventMatch.event_id == RiskEvent.id)
         .join(RiskAlert, RiskAlert.match_id == SupplierEventMatch.id)
+        .join(Supplier, SupplierEventMatch.supplier_id == Supplier.id)
         .order_by(RiskEvent.id, RiskAlert.id)
     )
     if event_ids is not None:
@@ -171,14 +178,16 @@ def load_event_snapshots(
         return []
 
     live = live_alert_ids(
-        session, now_utc=now_utc, alert_ids=[alert.id for _event, alert, _match in rows]
+        session,
+        now_utc=now_utc,
+        alert_ids=[alert.id for _event, alert, _match, _supplier in rows],
     )
-    involved = sorted({event.id for event, _alert, _match in rows})
+    involved = sorted({event.id for event, _alert, _match, _supplier in rows})
     locations_by_event = _load_locations(session, involved)
     sources_by_event = _load_latest_sources(session, involved)
 
     accumulators: dict[int, _EventAccumulator] = {}
-    for event, alert, match in rows:
+    for event, alert, match, supplier in rows:
         accumulator = accumulators.get(event.id)
         if accumulator is None:
             source_code, source_title, published_at = sources_by_event.get(
@@ -206,6 +215,7 @@ def load_event_snapshots(
                 alert_id=alert.id,
                 match_id=match.id,
                 supplier_id=match.supplier_id,
+                supplier_name=supplier.legal_name,
                 level=alert.level,
                 score=alert.score,
                 expires_at=alert.expires_at,
@@ -253,7 +263,11 @@ def _find(parents: list[int], index: int) -> int:
 
 
 def group_events(events: Sequence[EventSnapshot]) -> list[list[EventSnapshot]]:
-    """并查集分组：同类型 + 地区相交 + 时间窗重叠，保持输入顺序稳定。"""
+    """并查集分组：同类型 + 地区键完全相同 + 时间窗重叠，保持输入顺序稳定。
+
+    事件视图按精确地点归并（不做省/市/区县的层级桥接），与供应商组的层级包含
+    口径不同，规则统一由 :func:`app.risks.grouping.should_merge_event` 提供。
+    """
     parents = list(range(len(events)))
     for left in range(len(events)):
         for right in range(left + 1, len(events)):
@@ -366,9 +380,65 @@ def _cluster_start(members: Sequence[EventSnapshot]) -> datetime:
     return min(starts)
 
 
+def _build_suppliers(
+    basis: Sequence[AlertSnapshot], *, all_alerts: Sequence[AlertSnapshot]
+) -> list[EventSupplierAlertRead]:
+    """把基准提醒收敛成「一行一个供应商」的清单。
+
+    - 按 ``supplier_id`` 去重；同一供应商多版本时优先当前有效（``is_live``），
+      同等有效性取更大的 ``alert_id``（更新版本）；
+    - ``alert_status`` 由判活结果给出，不按 ``status`` 字段二次推断；
+    - ``version_superseded`` 仅当代表行本身失效、且同一供应商已有更新的 current
+      版本时为 True，无法判断时为 False；
+    - 排序：P1→P4，同级按供应商名，保证稳定。
+    """
+    representatives: dict[int, AlertSnapshot] = {}
+    for alert in basis:
+        current = representatives.get(alert.supplier_id)
+        if current is None:
+            representatives[alert.supplier_id] = alert
+            continue
+        if (alert.is_live, alert.alert_id) > (current.is_live, current.alert_id):
+            representatives[alert.supplier_id] = alert
+
+    live_ids_by_supplier: dict[int, set[int]] = {}
+    for alert in all_alerts:
+        if alert.is_live:
+            live_ids_by_supplier.setdefault(alert.supplier_id, set()).add(alert.alert_id)
+
+    views = [
+        EventSupplierAlertRead(
+            supplier_id=alert.supplier_id,
+            supplier_name=alert.supplier_name,
+            level=alert.level,
+            score=alert.score,
+            alert_status=STATE_CURRENT if alert.is_live else STATE_EXPIRED,
+            expires_at=alert.expires_at,
+            version_superseded=(
+                not alert.is_live
+                and any(
+                    live_id > alert.alert_id
+                    for live_id in live_ids_by_supplier.get(alert.supplier_id, set())
+                )
+            ),
+            alert_id=alert.alert_id,
+        )
+        for alert in representatives.values()
+    ]
+    views.sort(
+        key=lambda view: (
+            LEVEL_ORDER.get(view.level, len(LEVEL_ORDER)),
+            view.supplier_name,
+            view.supplier_id,
+        )
+    )
+    return views
+
+
 def _build_member(event: EventSnapshot) -> RiskEventClusterMemberRead:
     basis = _alert_basis(event)
     max_level = _max_level(basis) or "P4"
+    suppliers = _build_suppliers(basis, all_alerts=event.alerts)
     return RiskEventClusterMemberRead(
         event_id=event.event_id,
         summary=event.summary,
@@ -378,9 +448,11 @@ def _build_member(event: EventSnapshot) -> RiskEventClusterMemberRead:
         valid_from=event.start_at or event.published_at,
         expires_at=_earliest_expiry(basis),
         validity_state=event.validity_state,
-        supplier_count=len({alert.supplier_id for alert in basis}),
+        # 供应商清单与计数同源，保证两者永远一致。
+        supplier_count=len(suppliers),
         max_level=max_level,
         expired_reason=_expired_reason(event),
+        suppliers=suppliers,
     )
 
 

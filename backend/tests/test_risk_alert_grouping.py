@@ -225,11 +225,11 @@ class TestRegionKeysOverlap:
 
 
 class TestEventLevelMerge:
-    """事件级聚类复用同一套规则：同类型 + 地区相交 + 时间窗重叠。"""
+    """事件级聚类：同类型 + 地点键完全相同 + 时间窗重叠；不做层级桥接。"""
 
     WINDOW = (BASE, BASE + timedelta(days=3))
 
-    def test_same_type_region_overlap_merges(self) -> None:
+    def test_same_type_and_same_region_key_merges(self) -> None:
         assert (
             should_merge_event(
                 left_event_type="weather",
@@ -294,7 +294,7 @@ class TestEventLevelMerge:
             is False
         )
 
-    def test_shared_region_among_several_merges(self) -> None:
+    def test_shared_region_key_among_several_merges(self) -> None:
         assert (
             should_merge_event(
                 left_event_type="weather",
@@ -307,8 +307,8 @@ class TestEventLevelMerge:
             is True
         )
 
-    def test_province_wide_and_local_events_merge(self) -> None:
-        """全国性（省级）与地方（市级/区县）事件按层级包含归入同一簇。"""
+    def test_province_wide_and_local_events_do_not_merge(self) -> None:
+        """省级公告与地方事件是不同地点，事件簇要求精确地点，各自成组。"""
         assert (
             should_merge_event(
                 left_event_type="weather",
@@ -318,7 +318,43 @@ class TestEventLevelMerge:
                 right_region_keys=frozenset({"district:山东省:潍坊市:青州市"}),
                 right_window=self.WINDOW,
             )
-            is True
+            is False
+        )
+        # 市级与同市下辖区县同样不合并（层级包含只在供应商组生效）。
+        assert (
+            should_merge_event(
+                left_event_type="weather",
+                left_region_keys=frozenset({"city:山东省:潍坊市"}),
+                left_window=self.WINDOW,
+                right_event_type="weather",
+                right_region_keys=frozenset({"district:山东省:潍坊市:青州市"}),
+                right_window=self.WINDOW,
+            )
+            is False
+        )
+
+    def test_different_province_or_city_do_not_merge(self) -> None:
+        assert (
+            should_merge_event(
+                left_event_type="weather",
+                left_region_keys=frozenset({"region:山东省"}),
+                left_window=self.WINDOW,
+                right_event_type="weather",
+                right_region_keys=frozenset({"region:江苏省"}),
+                right_window=self.WINDOW,
+            )
+            is False
+        )
+        assert (
+            should_merge_event(
+                left_event_type="weather",
+                left_region_keys=frozenset({"city:山东省:潍坊市"}),
+                left_window=self.WINDOW,
+                right_event_type="weather",
+                right_region_keys=frozenset({"city:山东省:济南市"}),
+                right_window=self.WINDOW,
+            )
+            is False
         )
 
 

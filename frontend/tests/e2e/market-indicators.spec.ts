@@ -238,7 +238,8 @@ test('桌面1280：第三签可切换，三组三态渲染，提醒入口指向 
 
   await expect(page.getByTestId('market-indicator-value-fx-CNY')).toHaveText('7.1234');
   await expect(page.getByTestId('market-indicator-observed-fx-CNY')).not.toBeEmpty();
-  await expect(page.getByTestId('market-indicator-footer-note')).toContainText('行情数据仅记录走势，暂不参与风险判定');
+  await expect(page.getByTestId('market-indicator-footer-note')).toHaveCount(0);
+  await expect(page.getByText(/读数生成于/)).toHaveCount(0);
 
   // 走势为内联 SVG：30 点折线有几何。
   const spark = page.getByTestId('market-indicator-spark-fx-CNY');

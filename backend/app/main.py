@@ -12,6 +12,7 @@ from app.auth.router import router as auth_router
 from app.auth.security import ensure_bootstrap_admin
 from app.config import RESEARCH_TRACK_ENABLED, validate_auth_config
 from app.database import SessionLocal, engine
+from app.market.insight_router import router as market_insight_router
 from app.market.router import router as market_router
 from app.notification.push_matrix_router import router as push_matrix_router
 from app.notification.router import router as notification_router
@@ -42,6 +43,7 @@ if RESEARCH_TRACK_ENABLED:
 app.include_router(notification_router)
 app.include_router(push_matrix_router)
 app.include_router(market_router)
+app.include_router(market_insight_router)
 app.include_router(monitoring_health_router)
 app.include_router(auth_router)
 

@@ -1,7 +1,7 @@
 import {cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   api,
   ApiError,
@@ -11,6 +11,8 @@ import {
   type MarketIndicatorPoint,
   type MarketIndicatorSeriesResponse,
   type MarketIndicatorThresholds,
+  type MarketInsightItem,
+  type MarketInsightResponse,
 } from '../api';
 import {MarketIndicatorPanel} from './MarketIndicatorPanel';
 
@@ -67,6 +69,28 @@ const seriesResponse = (
 
 const emptyIntelligenceResponse: IntelligenceReportListResponse = {items: [], total: 0, offset: 0, limit: 20};
 
+const insightItem = (
+  overrides: Partial<MarketInsightItem> & Pick<MarketInsightItem, 'code' | 'label'>,
+): MarketInsightItem => ({
+  status: 'ready',
+  report_zh: '报告正文',
+  suggestions: ['建议一'],
+  generated_at: '2026-10-19T09:00:00Z',
+  error: null,
+  ...overrides,
+});
+
+const insightResponse = (overrides: Partial<MarketInsightResponse> = {}): MarketInsightResponse => ({
+  enabled: true,
+  provider: 'openai',
+  model: 'test-model',
+  prompt_version: 'market-insight-v1',
+  generated_at: '2026-10-19T09:00:00Z',
+  stale_codes: [],
+  items: [],
+  ...overrides,
+});
+
 const fxTripped = item({
   code: 'fx-CNY',
   label: '美元兑人民币汇率',
@@ -110,11 +134,19 @@ const expectedValue = (value: number) => (
   value.toLocaleString('zh-CN', {minimumFractionDigits: Math.abs(value) < 10 ? 4 : 2, maximumFractionDigits: Math.abs(value) < 10 ? 4 : 2})
 );
 
-const renderPanel = (active = true) => render(
+const panelTree = (active: boolean) => (
   <MemoryRouter initialEntries={['/intelligence']}>
     <MarketIndicatorPanel active={active} />
-  </MemoryRouter>,
+  </MemoryRouter>
 );
+
+const renderPanel = (active = true) => render(panelTree(active));
+
+/** 解读接口默认关闭且无数据：不干扰只关心读数/走势的既有用例，也不会触发自动生成。 */
+beforeEach(() => {
+  vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({enabled: false}));
+  vi.spyOn(api.market, 'generateInsights').mockResolvedValue(insightResponse({enabled: false}));
+});
 
 afterEach(() => {
   cleanup();
@@ -122,7 +154,7 @@ afterEach(() => {
 });
 
 describe('行情监控面板：只做记录', () => {
-  it('卡片只给读数、单位与读数时间，不再出现状态徽标、涨跌与提醒入口', async () => {
+  it('卡片给读数、单位、读数时间与纯数值统计，不再出现状态徽标、涨跌色与提醒入口', async () => {
     vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([fxTripped, copper]));
 
     renderPanel();
@@ -132,15 +164,50 @@ describe('行情监控面板：只做记录', () => {
     expect(screen.getByTestId('market-indicator-unit-fx-CNY')).toHaveTextContent('汇率');
     expect(screen.getByTestId('market-indicator-observed-fx-CNY')).toHaveTextContent('2026');
 
-    // 判定与提醒语义全部移除：不再有徽标、单日变化、窗口累计、最近提醒。
+    // 放开「记录 + 解读」后，窗口累计给带符号数值，单日最大只给幅度（后端字段本身无方向）。
+    expect(screen.getByTestId('market-indicator-window-change-fx-CNY')).toHaveTextContent('-3.42%');
+    expect(screen.getByTestId('market-indicator-day-shock-fx-CNY')).toHaveTextContent(/^1\.90%$/);
+    expect(screen.getByTestId('market-indicator-fx-CNY')).toHaveTextContent('区间累计');
+    expect(screen.getByTestId('market-indicator-fx-CNY')).toHaveTextContent('单日最大波动');
+
+    // 判定与提醒语义全部移除：不再有徽标、单日变化（未定义的新展示）、最近提醒。
     expect(screen.queryByTestId('market-indicator-status-fx-CNY')).not.toBeInTheDocument();
     expect(screen.queryByTestId('market-indicator-day-change-fx-CNY')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('market-indicator-window-change-fx-CNY')).not.toBeInTheDocument();
     expect(screen.queryByTestId('market-indicator-alert-fx-CNY')).not.toBeInTheDocument();
     expect(screen.queryByText('触发中')).not.toBeInTheDocument();
     expect(screen.queryByText('数据积累中 3/10')).not.toBeInTheDocument();
     expect(screen.queryByText('正常')).not.toBeInTheDocument();
     expect(screen.queryByText(/最近提醒/)).not.toBeInTheDocument();
+  });
+
+  it('口径底线：无论指标带什么后端状态，都不渲染状态徽标与提醒入口', async () => {
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([fxTripped, copper]));
+
+    renderPanel();
+
+    await screen.findByText('美元兑人民币汇率');
+    expect(screen.queryByTestId(/^market-indicator-status-/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^market-indicator-alert-/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/预警|超限|触发/)).not.toBeInTheDocument();
+    expect(screen.queryByText('正常')).not.toBeInTheDocument();
+    expect(screen.queryByText('数据积累中')).not.toBeInTheDocument();
+  });
+
+  it('统计值缺失时显示破折号，不用 0 冒充', async () => {
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([
+      item({
+        code: 'fx-KRW',
+        label: '美元兑韩元汇率',
+        source_code: 'fx-rates',
+        stats: {observations: 0, sustained_change_pct: null, shock_max_day_pct: null},
+      }),
+    ]));
+
+    renderPanel();
+
+    await screen.findByText('美元兑韩元汇率');
+    expect(screen.getByTestId('market-indicator-window-change-fx-KRW')).toHaveTextContent('—');
+    expect(screen.getByTestId('market-indicator-day-shock-fx-KRW')).toHaveTextContent('—');
   });
 
   it('无观察点的指标：读数时间显示「暂无读数」，不用当前时间冒充', async () => {
@@ -155,16 +222,15 @@ describe('行情监控面板：只做记录', () => {
     expect(screen.getByTestId('market-indicator-value-fx-GBP')).toHaveTextContent('—');
   });
 
-  it('页脚说明只声明记录口径，并给出指标数与生成时间', async () => {
+  it('不再展示指标数、生成时间等次要说明', async () => {
     vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([fxNormal, copper]));
 
     renderPanel();
 
     await screen.findByText('美元兑欧元汇率');
-    const footer = screen.getByTestId('market-indicator-footer-note');
-    expect(footer).toHaveTextContent('共 2 个指标');
-    expect(footer).toHaveTextContent('读数生成于');
-    expect(footer).toHaveTextContent('行情数据仅记录走势，暂不参与风险判定');
+    expect(screen.queryByTestId('market-indicator-footer-note')).not.toBeInTheDocument();
+    expect(screen.queryByText(/读数生成于/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/行情数据仅记录走势/)).not.toBeInTheDocument();
   });
 });
 
@@ -557,5 +623,284 @@ describe('行情监控面板：数据源约束', () => {
     expect(panel).toHaveAttribute('role', 'tabpanel');
     await waitFor(() => expect(screen.getByTestId('market-indicator-group-fx-rates')).toBeInTheDocument());
     expect(request).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('行情监控面板：AI 解读', () => {
+  it('关闭态：不渲染状态条与任何解读元素，卡片只剩读数/时间/统计/走势', async () => {
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    // 关闭时后端仍会给每个指标返回 pending 条目：前端必须整块隐藏，不能处处「暂无解读」。
+    vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({
+      enabled: false,
+      items: [insightItem({
+        code: 'fut-CU',
+        label: '沪铜主力',
+        status: 'pending',
+        report_zh: null,
+        suggestions: [],
+        generated_at: null,
+      })],
+      stale_codes: ['fut-CU'],
+    }));
+
+    renderPanel();
+
+    await screen.findByText('沪铜主力');
+    await waitFor(() => expect(screen.getByTestId('market-indicator-window-change-fut-CU')).toBeInTheDocument());
+
+    expect(screen.queryByTestId('market-insight-status-bar')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^market-insight-/)).not.toBeInTheDocument();
+    expect(screen.queryByText('暂无解读')).not.toBeInTheDocument();
+    expect(screen.queryByText(/AI 解读/)).not.toBeInTheDocument();
+    // 读数与统计不受影响。
+    expect(screen.getByTestId('market-indicator-value-fut-CU')).toHaveTextContent(expectedValue(78_450));
+    expect(screen.getByTestId('market-indicator-observed-fut-CU')).toHaveTextContent('2026');
+    expect(screen.getByTestId('market-indicator-day-shock-fut-CU')).toBeInTheDocument();
+    expect(screen.getByTestId('market-indicator-spark-fut-CU')).toBeInTheDocument();
+  });
+
+  it('ready：折叠区默认收起，展开后给报告与建议列表', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({
+      enabled: true,
+      items: [insightItem({
+        code: 'fut-CU',
+        label: '沪铜主力',
+        report_zh: '沪铜近一周持续上行，主因库存去化与冶炼端检修。',
+        suggestions: ['关注现货升水变化', '复核采购锁价窗口'],
+      })],
+    }));
+
+    renderPanel();
+
+    await screen.findByText('沪铜主力');
+    const toggle = screen.getByTestId('market-insight-toggle-fut-CU');
+    expect(toggle).toHaveTextContent('AI 解读');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('market-insight-report-fut-CU')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('market-insight-report-fut-CU')).toHaveTextContent('库存去化与冶炼端检修');
+    const suggestions = screen.getByTestId('market-insight-suggestions-fut-CU');
+    expect(within(suggestions).getAllByRole('listitem')).toHaveLength(2);
+    expect(suggestions).toHaveTextContent('复核采购锁价窗口');
+  });
+
+  it('pending：不渲染解读折叠区，只显示「暂无解读」', async () => {
+    const pendingResponse = insightResponse({
+      enabled: true,
+      items: [insightItem({
+        code: 'fut-CU',
+        label: '沪铜主力',
+        status: 'pending',
+        report_zh: null,
+        suggestions: [],
+        generated_at: null,
+      })],
+    });
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    vi.spyOn(api.market, 'insights').mockResolvedValue(pendingResponse);
+    // 无可用解读会触发自动生成；让生成返回同一 pending 结果，专注断言呈现。
+    vi.spyOn(api.market, 'generateInsights').mockResolvedValue(pendingResponse);
+
+    renderPanel();
+
+    await screen.findByText('沪铜主力');
+    await waitFor(() => expect(screen.getByText('暂无解读')).toBeInTheDocument());
+    expect(screen.queryByTestId('market-insight-toggle-fut-CU')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('market-insight-report-fut-CU')).not.toBeInTheDocument();
+  });
+
+  it('failed：显示失败原因（截断 120 字）与重试提示，读数仍可见', async () => {
+    const longReason = `${'模型超时'.repeat(60)}`;
+    const failedResponse = insightResponse({
+      enabled: true,
+      items: [insightItem({
+        code: 'fut-CU',
+        label: '沪铜主力',
+        status: 'failed',
+        report_zh: null,
+        suggestions: [],
+        generated_at: null,
+        error: longReason,
+      })],
+    });
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    vi.spyOn(api.market, 'insights').mockResolvedValue(failedResponse);
+    vi.spyOn(api.market, 'generateInsights').mockResolvedValue(failedResponse);
+
+    renderPanel();
+
+    await screen.findByText('沪铜主力');
+    const error = await screen.findByTestId('market-insight-error-fut-CU');
+    expect(error).toHaveTextContent('解读生成失败');
+    expect(error).toHaveTextContent('模型超时');
+    expect(error).toHaveTextContent('重新生成');
+    // 截断：不会把整段后端原因原样铺进卡片。
+    expect(error.textContent?.length ?? 0).toBeLessThan(240);
+    expect(screen.getByTestId('market-indicator-value-fut-CU')).toHaveTextContent(expectedValue(78_450));
+  });
+
+  it('provider=fake 时状态条给出「本地模拟」徽标，真实 provider 不给', async () => {
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({
+      enabled: true,
+      provider: 'fake',
+      items: [insightItem({code: 'fut-CU', label: '沪铜主力'})],
+    }));
+
+    renderPanel();
+
+    await screen.findByText('沪铜主力');
+    expect(screen.getByTestId('market-insight-fake-badge')).toHaveTextContent('本地模拟');
+    expect(screen.getByTestId('market-insight-status-bar')).toHaveTextContent('AI 解读基于本页采集读数生成，不等同于风险判定');
+
+    // 换一个真实 provider：徽标不应残留（新实例重新走一次 GET）。
+    cleanup();
+    vi.mocked(api.market.insights).mockResolvedValue(insightResponse({
+      enabled: true,
+      provider: 'openai',
+      items: [insightItem({code: 'fut-CU', label: '沪铜主力'})],
+    }));
+    renderPanel();
+    await screen.findByText('沪铜主力');
+    await waitFor(() => expect(screen.queryByTestId('market-insight-fake-badge')).not.toBeInTheDocument());
+  });
+
+  it('首次可见且缺少可用解读时自动生成一次，切页签不重复触发', async () => {
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    const insights = vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({
+      items: [insightItem({
+        code: 'fut-CU',
+        label: '沪铜主力',
+        status: 'pending',
+        report_zh: null,
+        suggestions: [],
+        generated_at: null,
+      })],
+      stale_codes: ['fut-CU'],
+    }));
+    const generate = vi.spyOn(api.market, 'generateInsights').mockResolvedValue(insightResponse({
+      items: [insightItem({code: 'fut-CU', label: '沪铜主力'})],
+    }));
+
+    const view = renderPanel();
+
+    await screen.findByText('沪铜主力');
+    await waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
+
+    // 折叠再展开页签：自动触发只允许发生一次。
+    view.rerender(panelTree(false));
+    view.rerender(panelTree(true));
+    await screen.findByTestId('market-insight-toggle-fut-CU');
+
+    expect(insights).toHaveBeenCalledTimes(1);
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('生成中：卡片显示骨架，重新生成按钮禁用并显示「生成中…」', async () => {
+    let settle!: (value: MarketInsightResponse) => void;
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({
+      items: [insightItem({
+        code: 'fut-CU',
+        label: '沪铜主力',
+        status: 'pending',
+        report_zh: null,
+        suggestions: [],
+        generated_at: null,
+      })],
+      stale_codes: ['fut-CU'],
+    }));
+    vi.spyOn(api.market, 'generateInsights').mockReturnValue(new Promise<MarketInsightResponse>((resolve) => {
+      settle = resolve;
+    }));
+
+    renderPanel();
+
+    await screen.findByTestId('market-insight-generating-fut-CU');
+    const refresh = screen.getByTestId('market-insight-refresh');
+    expect(refresh).toBeDisabled();
+    expect(refresh).toHaveTextContent('生成中…');
+
+    settle(insightResponse({items: [insightItem({code: 'fut-CU', label: '沪铜主力'})]}));
+    await waitFor(() => expect(screen.queryByTestId('market-insight-generating-fut-CU')).not.toBeInTheDocument());
+    expect(screen.getByTestId('market-insight-refresh')).toBeEnabled();
+    expect(screen.getByTestId('market-insight-toggle-fut-CU')).toBeInTheDocument();
+  });
+
+  it('手动「重新生成」不受自动触发标记限制，直接再调一次生成接口', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({
+      items: [insightItem({code: 'fut-CU', label: '沪铜主力'})],
+    }));
+    const generate = vi.spyOn(api.market, 'generateInsights').mockResolvedValue(insightResponse({
+      items: [insightItem({code: 'fut-CU', label: '沪铜主力', report_zh: '重新生成后的报告'})],
+    }));
+
+    renderPanel();
+
+    await screen.findByTestId('market-insight-toggle-fut-CU');
+    expect(generate).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId('market-insight-refresh'));
+
+    await waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByTestId('market-insight-toggle-fut-CU'));
+    expect(screen.getByTestId('market-insight-report-fut-CU')).toHaveTextContent('重新生成后的报告');
+  });
+
+  it('生成失败只影响状态条：给出失败文案，读数与解读照常展示', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({
+      enabled: true,
+      items: [insightItem({code: 'fut-CU', label: '沪铜主力'})],
+    }));
+    vi.spyOn(api.market, 'generateInsights').mockRejectedValue(new ApiError(500, '模型服务不可用'));
+
+    renderPanel();
+
+    await screen.findByTestId('market-insight-refresh');
+    await user.click(screen.getByTestId('market-insight-refresh'));
+
+    const error = await screen.findByTestId('market-insight-generate-error');
+    expect(error).toHaveTextContent('解读生成失败');
+    expect(error).toHaveTextContent('模型服务不可用');
+    // 整页不报错：读数、解读与页签都还在。
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByTestId('market-indicator-value-fut-CU')).toBeInTheDocument();
+    expect(screen.getByTestId('market-insight-toggle-fut-CU')).toBeInTheDocument();
+  });
+
+  it('active=false 时完全不请求解读接口', async () => {
+    const indicators = vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    const insights = vi.spyOn(api.market, 'insights');
+    const generate = vi.spyOn(api.market, 'generateInsights');
+
+    renderPanel(false);
+
+    await waitFor(() => expect(screen.getByTestId('market-indicator-group-commodity-futures')).toBeInTheDocument());
+    expect(indicators).toHaveBeenCalledTimes(1);
+    expect(insights).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('解读接口 403：状态条给出无权限文案，不透出后端消息，读数不受影响', async () => {
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    vi.spyOn(api.market, 'insights').mockRejectedValue(new ApiError(403, 'forbidden detail'));
+
+    renderPanel();
+
+    await screen.findByText('沪铜主力');
+    const error = await screen.findByTestId('market-insight-load-error');
+    expect(error).toHaveTextContent('无权查看行情解读');
+    expect(error).not.toHaveTextContent('forbidden detail');
+    expect(screen.getByTestId('market-indicator-value-fut-CU')).toHaveTextContent(expectedValue(78_450));
+    expect(screen.getByTestId('market-insight-generated-at')).toHaveTextContent('尚未生成');
   });
 });

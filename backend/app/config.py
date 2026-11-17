@@ -436,6 +436,20 @@ INTELLIGENCE_GATE_MAX_CONTENT_CHARS = _int_env(
 INTELLIGENCE_GATE_SCOPE_KEYWORD_LIMIT = _int_env(
     "INTELLIGENCE_GATE_SCOPE_KEYWORD_LIMIT", 40, minimum=5, maximum=200
 )
+# 行情监控 LLM 解读：前端打开页签且指纹过期时调用一次。
+# 默认关闭：解读只是展示层缓存，先用 Fake Provider 验证口径，再按需打开。
+MARKET_INSIGHT_ENABLED = os.getenv(
+    "MARKET_INSIGHT_ENABLED", "false"
+).strip().lower() in {"1", "true", "yes", "on"}
+# 生成最小间隔：指纹未变或距上次生成（含失败）不足该分钟数时直接返回缓存。
+# 失败行同样受此约束，避免模型故障时反复重试形成失败风暴。
+MARKET_INSIGHT_MIN_INTERVAL_MINUTES = _int_env(
+    "MARKET_INSIGHT_MIN_INTERVAL_MINUTES", 30, minimum=1, maximum=1440
+)
+# 当日（UTC）成功调用次数上限：与冷却一起兜住模型额度。
+MARKET_INSIGHT_MAX_CALLS_PER_DAY = _int_env(
+    "MARKET_INSIGHT_MAX_CALLS_PER_DAY", 48, minimum=1, maximum=500
+)
 # 海外供应链重点关注国家（ISO 3166-1 alpha-2，逗号分隔）。
 # 即使供应商清单尚未导入该国供应商，命中这些国家的事件也不被相关性过滤
 # 跳过（避免误滤海外供应链风险信号），并在放行理由中标记。

@@ -1613,6 +1613,32 @@ export interface MarketIndicatorSeriesResponse {
   points: MarketIndicatorPoint[];
 }
 
+/** LLM 解读状态：pending 表示尚无解读，failed 表示上次生成失败。 */
+export type MarketInsightStatus = 'ready' | 'failed' | 'pending';
+
+/** 单指标解读：非 ready 时 report_zh / generated_at 可为空，suggestions 为空数组。 */
+export interface MarketInsightItem {
+  code: string;
+  label: string;
+  status: MarketInsightStatus;
+  report_zh: string | null;
+  suggestions: string[];
+  generated_at: string | null;
+  error: string | null;
+}
+
+/** 行情解读整页响应：GET 只读与 POST 生成返回同一结构。 */
+export interface MarketInsightResponse {
+  enabled: boolean;
+  provider: string;
+  model: string;
+  prompt_version: string;
+  generated_at: string | null;
+  /** 读数已变、解读需要重算的指标代码。 */
+  stale_codes: string[];
+  items: MarketInsightItem[];
+}
+
 export interface MarketConfigIndicator {
   code: string;
   label: string;
@@ -1918,6 +1944,11 @@ export const api = {
     }),
     // 删除配置行回退代码默认；204 无响应体。
     configReset: () => request<void>('/api/v1/market/config', {method: 'DELETE'}),
+    // LLM 解读：GET 只读；POST 幂等且带冷却，前端可重复调用（request 自动注入 CSRF）。
+    insights: () => request<MarketInsightResponse>('/api/v1/market/insights'),
+    generateInsights: () => request<MarketInsightResponse>('/api/v1/market/insights/generate', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({}),
+    }),
   },
   health: () => request<SystemHealth>('/api/v1/system/health'),
   monitoringHealth: (signal?: AbortSignal) => request<MonitoringHealthRead>(

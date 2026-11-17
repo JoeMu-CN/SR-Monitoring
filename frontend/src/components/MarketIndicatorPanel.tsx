@@ -9,21 +9,23 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {createPortal} from 'react-dom';
-import {AlertTriangle, BarChart3, X} from 'lucide-react';
+import {AlertTriangle, BarChart3, ChevronDown, Lightbulb, Sparkles, X} from 'lucide-react';
 import {
   api,
   ApiError,
   type MarketIndicatorItem,
   type MarketIndicatorListResponse,
   type MarketIndicatorPoint,
+  type MarketInsightItem,
+  type MarketInsightResponse,
 } from '../api';
 
 /**
  * 行情监控面板（情报聚合页第三个页签）。
  *
- * 产品口径：**只做记录，不做分析**。后端已默认停用阈值判定与风险提醒，前端同步移除
- * 全部判定语义（状态徽标、涨跌、窗口累计、提醒入口），只保留「读数 + 读数时间 + 走势」。
- * 走势仍为内联 SVG，点击后在居中弹窗中按需拉取 90 天序列看完整形态。
+ * 产品口径：**记录 + AI 解读，不做判定**。后端判定与提醒仍默认停用，前端继续不渲染
+ * 任何状态徽标、涨跌色、提醒入口；窗口累计与单日最大变动只作为纯数值统计展示
+ * （带符号、无颜色、无预警措辞），由 LLM 解读按指标单独给出「报告 + 建议」。
  *
  * 视觉上沿用既有面板的组件语言：同款 2xl 圆角卡片、slate 描边/表面、深色等价值、
  * Tailwind 固定色阶（无自定义 token、无图表库），主色 #004782。
@@ -95,6 +97,24 @@ const formatValue = (value: number | null) => {
   const digits = Math.abs(value) < 10 ? 4 : 2;
   return value.toLocaleString('zh-CN', {minimumFractionDigits: digits, maximumFractionDigits: digits});
 };
+
+/** 统计行只给「带符号百分数」：不区分涨跌色，也不加箭头。 */
+const formatSignedPct = (value: number | null) => {
+  if (value === null) return '—';
+  const sign = value > 0 ? '+' : value < 0 ? '-' : '';
+  return `${sign}${Math.abs(value).toFixed(2)}%`;
+};
+
+/**
+ * 单日最大波动只给绝对值：后端 ``shock_max_day_pct`` 本身就是幅度（不带方向），
+ * 加正负号会把「下跌」误读成「上涨」。方向由指标自身设置决定，不在卡片里表达。
+ */
+const formatAbsPct = (value: number | null) => (
+  value === null ? '—' : `${Math.abs(value).toFixed(2)}%`
+);
+
+/** 失败原因可能很长（后端异常栈/报文），卡片内截断，完整内容仍可在日志里查。 */
+const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 /** 取整到 1/2/5 的十次幂倍，让 Y 轴刻度落在「人读得懂」的数上。 */
 const niceStep = (raw: number) => {
@@ -185,13 +205,120 @@ const Sparkline = ({indicator}: {readonly indicator: MarketIndicatorItem}) => {
   );
 };
 
+/** 生成中的骨架：沿用面板现有的 animate-pulse + motion-reduce:animate-none 风格。 */
+const InsightSkeleton = ({code}: {readonly code: string}) => (
+  <div
+    role="status"
+    data-testid={`market-insight-generating-${code}`}
+    className="space-y-1.5 rounded-xl bg-slate-50 p-3 dark:bg-slate-900/50"
+  >
+    <span className="sr-only">AI 解读生成中…</span>
+    <div aria-hidden="true" className="h-2 w-4/5 animate-pulse rounded bg-slate-200 motion-reduce:animate-none dark:bg-slate-700" />
+    <div aria-hidden="true" className="h-2 w-full animate-pulse rounded bg-slate-200 motion-reduce:animate-none dark:bg-slate-700" />
+    <div aria-hidden="true" className="h-2 w-3/5 animate-pulse rounded bg-slate-200 motion-reduce:animate-none dark:bg-slate-700" />
+  </div>
+);
+
+interface MarketInsightBlockProps {
+  readonly code: string;
+  readonly insight: MarketInsightItem | null;
+  readonly generating: boolean;
+}
+
+/**
+ * 卡片底部解读区：折叠展示，只有 ready 才给「报告 + 建议」；
+ * pending 只留一句「暂无解读」，failed 给失败原因与重试提示，不阻断读数展示。
+ */
+const MarketInsightBlock = ({code, insight, generating}: MarketInsightBlockProps) => {
+  const [expanded, setExpanded] = useState(false);
+
+  if (generating) return <InsightSkeleton code={code} />;
+  if (insight === null) return null;
+
+  if (insight.status === 'pending') {
+    return (
+      <p className="border-t border-slate-200/70 pt-2 text-[11px] text-slate-500 dark:border-slate-700/60 dark:text-slate-400">
+        暂无解读
+      </p>
+    );
+  }
+
+  if (insight.status === 'failed') {
+    return (
+      <div data-testid={`market-insight-error-${insight.code}`} className="border-t border-slate-200/70 pt-2 dark:border-slate-700/60">
+        <p className="text-[11px] font-semibold text-red-600 dark:text-red-400">
+          解读生成失败{insight.error === null ? '' : `：${truncate(insight.error, 120)}`}
+        </p>
+        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">可在页签顶部点「重新生成」重试。</p>
+      </div>
+    );
+  }
+
+  if (insight.report_zh === null) return null;
+
+  return (
+    <div className="border-t border-slate-200/70 pt-2 dark:border-slate-700/60">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        data-testid={`market-insight-toggle-${insight.code}`}
+        onClick={() => setExpanded((current) => !current)}
+        className="flex w-full items-center justify-between gap-2 rounded-xl px-1 py-1 text-left text-[12px] font-bold text-slate-600 transition-colors hover:bg-slate-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004782] focus-visible:ring-offset-1 motion-reduce:transition-none dark:text-slate-300 dark:hover:bg-slate-700/50 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-slate-800"
+      >
+        <span className="flex items-center gap-1">
+          <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
+          AI 解读
+        </span>
+        <ChevronDown
+          aria-hidden="true"
+          className={`h-3.5 w-3.5 shrink-0 transition-transform motion-reduce:transition-none ${expanded ? 'rotate-180' : ''}`}
+        />
+      </button>
+
+      {expanded ? (
+        <div className="mt-2 space-y-2">
+          <section
+            aria-label="行情解读"
+            className="rounded-xl bg-slate-50 p-3 text-[13px] leading-relaxed text-slate-700 dark:bg-slate-900/60 dark:text-slate-200"
+          >
+            <p data-testid={`market-insight-report-${insight.code}`} className="whitespace-pre-line">
+              {insight.report_zh}
+            </p>
+          </section>
+          {insight.suggestions.length > 0 ? (
+            <section
+              aria-label="解读建议"
+              className="rounded-xl border border-slate-200/70 bg-white p-3 dark:border-slate-700/60 dark:bg-slate-900/40"
+            >
+              <p className="mb-1 flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                <Lightbulb aria-hidden="true" className="h-3.5 w-3.5" />
+                建议
+              </p>
+              <ul
+                data-testid={`market-insight-suggestions-${insight.code}`}
+                className="list-disc space-y-1 pl-5 text-[13px] leading-relaxed text-slate-700 dark:text-slate-200"
+              >
+                {insight.suggestions.map((suggestion, index) => (
+                  <li key={`${insight.code}-suggestion-${index}`}>{suggestion}</li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
 interface MarketIndicatorCardProps {
   readonly indicator: MarketIndicatorItem;
+  readonly insight: MarketInsightItem | null;
+  readonly generating: boolean;
   readonly onOpen: (indicator: MarketIndicatorItem, trigger: HTMLButtonElement | null) => void;
 }
 
-/** 单指标卡片：只记录「最近读数 + 读数时间 + 走势」，不出现任何判定/涨跌语义。 */
-const MarketIndicatorCard = ({indicator, onOpen}: MarketIndicatorCardProps) => {
+/** 单指标卡片：读数 + 读数时间 + 统计数值 + 走势 + 折叠的 AI 解读。 */
+const MarketIndicatorCard = ({indicator, insight, generating, onOpen}: MarketIndicatorCardProps) => {
   const triggerRef = useRef<HTMLButtonElement>(null);
   return (
     <article
@@ -213,6 +340,27 @@ const MarketIndicatorCard = ({indicator, onOpen}: MarketIndicatorCardProps) => {
               {indicator.latest.observed_at === null ? '暂无读数' : formatDateTime(indicator.latest.observed_at)}
             </span>
           </p>
+          {/* 统计行：纯数值 + 符号，不带涨跌色、箭头或任何判定措辞。 */}
+          <p className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            <span>
+              区间累计
+              <span
+                data-testid={`market-indicator-window-change-${indicator.code}`}
+                className="ml-1 font-mono font-semibold text-slate-700 dark:text-slate-200"
+              >
+                {formatSignedPct(indicator.stats.sustained_change_pct)}
+              </span>
+            </span>
+            <span>
+              单日最大波动
+              <span
+                data-testid={`market-indicator-day-shock-${indicator.code}`}
+                className="ml-1 font-mono font-semibold text-slate-700 dark:text-slate-200"
+              >
+                {formatAbsPct(indicator.stats.shock_max_day_pct)}
+              </span>
+            </span>
+          </p>
         </div>
 
         <button
@@ -226,6 +374,8 @@ const MarketIndicatorCard = ({indicator, onOpen}: MarketIndicatorCardProps) => {
           <Sparkline indicator={indicator} />
         </button>
       </div>
+
+      <MarketInsightBlock code={indicator.code} insight={insight} generating={generating} />
     </article>
   );
 };
@@ -698,13 +848,189 @@ const useMarketIndicators = () => {
   return {data, error, loading, retry};
 };
 
+interface MarketInsightsHookState {
+  readonly response: MarketInsightResponse | null;
+  /** 首次 GET 进行中（与单次生成分开，状态条文案不同）。 */
+  readonly loading: boolean;
+  readonly error: Error | null;
+  readonly generating: boolean;
+  readonly generateError: Error | null;
+  readonly refresh: () => void;
+}
+
+/**
+ * 行情 LLM 解读：页签可见时才请求。
+ *
+ * - 首次 `active=true` 做一次 GET；若已启用且存在未就绪/过期解读，再自动 POST 一次；
+ *   自动触发用 ref 记「本轮已触发过」，切页签回来不重复打接口（后端另有幂等与冷却）。
+ * - 手动「重新生成」直接 POST，不受该标记限制。
+ * - 沿用序号 + 卸载失效，避免慢响应回写已切走/已卸载的视图。
+ */
+const useMarketInsights = (active: boolean): MarketInsightsHookState => {
+  const [response, setResponse] = useState<MarketInsightResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState<Error | null>(null);
+  const requestSequence = useRef(0);
+  const autoTriggered = useRef(false);
+
+  /** 卸载即让在飞的请求失效。 */
+  useEffect(() => () => {
+    requestSequence.current += 1;
+  }, []);
+
+  const generate = useCallback(async () => {
+    const sequence = requestSequence.current + 1;
+    requestSequence.current = sequence;
+    setGenerating(true);
+    setGenerateError(null);
+    try {
+      const generated = await api.market.generateInsights();
+      if (requestSequence.current !== sequence) return;
+      setResponse(generated);
+      setError(null);
+    } catch (caught: unknown) {
+      if (requestSequence.current !== sequence) return;
+      setGenerateError(caught instanceof Error ? caught : new Error('解读生成失败'));
+    } finally {
+      if (requestSequence.current === sequence) setGenerating(false);
+    }
+  }, []);
+
+  const load = useCallback(async (autoGenerate: boolean) => {
+    const sequence = requestSequence.current + 1;
+    requestSequence.current = sequence;
+    setLoading(true);
+    setError(null);
+    try {
+      const fetched = await api.market.insights();
+      if (requestSequence.current !== sequence) return;
+      setResponse(fetched);
+      setLoading(false);
+      // 后端已做幂等与冷却：只要没有可用解读或读数已变，就交给后端决定要不要真生成。
+      const hasReady = fetched.items.some((entry) => entry.status === 'ready');
+      if (autoGenerate && fetched.enabled && (!hasReady || fetched.stale_codes.length > 0)) {
+        void generate();
+      }
+    } catch (caught: unknown) {
+      if (requestSequence.current !== sequence) return;
+      setError(caught instanceof Error ? caught : new Error('行情解读加载失败'));
+      setLoading(false);
+    }
+  }, [generate]);
+
+  useEffect(() => {
+    if (!active) return;
+    if (autoTriggered.current) return;
+    autoTriggered.current = true;
+    void load(true);
+  }, [active, load]);
+
+  const refresh = useCallback(() => {
+    void generate();
+  }, [generate]);
+
+  return {response, loading, error, generating, generateError, refresh};
+};
+
+interface MarketInsightStatusBarProps {
+  readonly dataGeneratedAt: string | null;
+  readonly response: MarketInsightResponse | null;
+  readonly error: Error | null;
+  readonly generating: boolean;
+  readonly generateError: Error | null;
+  readonly onRefresh: () => void;
+}
+
+/** 面板顶部状态条：数据截至 / 解读生成时间 / 重新生成 / 免责说明 / 本地模拟徽标。 */
+const MarketInsightStatusBar = ({
+  dataGeneratedAt,
+  response,
+  error,
+  generating,
+  generateError,
+  onRefresh,
+}: MarketInsightStatusBarProps) => (
+  <div
+    data-testid="market-insight-status-bar"
+    className="rounded-2xl border border-slate-200/80 bg-slate-50/80 px-4 py-3 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60"
+  >
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+        数据截至
+        <span data-testid="market-insight-data-asof" className="ml-1 font-mono">
+          {formatDateTime(dataGeneratedAt)}
+        </span>
+      </p>
+      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+        解读生成时间
+        <span data-testid="market-insight-generated-at" className="ml-1 font-mono">
+          {response?.generated_at == null ? '尚未生成' : formatDateTime(response.generated_at)}
+        </span>
+      </p>
+      {response?.provider === 'fake' ? (
+        <span
+          data-testid="market-insight-fake-badge"
+          className="inline-flex items-center rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-700/60 dark:text-slate-300"
+        >
+          本地模拟
+        </span>
+      ) : null}
+      <button
+        type="button"
+        data-testid="market-insight-refresh"
+        disabled={generating}
+        onClick={onRefresh}
+        className="ml-auto inline-flex min-h-8 items-center rounded-xl border border-slate-200/80 bg-white px-3 py-1 text-[12px] font-bold text-[#004782] transition-colors hover:bg-slate-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004782] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none dark:border-slate-600 dark:bg-slate-700/60 dark:text-blue-300 dark:hover:bg-slate-700 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-slate-800"
+      >
+        {generating ? '生成中…' : '重新生成'}
+      </button>
+    </div>
+    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+      AI 解读基于本页采集读数生成，不等同于风险判定
+    </p>
+    {error !== null ? (
+      <p data-testid="market-insight-load-error" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+        {error instanceof ApiError && error.status === 403 ? '无权查看行情解读' : error.message}
+      </p>
+    ) : null}
+    {generateError !== null ? (
+      <p data-testid="market-insight-generate-error" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+        解读生成失败：{truncate(generateError.message, 120)}
+      </p>
+    ) : null}
+  </div>
+);
+
 /**
  * 行情监控页签面板。`active=false` 时仍挂载但 `hidden`，与情报面板保持同一套
- * tabpanel/aria 关联和「切页签不重放请求」的常驻策略。
+ * tabpanel/aria 关联和「切页签不重放请求」的常驻策略；LLM 解读例外——页签可见
+ * 且首次激活时才拉取/生成，避免后台空跑模型调用。
  */
 export const MarketIndicatorPanel = ({active}: {readonly active: boolean}) => {
   const {data, error, loading, retry} = useMarketIndicators();
+  const insights = useMarketInsights(active);
   const groups = useMemo(() => groupIndicators(data?.items ?? []), [data]);
+  /** 解读按指标代码索引：缺失表示后端尚未给出该指标的解读项。 */
+  const insightByCode = useMemo(() => new Map<string, MarketInsightItem>(
+    (insights.response?.items ?? []).map((entry) => [entry.code, entry]),
+  ), [insights.response]);
+  const staleCodes = useMemo(
+    () => new Set(insights.response?.stale_codes ?? []),
+    [insights.response],
+  );
+  /**
+   * 解读功能总开关：关闭时后端仍会为每个指标返回 pending 条目，
+   * 前端必须据此彻底隐藏解读区与状态条，只留读数。
+   */
+  const insightsEnabled = insights.response?.enabled === true;
+  /** 生成中只在「尚无可用解读 / 读数已变」的卡片上盖骨架，已就绪且未过期的解读保持可读。 */
+  const isRegenerating = (code: string) => {
+    if (!insightsEnabled || !insights.generating) return false;
+    const insight = insightByCode.get(code);
+    return insight === undefined || insight.status !== 'ready' || staleCodes.has(code);
+  };
   /** 当前选中的分类（分组 key）；为空表示尚未选出第一个有数据的分类。 */
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   /** 当前放大查看的指标；为空表示弹窗关闭。 */
@@ -800,10 +1126,17 @@ export const MarketIndicatorPanel = ({active}: {readonly active: boolean}) => {
         </div>
       ) : (
         <div className="space-y-4">
-          <p data-testid="market-indicator-footer-note" className="text-[12px] text-slate-500 dark:text-slate-400">
-            共 {data?.items.length ?? 0} 个指标，读数生成于 {formatDateTime(data?.generated_at ?? null)}；行情数据仅记录走势，暂不参与风险判定
-          </p>
-
+          {/* 关闭态不渲染状态条；只有 GET 失败时例外，错误必须可见而不是被吞掉。 */}
+          {insightsEnabled || insights.error !== null ? (
+            <MarketInsightStatusBar
+              dataGeneratedAt={data?.generated_at ?? null}
+              response={insights.response}
+              error={insights.error}
+              generating={insights.generating}
+              generateError={insights.generateError}
+              onRefresh={insights.refresh}
+            />
+          ) : null}
           {/*
             内层分类切换（分段控件）：外层是「政策/行业/行情」下划线页签，这里改为分组页签，
             一次只渲染当前分类，避免三组长列表把关键读数淹没。
@@ -867,7 +1200,13 @@ export const MarketIndicatorPanel = ({active}: {readonly active: boolean}) => {
               >
                 <div data-testid={`market-indicator-group-${group.key}`} className="space-y-2">
                   {group.items.map((indicator) => (
-                    <MarketIndicatorCard key={indicator.code} indicator={indicator} onOpen={handleOpen} />
+                    <MarketIndicatorCard
+                      key={indicator.code}
+                      indicator={indicator}
+                      insight={insightsEnabled ? (insightByCode.get(indicator.code) ?? null) : null}
+                      generating={isRegenerating(indicator.code)}
+                      onOpen={handleOpen}
+                    />
                   ))}
                 </div>
               </section>

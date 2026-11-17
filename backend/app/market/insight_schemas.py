@@ -23,7 +23,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 #: 提示词与落库口径版本；调整提示词或快照字段时递增，便于回溯。
-MARKET_INSIGHT_PROMPT_VERSION = "market-insight-v1"
+#: v2：快照里的百分数统一保留两位小数（避免模型把浮点原样写进报告），
+#:     并把版本纳入指纹——版本递增即让历史缓存全部失效、下次打开重新生成。
+MARKET_INSIGHT_PROMPT_VERSION = "market-insight-v2"
 
 #: 报告正文字数上限（产品约定 1–400 字）。
 REPORT_MAX_CHARS = 400

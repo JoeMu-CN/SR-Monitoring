@@ -166,16 +166,16 @@ def _snapshot_item(
         latest=InsightLatest(
             value=latest.value if latest is not None else None,
             observed_at=latest.collected_at if latest is not None else None,
-            change_pct=latest.change_pct if latest is not None else None,
+            change_pct=_round_pct(latest.change_pct) if latest is not None else None,
         ),
         window=InsightWindow(
             observations=stats.observations,
             start_at=base.collected_at if base is not None else None,
             end_at=latest.collected_at if latest is not None else None,
             start_value=stats.base_value,
-            cum_pct=stats.cum_pct,
+            cum_pct=_round_pct(stats.cum_pct),
             cum_window=stats.cum_window,
-            max_day_pct=stats.max_day_pct,
+            max_day_pct=_round_pct(stats.max_day_pct),
             min_value=low.value if low is not None else None,
             max_value=high.value if high is not None else None,
             min_at=low.collected_at if low is not None else None,
@@ -193,8 +193,21 @@ def _number_text(value: float | None) -> str:
     return "null" if value is None else f"{round(value, 6):.6f}"
 
 
+def _round_pct(value: float | None) -> float | None:
+    """百分数统一保留两位小数。
+
+    模型会把输入里的浮点原样抄进报告（``-0.2151886688017246%``），而展示层只到
+    两位；在快照这一层就收敛，比在提示词里要求「保留两位」更确定。
+    """
+    return None if value is None else round(value, 2)
+
+
 def input_fingerprint(item: MarketInsightInputItem) -> str:
-    """快照指纹：只含能反映读数变化的字段，序列化顺序固定。"""
+    """快照指纹：只含能反映读数变化的字段，序列化顺序固定。
+
+    提示词版本也参与指纹：口径变化后历史解读必须重新生成，而不是因为读数没变
+    就永远停留在旧口径上。
+    """
     observed = (
         item.latest.observed_at.astimezone(UTC).isoformat()
         if item.latest.observed_at is not None
@@ -202,6 +215,7 @@ def input_fingerprint(item: MarketInsightInputItem) -> str:
     )
     payload = "|".join(
         (
+            MARKET_INSIGHT_PROMPT_VERSION,
             item.code,
             observed,
             _number_text(item.latest.value),

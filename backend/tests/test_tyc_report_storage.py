@@ -32,6 +32,7 @@ from tyc_batch_support import MultidimMcpStub, configure_committed_tyc
 
 import app.agent.tyc_batch_supplier as tyc_batch_supplier_module
 import app.agent.tyc_gateway as tyc_gateway_module
+from app.agent.models import SupplierPersonnelSnapshot
 from app.agent.tyc_analysis_context import (
     build_analysis_context,
     load_analysis_context,
@@ -129,6 +130,39 @@ def _report(
 ) -> TycRiskReport:
     return build_risk_report(
         _contract(summary, statuses), supplier_code=code, generated_at=moment
+    )
+
+
+_PERSONNEL_CODE = "SUP-STORE-PERSONNEL"
+
+
+def _personnel_report(moment: datetime, *, insured: str) -> TycRiskReport:
+    """带基础工商登记的周度报告：参保人数取自阶段 1 证据格式。"""
+    dimensions: dict[str, object] = {
+        tool: _entry("success", f"# {tool}\n\n> 摘要：未发现重点风险命中\n")
+        for tool in _DIMS
+    }
+    dimensions["get_company_registration_info"] = _entry(
+        "success",
+        "\n".join(
+            [
+                "# 基础工商登记：报告存储测试有限公司",
+                "",
+                "| 字段 | 值 |",
+                "|---|---|",
+                f"| 参保人数 | {insured} |",
+                "| 人员规模 | 小于50人 |",
+            ]
+        ),
+    )
+    return build_risk_report(
+        {
+            "status": "success",
+            "company_name": "报告存储测试有限公司",
+            "dimensions": dimensions,
+        },
+        supplier_code=_PERSONNEL_CODE,
+        generated_at=moment,
     )
 
 
@@ -435,6 +469,57 @@ def test_cross_week_new_signal_supersedes_previous_active(db_session: Session) -
     assert len(active) == 1
 
 
+def test_personnel_snapshot_is_written_with_report_in_same_transaction(
+    db_session: Session,
+) -> None:
+    """报告落库同一事务写入人员快照：两周 40 → 37，返回变化结论可被阶段 3 引用。"""
+    source = _fresh_source(db_session)
+    source.validity_policy = dict(_STORAGE_POLICY)
+    supplier = _supplier(db_session, _PERSONNEL_CODE)
+
+    first = store_tyc_report_signal(
+        db_session,
+        supplier=supplier,
+        report=_personnel_report(_WEEK_1, insured="40"),
+    )
+    second = store_tyc_report_signal(
+        db_session,
+        supplier=supplier,
+        report=_personnel_report(_WEEK_2, insured="37"),
+    )
+
+    assert first.outcome == "created" and second.outcome == "created"
+    assert first.personnel_change is not None
+    assert first.personnel_change.current_insured == 40
+    assert first.personnel_change.previous_insured is None
+    assert first.personnel_change.delta is None
+    assert first.personnel_change.percent is None
+    assert second.personnel_change is not None
+    assert second.personnel_change.current_insured == 37
+    assert second.personnel_change.previous_insured == 40
+    assert second.personnel_change.delta == -3
+    assert second.personnel_change.percent == -7.5
+
+    snapshots = list(
+        db_session.scalars(
+            select(SupplierPersonnelSnapshot)
+            .where(SupplierPersonnelSnapshot.supplier_id == supplier.id)
+            .order_by(SupplierPersonnelSnapshot.captured_at)
+        )
+    )
+    assert [row.insured_count for row in snapshots] == [40, 37]
+    assert [row.signal_id for row in snapshots] == [
+        first.signal_id,
+        second.signal_id,
+    ]
+    assert [row.captured_at for row in snapshots] == [_WEEK_1, _WEEK_2]
+    assert [row.supplier_code for row in snapshots] == [
+        _PERSONNEL_CODE,
+        _PERSONNEL_CODE,
+    ]
+    assert [row.personnel_scale for row in snapshots] == ["小于50人", "小于50人"]
+
+
 def test_report_fingerprint_uses_explicit_fixed_field_allowlist() -> None:
     report = _report(_WEEK_1)
     expected_payload = {
@@ -559,6 +644,7 @@ def test_report_with_only_failed_dimensions_is_still_stored(
     write = store_tyc_report_signal(db_session, supplier=supplier, report=failed)
 
     assert write.outcome == "created"
+    assert write.personnel_change is None
     rows = _rows(db_session)
     assert len(rows) == 1
     statuses = [dimension["status"] for dimension in rows[0].raw_data["dimensions"]]

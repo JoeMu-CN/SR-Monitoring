@@ -4,8 +4,10 @@
 
 - ``DEFAULT_TYC_DIMENSIONS`` 精确等于 ``final_dimension_set``（12 项、去重、严格按序）；
 - ``KNOWN_TYC_DIMENSIONS`` 为 17 项实测可用候选池（默认 12 + 5 个扩展）；
-- 运营可用 ``data_sources.login_config.tyc_dimensions`` 覆盖，但必须去重、1..12 项且
+- 运营可用 ``data_sources.login_config.tyc_dimensions`` 覆盖，但必须去重、1..13 项且
   每项是已知工具名，非法覆盖**整体**回落代码默认（绝不部分接受）并记录警告；
+- 上限 13 项只为允许运营在默认 12 维之外追加 1 个扩展维度（如
+  ``get_company_registration_info``）；``DEFAULT_TYC_DIMENSIONS`` 仍是 12 项；
 - 11 个 list 工具必须显式 ``page``/``page_size``，否则 ``isError=true`` 且白耗一维；
 - 空结果判定按**结构**：无表格数据行/条目/「共有 N>0 条」声明且命中空结果文案才判
   ``empty``（不计费）；「有记录段 + 子段空结果说明」混合响应仍为 ``success``。
@@ -38,7 +40,7 @@ DimensionStatus = Literal[
 ]
 DimensionTextCall = Callable[[str, str], Awaitable[str]]
 
-MAX_TYC_DIMENSIONS = 12
+MAX_TYC_DIMENSIONS = 13
 
 # Todo 1 §3：final_dimension_set（严格按序；此处为唯一代码默认来源）。
 DEFAULT_TYC_DIMENSIONS: tuple[str, ...] = (
@@ -143,7 +145,11 @@ def resolve_tyc_dimensions(raw: object) -> tuple[str, ...]:
         logger.warning("天眼查维度覆盖非法（应为字符串列表），整体回落默认 12 维")
         return DEFAULT_TYC_DIMENSIONS
     if not 1 <= len(raw) <= MAX_TYC_DIMENSIONS:
-        logger.warning("天眼查维度覆盖数量非法（%d 项），整体回落默认 12 维", len(raw))
+        logger.warning(
+            "天眼查维度覆盖数量非法（%d 项，允许 1..%d 项），整体回落默认 12 维",
+            len(raw),
+            MAX_TYC_DIMENSIONS,
+        )
         return DEFAULT_TYC_DIMENSIONS
     names: list[str] = []
     for item in raw:

@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 from app.agent.budget import TycUsageSnapshot, get_tyc_usage
 from app.agent.tyc_analysis_context import TycAnalysisContext, build_analysis_context
 from app.agent.tyc_gateway import TycGateway
+from app.agent.tyc_personnel import preview_personnel_change
 from app.agent.tyc_report import TycRiskReport, build_risk_report
 from app.agent.tyc_report_storage import ManualObservation, store_tyc_report_signal
 from app.ai.providers import AIProviderError
@@ -210,7 +211,7 @@ async def _persist_and_analyze(
         supplier=supplier,
         report=report,
         observation=ManualObservation(observed_at=observed_at),
-        analysis_context=_analysis_context(results, report, supplier),
+        analysis_context=_analysis_context(results, report, supplier, session),
     )
     if write.outcome == "empty" or write.signal_id is None:
         return replace(
@@ -274,11 +275,23 @@ async def _persist_and_analyze(
 
 
 def _analysis_context(
-    results: Mapping[str, object], report: TycRiskReport, supplier: Supplier
+    results: Mapping[str, object],
+    report: TycRiskReport,
+    supplier: Supplier,
+    session: Session,
 ) -> TycAnalysisContext | None:
-    """构造私有上下文；失败只记日志，不影响本次核查的证据与判定。"""
+    """构造私有上下文；人员变化预览或上下文构造失败只记日志，不影响证据与判定。"""
     try:
-        return build_analysis_context(results, report=report)
+        personnel_change = preview_personnel_change(
+            session, supplier=supplier, report=report
+        )
+    except Exception as exc:  # noqa: BLE001 - 预览失败只降级为无人员变化事实
+        logger.warning("天眼查人员变化预览 %s 失败：%s", supplier.legal_name, exc)
+        personnel_change = None
+    try:
+        return build_analysis_context(
+            results, report=report, personnel_change=personnel_change
+        )
     except ValueError as exc:
         logger.warning("天眼查分析上下文构造 %s 失败：%s", supplier.legal_name, exc)
         return None

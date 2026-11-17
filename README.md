@@ -311,14 +311,15 @@ API Key 不以明文写入数据库，仅保存 SHA-256 指纹和末四位；实
 
 - 运行密钥经控制台加密存库，仅显示末四位；生产环境不读取天眼查 `.env` 配置，明文密钥不得进入数据库、Agent 上下文或审计日志。
 - 额度在 `login_config.daily_limit` 与 `login_config.monthly_limit` 配置，账户权威默认值为每日 `1000`、每月 `10000`（迁移 `0052` 将历史 80/900 升级为 1000/10000，不覆盖运营自定义值）。
-- 维度在 `login_config.tyc_dimensions` 覆盖，最多 12 项；出现重复、未知或数量非法时整体回落代码默认 12 维，绝不部分接受。
+- 维度在 `login_config.tyc_dimensions` 覆盖，默认 12 维、最多 13 项；出现重复、未知或数量非法时整体回落代码默认 12 维，绝不部分接受。第 13 维用于追加 `get_company_registration_info`（参保人数/人员规模）。
 - 启用状态由信息源 `enabled` 字段控制；停用时周度分片任务与手动路径都会被拒绝。
 
 ### 额度与计费口径
 
 - 日/月窗口按北京时间（UTC+8）计算。
 - 计费口径为「每工具 1 次」：只有「有记录的成功结果」（`success`）记 1 次；`empty`、`error`、`param_missing`、`not_configured` 均记 0 次。
-- 单供应商完整核查最多 C=13 次：1 次主体锚定加最多 12 个维度调用。
+- 单供应商完整核查最多 C=14 次：1 次主体锚定加最多 13 个维度调用（默认 12 维时为 C=13）。
+- 人员变更指标：`get_change_records` 解析法定代表人/负责人/高管/股东等变更；可选第 13 维 `get_company_registration_info` 采集参保人数与人员规模，写入 `supplier_personnel_snapshots` 做跨期比对，变化事实与人员变更一起交给 AI 分析研判，不写死评分规则。
 - 真实桶门禁：全部启用供应商按 SHA-256 分为固定 2 片，要求「最大桶供应商数 × (1 + 维度数) ≤ 日额度」，否则整体拒绝、不部分执行。
 
 ### 周度两天分片计划
@@ -353,7 +354,7 @@ API Key 不以明文写入数据库，仅保存 SHA-256 指纹和末四位；实
 
 ### LLM 建议等级与阈值采纳
 
-- AI 分析提示版本为 `signal-analysis-v7`，输出的 `suggested_level`（P1 至 P4 或 null）仅作规则引擎参考。
+- AI 分析提示版本为 `signal-analysis-v9`，输出的 `suggested_level`（P1 至 P4 或 null）仅作规则引擎参考。
 - 最终风险等级与提醒始终由确定性规则引擎决定，`suggested_level` 不直接生成提醒；阈值采纳规则以规则引擎生效配置为准。
 
 ### 监控健康语义
@@ -374,7 +375,7 @@ rg -F "每工具 1 次" README.md
 rg -F "1000" README.md
 rg -F "10000" README.md
 rg -F "周度" README.md
-rg -F "signal-analysis-v7" README.md
+rg -F "signal-analysis-v9" README.md
 rg -F "suggested_level" README.md
 rg -F "白名单" README.md
 $legacySchedule = "每天" + "北京时间 06:00"
@@ -444,7 +445,7 @@ Invoke-RestMethod "http://127.0.0.1:8080/api/v1/market/indicators/fut-CU/series?
 ### 验证
 
 ```powershell
-rg -F "signal-analysis-v7" README.md
+rg -F "signal-analysis-v9" README.md
 rg -F "行情监控" README.md
 ```
 

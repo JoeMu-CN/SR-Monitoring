@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 
 from app.agent.supplier_tyc import TYC_SOURCE_CODE, tyc_source
 from app.agent.tyc_analysis_context import PRIVATE_RAW_FIELD, TycAnalysisContext
+from app.agent.tyc_personnel import PersonnelChange, record_personnel_snapshot
 from app.agent.tyc_report import TycRiskReport, render_key_summary
 from app.signals.identity import compute_dedup_key
 from app.signals.ingestion import (
@@ -72,6 +73,8 @@ class TycReportWrite:
     external_id: str
     outcome: TycReportOutcome
     signal_id: int | None = None
+    # 本次核查的人员变化（相对上一条快照）；报告未披露参保人数时为 None。
+    personnel_change: PersonnelChange | None = None
 
 
 def report_fingerprint(report: TycRiskReport) -> str:
@@ -182,15 +185,21 @@ def store_tyc_report_signal(
     )
     # 观察身份参与指纹后无法从写入返回值取 id；按唯一键 (source_id, fingerprint)
     # 取回本行主键，供手动路径继续对该信号做 AI 解析与规则判定。
+    signal_id = session.scalar(
+        select(RawSignal.id).where(
+            RawSignal.source_id == source.id,
+            RawSignal.fingerprint == fingerprint,
+        )
+    )
+    # 人员快照与报告信号同一事务：只插入不提交；报告未披露参保人数时返回 None。
+    personnel_change = record_personnel_snapshot(
+        session, supplier=supplier, report=report, signal_id=signal_id
+    )
     return TycReportWrite(
         external_id=external_id,
         outcome="created" if created else "duplicate",
-        signal_id=session.scalar(
-            select(RawSignal.id).where(
-                RawSignal.source_id == source.id,
-                RawSignal.fingerprint == fingerprint,
-            )
-        ),
+        signal_id=signal_id,
+        personnel_change=personnel_change,
     )
 
 

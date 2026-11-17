@@ -7,6 +7,8 @@
 私有上下文：
 
 - ``context_version`` 显式升版，语义变更不静默影响历史数据；
+- 参保人数变化（``personnel_change``）由调用方从数据库上期快照算出后传入，作为
+  独立事实供 LLM 研判；新字段默认 None，旧上下文仍可按同一版本解析；
 - 全部维度元数据（key/name/status/risk_level/hit/summary）优先保留，不因预算消失；
 - 每维度原文片段按稳定顺序分轮扩展（400 → 1200 字符）：先保证每个可片段维度拿到
   基础预算，再逐维度按稳定顺序抬升，装不下即回退，绝不盲目前缀裁切；
@@ -30,6 +32,7 @@ from typing import Final, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
+from app.agent.tyc_personnel import PersonnelChange
 from app.agent.tyc_report import (
     DimensionFinding,
     DimensionStatus,
@@ -85,6 +88,18 @@ class AnalysisDimension(BaseModel):
     raw_excerpt: str | None = None
 
 
+class PersonnelChangeView(BaseModel):
+    """参保人数变化（阶段 2 计算结果）：None 表示该字段不可比或未披露。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    current_insured: int | None
+    previous_insured: int | None
+    delta: int | None
+    percent: float | None
+    captured_at: AwareDatetime
+
+
 class TycAnalysisContext(BaseModel):
     """交给 LLM 的天眼查画像上下文（私有，不进入任何报告响应）。"""
 
@@ -98,6 +113,8 @@ class TycAnalysisContext(BaseModel):
     generated_at: AwareDatetime
     query_incomplete: bool
     incomplete_dimensions: list[str] = Field(default_factory=list)
+    #: 阶段 2 的人员变化事实；旧上下文没有该字段，默认 None 保持可解析。
+    personnel_change: PersonnelChangeView | None = None
     dimensions: list[AnalysisDimension]
 
 
@@ -110,23 +127,34 @@ class _Draft:
 
 
 def build_analysis_context(
-    results: Mapping[str, object], *, report: TycRiskReport
+    results: Mapping[str, object],
+    *,
+    report: TycRiskReport,
+    personnel_change: PersonnelChange | None = None,
 ) -> TycAnalysisContext:
     """从 ``results``（含原文）与已构造报告生成有界上下文。
 
     ``results`` 只用于取各维度原文与锚定状态：元数据一律取自 ``report``，因此上下文
-    与落库报告不会漂移。确定性、无外部副作用。
+    与落库报告不会漂移。``personnel_change`` 是阶段 2 的参保人数变化事实，参与全文
+    JSON 预算计量但始终保留：超限时只收缩摘要与片段，不丢弃该字段。确定性、无外部
+    副作用。
     """
     drafts = _drafts(report, _dimension_entries(results))
+    view = _personnel_view(personnel_change)
     anchor_incomplete = results.get("status") != "success"
     for cap in _SUMMARY_CAPS:
-        budgets = _excerpt_budgets(report, drafts, cap, anchor_incomplete)
-        context = _assemble(report, drafts, budgets, cap, anchor_incomplete)
+        budgets = _excerpt_budgets(report, drafts, cap, anchor_incomplete, view)
+        context = _assemble(report, drafts, budgets, cap, anchor_incomplete, view)
         if _context_chars(context) <= _MAX_CONTEXT_CHARS:
             return context
-    # 元数据本身已超上限：丢弃全部片段。元数据优先，维度不得消失。
+    # 元数据本身已超上限：丢弃全部片段。元数据优先，维度与人员变化不得消失。
     return _assemble(
-        report, drafts, [0] * len(drafts), _SUMMARY_CAPS[-1], anchor_incomplete
+        report,
+        drafts,
+        [0] * len(drafts),
+        _SUMMARY_CAPS[-1],
+        anchor_incomplete,
+        view,
     )
 
 
@@ -198,11 +226,14 @@ def _excerpt_budgets(
     drafts: Sequence[_Draft],
     summary_cap: int,
     anchor_incomplete: bool,
+    personnel_change: PersonnelChangeView | None,
 ) -> list[int]:
     """片段预算：先给每个可片段维度基础预算，再按稳定顺序逐轮抬升到单维度上限。"""
     budgets = [_BASE_EXCERPT_CHARS if draft.raw else 0 for draft in drafts]
-    if _oversized(report, drafts, budgets, summary_cap, anchor_incomplete):
-        return _shrink(report, drafts, budgets, summary_cap, anchor_incomplete)
+    if _oversized(report, drafts, budgets, summary_cap, anchor_incomplete, personnel_change):
+        return _shrink(
+            report, drafts, budgets, summary_cap, anchor_incomplete, personnel_change
+        )
     limits = [
         _MAX_EXCERPT_CHARS_BY_KEY.get(draft.finding.key, _MAX_EXCERPT_CHARS) for draft in drafts
     ]
@@ -214,7 +245,9 @@ def _excerpt_budgets(
             if budgets[index] >= raised:
                 continue
             trial = [*budgets[:index], raised, *budgets[index + 1 :]]
-            if not _oversized(report, drafts, trial, summary_cap, anchor_incomplete):
+            if not _oversized(
+                report, drafts, trial, summary_cap, anchor_incomplete, personnel_change
+            ):
                 budgets = trial
     return budgets
 
@@ -225,11 +258,12 @@ def _shrink(
     budgets: list[int],
     summary_cap: int,
     anchor_incomplete: bool,
+    personnel_change: PersonnelChangeView | None,
 ) -> list[int]:
     """基础预算已超上限：整体等比下调片段预算，任何维度都不被丢弃。"""
     reduced = budgets
     while any(reduced) and _oversized(
-        report, drafts, reduced, summary_cap, anchor_incomplete
+        report, drafts, reduced, summary_cap, anchor_incomplete, personnel_change
     ):
         reduced = [max(0, budget - _EXCERPT_STEP) for budget in reduced]
     return reduced
@@ -241,8 +275,11 @@ def _oversized(
     budgets: Sequence[int],
     summary_cap: int,
     anchor_incomplete: bool,
+    personnel_change: PersonnelChangeView | None,
 ) -> bool:
-    context = _assemble(report, drafts, budgets, summary_cap, anchor_incomplete)
+    context = _assemble(
+        report, drafts, budgets, summary_cap, anchor_incomplete, personnel_change
+    )
     return _context_chars(context) > _MAX_CONTEXT_CHARS
 
 
@@ -252,6 +289,7 @@ def _assemble(
     budgets: Sequence[int],
     summary_cap: int,
     anchor_incomplete: bool,
+    personnel_change: PersonnelChangeView | None,
 ) -> TycAnalysisContext:
     incomplete = [
         draft.finding.key
@@ -266,10 +304,24 @@ def _assemble(
         generated_at=report.generated_at,
         query_incomplete=anchor_incomplete or bool(incomplete),
         incomplete_dimensions=incomplete,
+        personnel_change=personnel_change,
         dimensions=[
             _dimension_payload(draft, budget, summary_cap)
             for draft, budget in zip(drafts, budgets, strict=True)
         ],
+    )
+
+
+def _personnel_view(change: PersonnelChange | None) -> PersonnelChangeView | None:
+    """把阶段 2 的计算结果映射成上下文视图；None 保持 None。"""
+    if change is None:
+        return None
+    return PersonnelChangeView(
+        current_insured=change.current_insured,
+        previous_insured=change.previous_insured,
+        delta=change.delta,
+        percent=change.percent,
+        captured_at=change.captured_at,
     )
 
 

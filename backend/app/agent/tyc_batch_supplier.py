@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.agent.tyc_analysis_context import build_analysis_context
 from app.agent.tyc_batch_models import BatchAccumulator, ToolOutcome
 from app.agent.tyc_gateway import TycGateway
+from app.agent.tyc_personnel import preview_personnel_change
 from app.agent.tyc_report import build_risk_report
 from app.agent.tyc_report_storage import store_tyc_report_signal
 from app.signals.ingestion import SignalIngestionError
@@ -149,7 +150,18 @@ class SupplierRunner:
             logger.warning("天眼查报告构造 %s 失败：%s", supplier.legal_name, exc)
             return "failed"
         try:
-            context = build_analysis_context(results, report=report)
+            personnel_change = preview_personnel_change(
+                self.session, supplier=supplier, report=report
+            )
+        except Exception as exc:  # noqa: BLE001 - 预览失败只降级为无人员变化事实
+            logger.warning(
+                "天眼查人员变化预览 %s 失败：%s", supplier.legal_name, exc
+            )
+            personnel_change = None
+        try:
+            context = build_analysis_context(
+                results, report=report, personnel_change=personnel_change
+            )
         except ValueError as exc:
             logger.warning("天眼查分析上下文构造 %s 失败：%s", supplier.legal_name, exc)
             context = None

@@ -571,7 +571,8 @@ def test_downgrade_missing_target_row_is_noop(migration_database: str) -> None:
     assert count == 0
 
 
-def test_alembic_heads_is_unique_0055(migration_database: str) -> None:
+def test_alembic_heads_is_unique_0072(migration_database: str) -> None:
+    """head 随迁移前进（当前 0072）；0055 的天眼查策略语义仍由上方 0053 定向用例覆盖。"""
     heads = _alembic_heads(migration_database)
     assert len(heads) == 1
-    assert heads[0].startswith("0055")
+    assert heads[0].startswith("0072")

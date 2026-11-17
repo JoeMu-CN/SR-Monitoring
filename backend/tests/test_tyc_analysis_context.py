@@ -18,6 +18,7 @@ from app.agent.tyc_analysis_context import (
     render_analysis_context,
     report_payload,
 )
+from app.agent.tyc_personnel import PersonnelChange
 from app.agent.tyc_report import TycRiskReport, build_risk_report
 
 SUPPLIER_CODE = "SUP-CTX-001"
@@ -313,3 +314,88 @@ def test_is_supplier_profile_context_is_machine_routable() -> None:
     assert is_supplier_profile_context("受大风影响，港区停止装卸作业。") is False
     assert is_supplier_profile_context(json.dumps({"context_version": "other"})) is False
     assert is_supplier_profile_context("[1, 2]") is False
+
+
+def _personnel_change() -> PersonnelChange:
+    return PersonnelChange(
+        current_insured=37,
+        previous_insured=40,
+        delta=-3,
+        percent=-7.5,
+        captured_at=GENERATED_AT,
+    )
+
+
+def _minimal_results() -> dict[str, object]:
+    return _results({"get_risk_overview": _entry("success", "# 风险\n\n> 摘要：1 条。\n")})
+
+
+def test_personnel_change_is_injected_into_context() -> None:
+    """传入阶段 2 的人员变化后，上下文按原值携带该事实（40 → 37）。"""
+    results = _minimal_results()
+    report = build_risk_report(
+        results, supplier_code=SUPPLIER_CODE, generated_at=GENERATED_AT
+    )
+
+    context = build_analysis_context(
+        results, report=report, personnel_change=_personnel_change()
+    )
+
+    view = context.model_dump(mode="json")["personnel_change"]
+    assert view is not None
+    assert view["current_insured"] == 37
+    assert view["previous_insured"] == 40
+    assert view["delta"] == -3
+    assert view["percent"] == -7.5
+    assert str(view["captured_at"]).startswith("2026-09-29T04:30:00")
+
+
+def test_personnel_change_defaults_to_none_without_facts() -> None:
+    """未传人员变化时字段为 None，不伪造数据。"""
+    _, context = _build(_minimal_results())
+
+    assert context.personnel_change is None
+    assert context.model_dump(mode="json")["personnel_change"] is None
+
+
+def test_legacy_raw_data_without_personnel_change_still_loads() -> None:
+    """历史 raw_data 的旧上下文没有该字段，仍按同一版本解析成功。"""
+    _, context = _build(_minimal_results())
+    legacy = context.model_dump(mode="json")
+    assert legacy.pop("personnel_change") is None
+
+    loaded = load_analysis_context({"analysis_context": legacy})
+
+    assert loaded is not None
+    assert loaded.personnel_change is None
+
+
+def test_personnel_change_does_not_break_context_budget() -> None:
+    """人员变化始终保留，超长报告仍让整个 JSON 受 10000 字上限保护。"""
+    dimensions: dict[str, object] = {
+        key: _entry("success", _raw_judicial(filler=200))
+        for key in (
+            "get_risk_overview",
+            "get_judicial_case",
+            "get_hearing_notice",
+            "get_court_notice",
+            "get_change_records",
+            "get_actual_controller",
+            "get_administrative_license",
+            "get_random_check",
+            "get_spot_check_info",
+            "get_credit_evaluation",
+        )
+    }
+    results = _results(dimensions)
+    report = build_risk_report(
+        results, supplier_code=SUPPLIER_CODE, generated_at=GENERATED_AT
+    )
+
+    context = build_analysis_context(
+        results, report=report, personnel_change=_personnel_change()
+    )
+
+    assert len(render_analysis_context(context)) <= _MAX_CONTEXT_CHARS
+    assert context.personnel_change is not None
+    assert context.personnel_change.current_insured == 37

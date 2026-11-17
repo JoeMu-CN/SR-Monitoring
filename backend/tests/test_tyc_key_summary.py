@@ -5,13 +5,10 @@
 - 具体维度事实（司法解析/开庭公告/法院公告/失信被执行）排在前；风险总览是汇总
   维度，固定排在具体事实之后，不得因总览等级较高而抢占具体风险事实；具体维度
   之间仍按风险等级排序。
-- 「已返回风险总览摘要」这类过程性文案删除；但数量、金额、风险事实词必须保留，
-  不得因整句含「摘要」被丢弃。
-- 数据口径差异提示（「不同口径/口径差异/口径不一致」）保留在事实之后，聚合成摘要
-   所属维度的事实之后并去重，不冒充具体风险事实。
-- 命中维度剥离过程性文案后没有事实：只有过程文案（无事实、无口径提示）时给如实
-  提示，不谎称无风险；仅过程文案加口径提示时不制造「有风险记录」事实，只保留
-  等级标签并保留口径提示。
+- 维度摘要是「条数 + 真实要点」：开庭公告等必须带案由/法院/日期，风险总览输出
+  真实风险项；技术路径（items[0].uuid）与「已返回…口径」不得进入用户可见摘要。
+- 只有过程文案时给如实提示，不谎称无风险；仅过程文案加口径提示时不制造
+  「有风险记录」事实，只保留等级标签并保留口径提示。
 - 无命中时单列「未取得结果」的维度数量，空/失败维度不算作已排除风险。
 - 600 字上限与 600→240 的列表截断语义不变。
 """
@@ -28,15 +25,23 @@ from app.agent.tyc_report import (
 
 GENERATED_AT = datetime(2026, 9, 29, 4, 30, tzinfo=UTC)
 
-# 用户截图中的三条入库摘要（逐字取自采集记录，不做任何改写）。
-SCREENSHOT_OVERVIEW = "已返回风险总览摘要；摘要行数、上游计数与企业简介数字可能属于不同口径。"
-SCREENSHOT_JUDICIAL = "明细（9条）：提供劳务者受害责任纠纷、买卖合同纠纷"
-SCREENSHOT_HEARING = "该查询实体共有6条开庭公告"
-# 截图场景的期望输出：具体事实在前，总览的口径说明在后。
+# 用户可见摘要（修复后口径）：条数 + 真实要点，技术路径与过程说明不得出现。
+SCREENSHOT_OVERVIEW = (
+    "可用专项工具获取详情：开庭公告 警示 1、法院公告 警示 1；"
+    "需通过风险 ID 获取详情：历史欠税公告（警示）：该公司曾因拖欠税款而被列入欠税公告名单；"
+    "周边风险提示：开庭公告、行政处罚"
+)
+SCREENSHOT_JUDICIAL = (
+    "明细（4 条）：买卖合同纠纷（2025-12-10，被告）、"
+    "沈某与宁波鸿腾精密制造股份有限公司相关案件（2019-09-18，被告）、"
+    "劳动合同纠纷（2011-08-18，被告）、劳动争议（2011-03-23，原告）"
+)
+SCREENSHOT_HEARING = "明细（1 条）：买卖合同纠纷（昆山市人民法院，2025-12-10）"
+# 截图场景的期望输出：具体事实在前，总览的真实风险项在后。
 SCREENSHOT_EXPECTED = (
-    "重点命中：司法解析：明细（9条）：提供劳务者受害责任纠纷、买卖合同纠纷；"
-    "开庭公告：该查询实体共有6条开庭公告；"
-    "风险总览（警示）：摘要行数、上游计数与企业简介数字可能属于不同口径"
+    f"重点命中：司法解析：{SCREENSHOT_JUDICIAL}；"
+    f"开庭公告：{SCREENSHOT_HEARING}；"
+    f"风险总览（警示）：{SCREENSHOT_OVERVIEW}"
 )
 
 
@@ -85,16 +90,15 @@ def test_screenshot_input_puts_concrete_facts_first() -> None:
     assert summary == SCREENSHOT_EXPECTED
 
 
-def test_procedural_overview_text_fabricates_no_case_count_or_role() -> None:
+def test_summary_has_no_procedural_text_or_technical_paths() -> None:
     summary = render_key_summary(_screenshot_report())
 
-    # 不合并两个维度的条数，也不补出诉讼角色/金额等原文没有的信息。
-    assert "15" not in summary
-    assert summary.count("9") == 1
-    assert summary.count("6") == 1
-    assert summary.endswith("不同口径")
-    for invented in ("已返回", "被告", "原告", "元"):
-        assert invented not in summary
+    # 过程说明、口径提示与上游 JSON 路径都不得进入用户可见摘要。
+    for banned in ("已返回", "口径", "上游标识", "items[", "riskList[", "uuid"):
+        assert banned not in summary
+    # 真实事实必须保留：案由、法院、开庭日期、人名风险项。
+    for fact in ("买卖合同纠纷", "昆山市人民法院", "2025-12-10", "历史欠税公告"):
+        assert fact in summary
 
 
 def test_overview_only_real_risk_facts_are_preserved() -> None:
@@ -159,7 +163,7 @@ def test_concrete_dimensions_keep_risk_level_order_within_group() -> None:
     summary = render_key_summary(report)
 
     assert summary == (
-        "重点命中：开庭公告（高风险）：该查询实体共有6条开庭公告；"
+        f"重点命中：开庭公告（高风险）：{SCREENSHOT_HEARING}；"
         "司法解析（中风险）：买卖合同纠纷；"
         "法院公告（低风险）：送达公告；"
         "风险总览（警示）：周边风险提示：行政处罚"

@@ -538,6 +538,14 @@ def test_resolve_accepts_valid_override_and_defaults_none() -> None:
     assert resolve_tyc_dimensions(override) == tuple(override)
 
 
+def test_resolve_accepts_thirteen_dimensions_with_registration() -> None:
+    """上限 13 项：默认 12 维 + 基础工商登记可被运营覆盖选用（不进入默认清单）。"""
+    override = [*_TODO1_FINAL_DIMENSION_SET, "get_company_registration_info"]
+
+    assert resolve_tyc_dimensions(override) == tuple(override)
+    assert "get_company_registration_info" not in DEFAULT_TYC_DIMENSIONS
+
+
 @pytest.mark.parametrize(
     "raw",
     [
@@ -546,7 +554,8 @@ def test_resolve_accepts_valid_override_and_defaults_none() -> None:
         pytest.param([], id="zero-items"),
         pytest.param([f"tool-{index}" for index in range(13)], id="thirteen-unknown"),
         pytest.param(
-            [*_TODO1_FINAL_DIMENSION_SET, "get_beneficial_owners"], id="thirteen-known"
+            [*_TODO1_FINAL_DIMENSION_SET, *_TODO1_EXTRA_TOOLS[:2]],
+            id="fourteen-known",
         ),
         pytest.param(["get_risk_overview", "get_risk_overview"], id="duplicate"),
         pytest.param(["get_risk_overview", "get_unknown_tool"], id="unknown"),
@@ -557,7 +566,7 @@ def test_resolve_accepts_valid_override_and_defaults_none() -> None:
     ],
 )
 def test_resolve_rejects_invalid_override_wholesale(raw: object) -> None:
-    """非法覆盖整体回落默认：13 项/重复/未知/错误类型绝不部分接受。"""
+    """非法覆盖整体回落默认：超过 13 项/重复/未知/错误类型绝不部分接受。"""
     assert resolve_tyc_dimensions(raw) == DEFAULT_TYC_DIMENSIONS
 
 
@@ -1004,8 +1013,8 @@ def test_build_tyc_gateway_reads_dimension_override_and_fetches(
 def test_build_tyc_gateway_invalid_override_falls_back_with_warning(
     committed_tyc_env: None, caplog: LogCaptureFixture
 ) -> None:
-    """13 项非法覆盖：记录警告并整体回落默认 12 维（绝不部分接受）。"""
-    invalid = [*_TODO1_FINAL_DIMENSION_SET, "get_beneficial_owners"]
+    """14 项非法覆盖（超过上限 13）：记录警告并整体回落默认 12 维（绝不部分接受）。"""
+    invalid = [*_TODO1_FINAL_DIMENSION_SET, *_TODO1_EXTRA_TOOLS[:2]]
     _configure_committed_tyc(daily_limit=1000, monthly_limit=10000, dimensions=invalid)
 
     with caplog.at_level(logging.WARNING, logger="scheduler"):

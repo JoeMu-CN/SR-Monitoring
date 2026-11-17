@@ -83,6 +83,20 @@ const detailWithoutReport: SourceSignalDetailRead = {
   report: null,
 };
 
+// 多分句摘要：后端风险总览按「；」拼接核心风险项。
+const detailWithMultiClauseSummary: SourceSignalDetailRead = {
+  ...detailWithReport,
+  summary: '重点命中：开庭公告 警示 1；法院公告 警示 1；历史欠税公告（警示）',
+  report: {
+    ...reportFixture,
+    dimensions: reportFixture.dimensions.map((finding) => (
+      finding.key === 'get_risk_overview'
+        ? {...finding, summary: '开庭公告 警示 1；法院公告 警示 1；历史欠税公告（警示）'}
+        : finding
+    )),
+  },
+};
+
 const Harness = ({onRequestError = vi.fn()}: {onRequestError?: (error: ApiError) => void}) => {
   const [activeSignal, setActiveSignal] = useState<{id: number; title: string} | null>(null);
   return (
@@ -303,6 +317,50 @@ describe('采集记录完整报告弹窗', () => {
     expect(overlay.className).toContain('z-[60]');
     expect(overlay.className).not.toContain('z-50');
     expect(overlay).toContainElement(screen.getByRole('dialog'));
+  });
+
+  it('多分句摘要渲染为多条列表项，证据 chips 与状态标记不受影响', async () => {
+    vi.spyOn(api, 'sourceSignalDetail').mockResolvedValue(detailWithMultiClauseSummary);
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await openReport(user);
+
+    const dialog = screen.getByRole('dialog');
+    const hitGroup = await within(dialog).findByTestId('source-signal-report-group-hit');
+    const summary = within(hitGroup).getByTestId('source-signal-dimension-summary');
+
+    const clauses = within(summary).getAllByRole('listitem');
+    expect(clauses.map((item) => item.textContent)).toEqual([
+      '开庭公告 警示 1',
+      '法院公告 警示 1',
+      '历史欠税公告（警示）',
+    ]);
+    expect(summary.querySelector('p')).toBeNull();
+
+    const evidence = within(hitGroup).getByRole('list', {name: '风险总览证据引用'});
+    expect(within(evidence).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      '开庭公告',
+      '法院公告',
+    ]);
+    expect(hitGroup).toHaveTextContent('命中');
+    expect(hitGroup).toHaveTextContent('警示');
+  });
+
+  it('单句摘要仍渲染为段落', async () => {
+    vi.spyOn(api, 'sourceSignalDetail').mockResolvedValue(detailWithReport);
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await openReport(user);
+
+    const dialog = screen.getByRole('dialog');
+    const hitGroup = await within(dialog).findByTestId('source-signal-report-group-hit');
+    const summary = within(hitGroup).getByTestId('source-signal-dimension-summary');
+
+    expect(summary.tagName).toBe('P');
+    expect(summary).toHaveTextContent('开庭公告 1 条，法院公告 1 条');
+    expect(summary.querySelector('ul')).toBeNull();
   });
 
   it('维度摘要使用平衡换行并保留长标识符换行（text-balance + break-words）', async () => {

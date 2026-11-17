@@ -15,7 +15,7 @@ from app.research.reporting import (
     ResearchReportGenerationInput,
 )
 
-PROMPT_VERSION = "signal-analysis-v8"
+PROMPT_VERSION = "signal-analysis-v9"
 
 
 class AIProviderError(RuntimeError):
@@ -358,6 +358,13 @@ _PROFILE_CONTEXT_RULES = (
     "summary_zh 必须优先陈述与风险相关的关键变更：法定代表人/负责人、股东、"
     "实际控制人、注册资本、注册地址、企业名称、经营范围等；"
     "使用「变更前 → 变更后」的写法并标注变更时间，不得罗列全部变更流水，只挑关键项。"
+    "personnel_change 存在时，summary_zh 要如实陈述本期与上期参保人数及变化"
+    "（人数下降尤其要写明，不得淡化或省略），并结合 get_change_records 中的"
+    "法定代表人/负责人、董事、监事、经理、股东变更，判断管理层稳定性与人员规模变化"
+    "是否构成风险；只有 personnel_change 与变更记录明确支持时才给出 suggested_level，"
+    "证据不足时必须为 null。"
+    "personnel_change 为 null、字段缺失或维度未披露时，不得编造参保人数、人数变化或"
+    "未披露的人员变更；也不得把「未查到」当作人数未变或人员稳定。"
     "summary_zh 控制在 2 至 3 句，只陈述证据支持的事实。"
 )
 

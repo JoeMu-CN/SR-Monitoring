@@ -176,6 +176,48 @@ class SourceOnboardingDraft(Base):
     )
 
 
+class SupplierPersonnelSnapshot(Base):
+    """天眼查「参保人数 / 人员规模」快照，用于跨期人员变化比对。
+
+    每次核查只保存报告里明确披露的参保人数与人员规模；缺失参保人数的报告不写
+    空快照。``captured_at`` 取报告 ``generated_at``，同一供应商按该时间排序即可
+    找到上一条快照。变化结论（本次/上期/增减/百分比）由
+    ``app.agent.tyc_personnel`` 确定性计算，本表只负责留痕。
+    """
+
+    __tablename__ = "supplier_personnel_snapshots"
+    __table_args__ = (
+        Index(
+            "ix_supplier_personnel_snapshots_supplier_captured",
+            "supplier_id",
+            "captured_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    supplier_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("suppliers.id", ondelete="CASCADE"), nullable=False
+    )
+    # 冗余供应商编码：便于审计与按编码直接查询，不参与外键关系。
+    supplier_code: Mapped[str] = mapped_column(Text, nullable=False)
+    insured_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    personnel_scale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    captured_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    signal_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("raw_signals.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'tianyancha'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class TycUsageRecord(Base):
     """天眼查调用计费记录。
 

@@ -72,8 +72,15 @@ const groupOf = (finding: TycDimensionFinding): DimensionGroupKey => (
 
 const formatDateTime = (value: string) => new Date(value).toLocaleString('zh-CN', {hour12: false});
 
+// 后端摘要用「；」拼接多条事实：多分句拆成紧凑列表逐条阅读，单句仍保持段落形态。
+const splitSummaryClauses = (summary: string): string[] => summary
+  .split(/[；;]/)
+  .map((clause) => clause.trim())
+  .filter((clause) => clause.length > 0);
+
 const DimensionRow = ({finding}: {readonly finding: TycDimensionFinding}) => {
   const group = groupOf(finding);
+  const clauses = splitSummaryClauses(finding.summary);
   return (
     <li className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
       <div className="flex flex-wrap items-center gap-2">
@@ -88,7 +95,25 @@ const DimensionRow = ({finding}: {readonly finding: TycDimensionFinding}) => {
         )}
         <span className="ml-auto min-w-0 break-all font-mono text-[11px] text-slate-400 dark:text-slate-500">{finding.key}</span>
       </div>
-      <p data-testid="source-signal-dimension-summary" className="mt-1.5 whitespace-pre-wrap break-words text-balance text-sm leading-relaxed text-slate-700 dark:text-slate-300">{finding.summary}</p>
+      {clauses.length > 1 ? (
+        <div
+          data-testid="source-signal-dimension-summary"
+          className="mt-1.5 break-words text-balance text-sm leading-relaxed text-slate-700 dark:text-slate-300"
+        >
+          <ul className="space-y-1">
+            {clauses.map((clause, index) => (
+              <li key={`${index}-${clause}`} className="break-words">{clause}</li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p
+          data-testid="source-signal-dimension-summary"
+          className="mt-1.5 whitespace-pre-wrap break-words text-balance text-sm leading-relaxed text-slate-700 dark:text-slate-300"
+        >
+          {clauses[0] ?? finding.summary}
+        </p>
+      )}
       {finding.evidence_refs.length > 0 && (
         <ul className="mt-2 flex flex-wrap gap-1.5" aria-label={`${finding.name}证据引用`}>
           {finding.evidence_refs.map((reference) => (

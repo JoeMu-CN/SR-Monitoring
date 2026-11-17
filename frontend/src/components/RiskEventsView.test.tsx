@@ -2,7 +2,7 @@ import {cleanup, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {useState} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import type {RiskEventCluster, RiskEventClusterMember, RiskEventClusterSummary, RiskEventState} from '../api';
+import type {EventSupplierAlert, RiskEventCluster, RiskEventClusterMember, RiskEventClusterSummary, RiskEventState} from '../api';
 import {RiskEventsView, RiskViewModeTabs, type RiskViewMode} from './RiskEventsView';
 
 afterEach(cleanup);
@@ -37,6 +37,18 @@ const cluster = (overrides: Partial<RiskEventCluster> = {}): RiskEventCluster =>
   ...overrides,
 });
 
+/** 单个供应商条目夹具：默认当前有效、带 alert_id；用 overrides 构造失效/替代/无链接等场景。 */
+const supplierAlert = (overrides: Partial<EventSupplierAlert> & {supplier_id: number}): EventSupplierAlert => ({
+  supplier_name: `供应商 ${overrides.supplier_id}`,
+  level: 'P3',
+  score: 62,
+  alert_status: 'current',
+  expires_at: '2026-10-29T00:00:00Z',
+  version_superseded: false,
+  alert_id: 9000 + overrides.supplier_id,
+  ...overrides,
+});
+
 const summary: RiskEventClusterSummary = {
   current_events: 22,
   current_clusters: 12,
@@ -57,6 +69,7 @@ const renderView = (options: {
   const onStateChange = vi.fn();
   const onRetry = vi.fn();
   const onSelectEvent = vi.fn();
+  const onSelectAlert = vi.fn();
   render(
     <RiskEventsView
       state={options.state ?? 'current'}
@@ -68,9 +81,10 @@ const renderView = (options: {
       error={options.error ?? null}
       onRetry={onRetry}
       onSelectEvent={onSelectEvent}
+      onSelectAlert={onSelectAlert}
     />,
   );
-  return {onStateChange, onRetry, onSelectEvent};
+  return {onStateChange, onRetry, onSelectEvent, onSelectAlert};
 };
 
 const renderTabs = (mode: RiskViewMode = 'events') => {
@@ -196,6 +210,120 @@ describe('RiskEventsView', () => {
 
     await userEvent.setup().click(screen.getByRole('button', {name: /沿海大风预报/}));
     expect(onSelectEvent).toHaveBeenCalledWith(6515);
+  });
+
+  it('展开成员后在该成员下方列出涉及供应商与等级', async () => {
+    renderView({
+      clusters: [cluster({
+        members: [member({
+          event_id: 6514,
+          supplier_count: 2,
+          suppliers: [
+            supplierAlert({supplier_id: 1, supplier_name: '天津高盛钢丝绳有限公司', level: 'P2'}),
+            supplierAlert({supplier_id: 2, supplier_name: '宁波华东钢铁有限公司', level: 'P3'}),
+          ],
+        })],
+      })],
+    });
+
+    await userEvent.setup().click(screen.getByRole('button', {name: '展开成员（1）'}));
+
+    expect(screen.getByText('涉及供应商 2 家')).toBeInTheDocument();
+    const supplierList = screen.getByRole('list', {name: '涉及供应商清单'});
+    expect(within(supplierList).getByText('天津高盛钢丝绳有限公司')).toBeInTheDocument();
+    expect(within(supplierList).getByText('宁波华东钢铁有限公司')).toBeInTheDocument();
+    expect(within(supplierList).getByText('P2')).toBeInTheDocument();
+    expect(within(supplierList).getByText('P3')).toBeInTheDocument();
+    // 有清单时不再重复成员元信息里的旧计数。
+    expect(screen.queryByText('供应商 2')).not.toBeInTheDocument();
+  });
+
+  it('供应商超过 6 家时先显示 6 家，点击「展开全部 N 家」后展示全部', async () => {
+    const suppliers = Array.from({length: 8}, (_, index) =>
+      supplierAlert({supplier_id: index + 1, supplier_name: `供应商 ${index + 1}`}));
+    renderView({clusters: [cluster({members: [member({event_id: 6514, supplier_count: 8, suppliers})]})]});
+
+    await userEvent.setup().click(screen.getByRole('button', {name: '展开成员（1）'}));
+
+    const supplierList = screen.getByRole('list', {name: '涉及供应商清单'});
+    expect(within(supplierList).getAllByRole('listitem')).toHaveLength(6);
+    expect(within(supplierList).getByText('供应商 6')).toBeInTheDocument();
+    expect(within(supplierList).queryByText('供应商 7')).not.toBeInTheDocument();
+    expect(supplierList).not.toHaveClass('max-h-48');
+
+    await userEvent.setup().click(screen.getByRole('button', {name: '展开全部 8 家'}));
+
+    expect(within(supplierList).getAllByRole('listitem')).toHaveLength(8);
+    expect(within(supplierList).getByText('供应商 8')).toBeInTheDocument();
+    // 展开态限高滚动，避免卡片被 33 家供应商撑长。
+    expect(supplierList).toHaveClass('max-h-48');
+    expect(supplierList).toHaveClass('overflow-y-auto');
+
+    await userEvent.setup().click(screen.getByRole('button', {name: '收起供应商'}));
+    expect(within(supplierList).getAllByRole('listitem')).toHaveLength(6);
+  });
+
+  it('失效与被替代的供应商显示弱化徽标，当前有效条目不显示状态', async () => {
+    renderView({
+      clusters: [cluster({
+        members: [member({
+          event_id: 6514,
+          suppliers: [
+            supplierAlert({supplier_id: 1, supplier_name: '天津高盛钢丝绳有限公司', alert_status: 'expired'}),
+            supplierAlert({supplier_id: 2, supplier_name: '宁波华东钢铁有限公司', version_superseded: true}),
+            supplierAlert({supplier_id: 3, supplier_name: '苏州精密制造有限公司'}),
+          ],
+        })],
+      })],
+    });
+
+    await userEvent.setup().click(screen.getByRole('button', {name: '展开成员（1）'}));
+
+    const supplierList = screen.getByRole('list', {name: '涉及供应商清单'});
+    expect(within(supplierList).getByText('已失效')).toBeInTheDocument();
+    expect(within(supplierList).getByText('已被替代')).toBeInTheDocument();
+    const currentRow = within(supplierList).getByText('苏州精密制造有限公司').closest('li') as HTMLElement;
+    expect(currentRow).not.toHaveTextContent('已失效');
+    expect(currentRow).not.toHaveTextContent('已被替代');
+  });
+
+  it('suppliers 缺失或为空数组时回退到「供应商 N 家」计数，不报错', async () => {
+    renderView({
+      clusters: [cluster({
+        members: [
+          member({event_id: 6514, supplier_count: 12}),
+          member({event_id: 6515, supplier_count: 5, suppliers: []}),
+        ],
+      })],
+    });
+
+    await userEvent.setup().click(screen.getByRole('button', {name: '展开成员（2）'}));
+
+    expect(screen.getByText('供应商 12')).toBeInTheDocument();
+    expect(screen.getByText('供应商 5')).toBeInTheDocument();
+    expect(screen.queryByRole('list', {name: '涉及供应商清单'})).not.toBeInTheDocument();
+  });
+
+  it('点击带 alert_id 的供应商回调提醒 ID，没有 alert_id 的供应商不可点击', async () => {
+    const {onSelectAlert, onSelectEvent} = renderView({
+      clusters: [cluster({
+        members: [member({
+          event_id: 6514,
+          suppliers: [
+            supplierAlert({supplier_id: 1, supplier_name: '天津高盛钢丝绳有限公司', alert_id: 901}),
+            supplierAlert({supplier_id: 2, supplier_name: '宁波华东钢铁有限公司', alert_id: null}),
+          ],
+        })],
+      })],
+    });
+
+    await userEvent.setup().click(screen.getByRole('button', {name: '展开成员（1）'}));
+    await userEvent.setup().click(screen.getByRole('button', {name: /天津高盛钢丝绳有限公司/}));
+
+    expect(onSelectAlert).toHaveBeenCalledWith(901);
+    // 供应商点击不应冒泡成事件详情跳转。
+    expect(onSelectEvent).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', {name: /宁波华东钢铁有限公司/})).not.toBeInTheDocument();
   });
 
   it('已失效口径无数据时显示空态而不是错误态', () => {

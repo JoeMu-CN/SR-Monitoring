@@ -397,6 +397,11 @@ export interface RiskEventClusterMember {
   max_level: RiskLevel;
   /** 失效原因；仍有效时为 null。 */
   expired_reason: 'event_expired' | 'alert_expired' | 'version_superseded' | null;
+  /**
+   * 该成员事件涉及的供应商清单（事件级）。
+   * 后端按等级 P1→P4、同级按供应商名排序并已去重；字段缺失或为空时前端回落到 `supplier_count` 计数。
+   */
+  suppliers?: EventSupplierAlert[];
 }
 
 /** 风险事件簇：同事件类型 + 同地区 + 同时间窗的事件聚合。 */

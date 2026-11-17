@@ -575,6 +575,7 @@ export function App() {
                   error={eventClustersError}
                   onRetry={reloadEventClusters}
                   onSelectEvent={(eventId) => navigate(eventDetailPath(eventId))}
+                  onSelectAlert={(alertId) => navigate(riskDetailPath(String(alertId)))}
                 />
               </div>
             ) : (

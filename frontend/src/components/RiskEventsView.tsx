@@ -15,6 +15,7 @@ import {
 import {
   EVENT_TYPE_LABELS,
   formatValidityState,
+  type EventSupplierAlert,
   type RiskEventCluster,
   type RiskEventClusterMember,
   type RiskEventClusterSummary,
@@ -42,6 +43,11 @@ interface RiskEventsViewProps {
   readonly error: string | null;
   readonly onRetry: () => void;
   readonly onSelectEvent: (eventId: number) => void;
+  /**
+   * 点击成员事件里的供应商（跳转 /risks/:alertId）。
+   * 可选：未传入或供应商没有 alert_id 时，供应商行只做展示、不可点击。
+   */
+  readonly onSelectAlert?: (alertId: number) => void;
 }
 
 const MODE_OPTIONS: ReadonlyArray<{value: RiskViewMode; label: string}> = [
@@ -192,6 +198,7 @@ export const RiskEventsView = ({
   error,
   onRetry,
   onSelectEvent,
+  onSelectAlert,
 }: RiskEventsViewProps) => {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [searchTerm, setSearchTerm] = useState('');
@@ -391,6 +398,7 @@ export const RiskEventsView = ({
               expanded={expanded.has(cluster.cluster_id)}
               onToggle={() => toggleCluster(cluster.cluster_id)}
               onSelectEvent={onSelectEvent}
+              onSelectAlert={onSelectAlert}
             />
           ))}
         </div>
@@ -406,11 +414,12 @@ export const RiskEventsView = ({
   );
 };
 
-const ClusterCard = ({cluster, expanded, onToggle, onSelectEvent}: {
+const ClusterCard = ({cluster, expanded, onToggle, onSelectEvent, onSelectAlert}: {
   readonly cluster: RiskEventCluster;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly onSelectEvent: (eventId: number) => void;
+  readonly onSelectAlert?: (alertId: number) => void;
 }) => (
   <article className="rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm transition hover:border-[#185fa5]/50 dark:border-slate-700/60 dark:bg-slate-800/60">
     <div className="flex flex-wrap items-center gap-2">
@@ -460,14 +469,15 @@ const ClusterCard = ({cluster, expanded, onToggle, onSelectEvent}: {
       </button>
     </div>
 
-    {expanded && <MemberList members={cluster.members} onSelectEvent={onSelectEvent} />}
+    {expanded && <MemberList members={cluster.members} onSelectEvent={onSelectEvent} onSelectAlert={onSelectAlert} />}
   </article>
 );
 
 /** 成员按信源分组：同一信源下的多个事件折叠在一组，避免同一来源刷屏。 */
-const MemberList = ({members, onSelectEvent}: {
+const MemberList = ({members, onSelectEvent, onSelectAlert}: {
   readonly members: readonly RiskEventClusterMember[];
   readonly onSelectEvent: (eventId: number) => void;
+  readonly onSelectAlert?: (alertId: number) => void;
 }) => {
   const groups = useMemo(() => {
     const bySource = new Map<string, {title: string; members: RiskEventClusterMember[]}>();
@@ -508,7 +518,8 @@ const MemberList = ({members, onSelectEvent}: {
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
                     <span>发布 {formatMoment(member.published_at)}</span>
                     <span>截止 {formatMoment(member.expires_at)}</span>
-                    <span>供应商 {member.supplier_count}</span>
+                    {/* 有供应商清单时由下方「涉及供应商」区块给出数量，这里只保留回退计数。 */}
+                    {(member.suppliers?.length ?? 0) === 0 && <span>供应商 {member.supplier_count}</span>}
                     <ValidityBadge state={member.validity_state} />
                     {member.expired_reason && (
                       <span className="rounded-full bg-slate-200 px-2 py-0.5 text-slate-600 dark:bg-slate-700 dark:text-slate-300">
@@ -520,12 +531,117 @@ const MemberList = ({members, onSelectEvent}: {
                     </span>
                   </div>
                 </button>
+                {(member.suppliers?.length ?? 0) > 0 && (
+                  <MemberSupplierList suppliers={member.suppliers ?? []} onSelectAlert={onSelectAlert} />
+                )}
               </li>
             ))}
           </ul>
         </div>
       ))}
     </div>
+  );
+};
+
+/** 成员事件下默认展示的供应商条数；超出后折叠，避免台风类事件把卡片撑长。 */
+const SUPPLIER_PREVIEW_LIMIT = 6;
+
+/**
+ * 成员事件的「涉及供应商」清单。
+ *
+ * 视觉刻意做轻：一行一个紧凑条目（等级徽标 + 供应商名 + 可选状态徽标），
+ * 桌面可两列但窄屏保持单列；供应商超出 6 家时默认只显示前 6 家。
+ */
+const MemberSupplierList = ({suppliers, onSelectAlert}: {
+  readonly suppliers: readonly EventSupplierAlert[];
+  readonly onSelectAlert?: (alertId: number) => void;
+}) => {
+  const [showAll, setShowAll] = useState(false);
+  const overflows = suppliers.length > SUPPLIER_PREVIEW_LIMIT;
+  const visible = overflows && !showAll ? suppliers.slice(0, SUPPLIER_PREVIEW_LIMIT) : suppliers;
+
+  return (
+    <div className="mb-1 mt-0.5 rounded-lg bg-white/60 px-2 py-1.5 dark:bg-slate-900/30">
+      <div className="flex items-center gap-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+        <Users className="h-3 w-3" />
+        涉及供应商 {suppliers.length} 家
+      </div>
+      <ul
+        aria-label="涉及供应商清单"
+        // 展开后才限高滚动（max-h-48 = 12rem），避免整张卡片过长。
+        className={`mt-1 grid grid-cols-1 gap-0.5 sm:grid-cols-2 ${overflows && showAll ? 'max-h-48 overflow-y-auto' : ''}`}
+      >
+        {visible.map((supplier) => (
+          <MemberSupplierItem
+            key={`${supplier.supplier_id}-${supplier.alert_id ?? 'na'}`}
+            supplier={supplier}
+            onSelectAlert={onSelectAlert}
+          />
+        ))}
+      </ul>
+      {overflows && (
+        <button
+          type="button"
+          aria-expanded={showAll}
+          onClick={() => setShowAll((current) => !current)}
+          className="mt-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-[#185fa5] hover:bg-[#185fa5]/5 dark:text-blue-300"
+        >
+          {showAll ? '收起供应商' : `展开全部 ${suppliers.length} 家`}
+          {showAll ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        </button>
+      )}
+    </div>
+  );
+};
+
+/** 单个供应商条目：只有带 alert_id 且外部提供了回调时才可点击，不伪造链接。 */
+const MemberSupplierItem = ({supplier, onSelectAlert}: {
+  readonly supplier: EventSupplierAlert;
+  readonly onSelectAlert?: (alertId: number) => void;
+}) => {
+  const alertId = supplier.alert_id ?? null;
+  const statusLabel = supplier.version_superseded
+    ? '已被替代'
+    : supplier.alert_status === 'expired'
+      ? '已失效'
+      : null;
+
+  // 等级徽标用 P1–P4 语义色；供应商名单行截断，长名称不撑破布局。
+  const content = (
+    <>
+      <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold leading-none text-white ${LEVEL_BADGE[supplier.level] ?? LEVEL_BADGE.P4}`}>
+        {supplier.level}
+      </span>
+      <span className="line-clamp-1 min-w-0 flex-1 text-[12px] text-slate-700 dark:text-slate-200">
+        {supplier.supplier_name}
+      </span>
+      {statusLabel && (
+        <span className="shrink-0 whitespace-nowrap rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-slate-700 dark:text-slate-400">
+          {statusLabel}
+        </span>
+      )}
+    </>
+  );
+
+  if (alertId === null || !onSelectAlert) {
+    return (
+      <li className="min-w-0">
+        <div className="flex min-w-0 items-center gap-1.5 px-1.5 py-1">{content}</div>
+      </li>
+    );
+  }
+
+  return (
+    <li className="min-w-0">
+      <button
+        type="button"
+        onClick={() => onSelectAlert(alertId)}
+        title={`查看 ${supplier.supplier_name} 的风险提醒`}
+        className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition hover:bg-[#185fa5]/10 dark:hover:bg-blue-400/10"
+      >
+        {content}
+      </button>
+    </li>
   );
 };
 

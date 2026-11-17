@@ -1,4 +1,4 @@
-import {cleanup, render, screen, waitFor, within} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter, Route, Routes, useLocation, useNavigate} from 'react-router-dom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -496,6 +496,47 @@ describe('OverviewView 严重度零值', () => {
 
     expect(await screen.findByText('当前无有效风险提醒')).toBeInTheDocument();
     expect(screen.queryByTestId(/^severity-segment-/)).not.toBeInTheDocument();
+  });
+});
+
+describe('OverviewTrend 纵轴、悬停与拖动', () => {
+  it('纵轴按峰值取整显示刻度', async () => {
+    renderOverview();
+
+    const axis = await screen.findByTestId('trend-y-axis');
+    // 每天 count=2 → 峰值 2，刻度 0/1/2。
+    expect(axis).toHaveTextContent('0');
+    expect(axis).toHaveTextContent('1');
+    expect(axis).toHaveTextContent('2');
+  });
+
+  it('悬停折线节点显示当日条数', async () => {
+    renderOverview();
+
+    fireEvent.mouseOver(await screen.findByTestId('trend-node-2026-09-08'));
+
+    const tooltip = screen.getByTestId('trend-tooltip');
+    expect(tooltip).toHaveTextContent('2026-09-08');
+    expect(tooltip).toHaveTextContent('2 条');
+  });
+
+  it('水平拖动把视口移向更早日期', async () => {
+    renderOverview();
+
+    const plot = await screen.findByTestId('trend-plot');
+    // 30 个点、14 天视口，默认停在最新一段。
+    expect(screen.getByText('08-26')).toBeInTheDocument();
+    expect(screen.getByText('09-08')).toBeInTheDocument();
+
+    // 向右拖动内容 → 视口移向更早日期。
+    fireEvent(plot, new MouseEvent('pointerdown', {clientX: 300, bubbles: true}));
+    fireEvent(plot, new MouseEvent('pointermove', {clientX: 400, bubbles: true}));
+    fireEvent(plot, new MouseEvent('pointerup', {bubbles: true}));
+
+    expect(screen.getByText('08-24')).toBeInTheDocument();
+    expect(screen.queryByText('08-26')).not.toBeInTheDocument();
+    // 窗口合计不受视口平移影响。
+    expect(screen.getByText(/合计 60 条/)).toBeInTheDocument();
   });
 });
 

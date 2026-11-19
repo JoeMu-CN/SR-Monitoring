@@ -2264,6 +2264,17 @@ export function updateDimensionConfig(original: MonitoringDimension, updated: Mo
   const associationDiff = diffScores(original.associationScores, updated.associationScores);
   if (Object.keys(associationDiff).length > 0) patch.association_scores = associationDiff;
 
+  const impactDiff = diffScores(original.impactScores ?? {}, updated.impactScores ?? {});
+  if (Object.keys(impactDiff).length > 0) patch.impact_scores = impactDiff;
+
+  const originalCeilings = original.certaintyCeilings ?? {};
+  const updatedCeilings = updated.certaintyCeilings ?? {};
+  const ceilingDiff: Record<string, string> = {};
+  for (const key of Object.keys(updatedCeilings)) {
+    if (updatedCeilings[key] !== originalCeilings[key]) ceilingDiff[key] = updatedCeilings[key];
+  }
+  if (Object.keys(ceilingDiff).length > 0) patch.certainty_ceilings = ceilingDiff;
+
   if (updated.thresholds.p1 !== original.thresholds.p1) patch.p1_min = updated.thresholds.p1;
   if (updated.thresholds.p2 !== original.thresholds.p2) patch.p2_min = updated.thresholds.p2;
   if (updated.thresholds.p3 !== original.thresholds.p3) patch.p3_min = updated.thresholds.p3;

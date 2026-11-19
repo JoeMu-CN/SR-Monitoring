@@ -20,11 +20,19 @@ export const DEFAULT_ASSOCIATION_SCORES: Record<string, number> = {
   registry_no: 30, legal_name: 25, alias: 25, site_distance: 20, site_text: 20, product: 12, country: 8, industry: 12,
   currency: 15,
 };
+export const DEFAULT_IMPACT_SCORES: Record<string, number> = {
+  critical: 90, high: 70, medium: 50, low: 25,
+};
+export const DEFAULT_CERTAINTY_CEILINGS: Record<string, string> = {
+  entity_exact: 'P1', site_district: 'P2', site_region: 'P3', product_industry: 'P3', macro: 'P4',
+};
 
 /** 当前选中维度的可编辑草稿（未保存）。 */
 export interface RuleEngineDimensionDraft {
   severityScores: Record<string, number>;
   associationScores: Record<string, number>;
+  impactScores?: Record<string, number>;
+  certaintyCeilings?: Record<string, string>;
   thresholds: {p1: number; p2: number; p3: number};
   matchColumns: string[];
   eventTypes: string[];
@@ -145,6 +153,8 @@ export function draftFromDimension(dimension: MonitoringDimension | undefined): 
   return {
     severityScores: {...(dimension?.severityScores ?? {})},
     associationScores: {...(dimension?.associationScores ?? {})},
+    impactScores: {...DEFAULT_IMPACT_SCORES, ...(dimension?.impactScores ?? {})},
+    certaintyCeilings: {...DEFAULT_CERTAINTY_CEILINGS, ...(dimension?.certaintyCeilings ?? {})},
     thresholds: {
       p1: dimension?.thresholds.p1 ?? 85,
       p2: dimension?.thresholds.p2 ?? 65,

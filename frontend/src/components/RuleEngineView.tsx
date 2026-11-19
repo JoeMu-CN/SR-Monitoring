@@ -10,7 +10,8 @@ import {RuleEngineDimensionSources} from './RuleEngineDimensionSources';
 import {RuleEngineMatchColumns} from './RuleEngineMatchColumns';
 import {RuleEngineEventTypes} from './RuleEngineEventTypes';
 import {RuleEngineForcedRules, readForcedRules} from './RuleEngineForcedRules';
-import {RuleEngineScoringEditor, validateDimensionDraft} from './RuleEngineScoringEditor';
+import {validateDimensionDraft} from './RuleEngineScoringEditor';
+import {ImpactPolicyEditor} from './ImpactPolicyEditor';
 import {RuleEnginePipelineV2} from './RuleEnginePipelineV2';
 import {RuleEngineRuleMatrix} from './RuleEngineRuleMatrix';
 import {RuleEngineSampleSelector} from './RuleEngineSampleSelector';
@@ -994,8 +995,14 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                         data-testid="rule-engine-scoring-groups"
                         className="[&>section>section:not([data-testid='rule-engine-solve-preview-panel'])]:rounded-xl [&>section>section:not([data-testid='rule-engine-solve-preview-panel'])]:border [&>section>section:not([data-testid='rule-engine-solve-preview-panel'])]:border-slate-200 [&>section>section:not([data-testid='rule-engine-solve-preview-panel'])]:bg-[#f8fafc] [&>section>section:not([data-testid='rule-engine-solve-preview-panel'])]:p-3 dark:[&>section>section:not([data-testid='rule-engine-solve-preview-panel'])]:border-slate-800 dark:[&>section>section:not([data-testid='rule-engine-solve-preview-panel'])]:bg-slate-950/40"
                       >
-                        <RuleEngineScoringEditor mode={effectiveMode} />
+                        <ImpactPolicyEditor />
                       </div>
+
+                      {data.globalConfigError && (
+                        <div role="alert" className="text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 dark:text-red-300 dark:bg-red-950/30 dark:border-red-900">
+                          全局配置加载失败：{data.globalConfigError}
+                        </div>
+                      )}
 
                       {configError && (
                         <div role="alert" className="text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 space-y-1 dark:text-red-300 dark:bg-red-950/30 dark:border-red-900">

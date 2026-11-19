@@ -9,7 +9,7 @@ import type {ImpactMatrixSelection} from './ImpactMatrixDetail';
 import {RuleEngineDimensionSources} from './RuleEngineDimensionSources';
 import {RuleEngineMatchColumns} from './RuleEngineMatchColumns';
 import {RuleEngineEventTypes} from './RuleEngineEventTypes';
-import {RuleEngineForcedRules, readForcedRules} from './RuleEngineForcedRules';
+import {DimensionExceptions} from './DimensionExceptions';
 import {validateDimensionDraft} from './RuleEngineScoringEditor';
 import {ImpactPolicyEditor} from './ImpactPolicyEditor';
 import {RuleEnginePipelineV2} from './RuleEnginePipelineV2';
@@ -523,11 +523,14 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
     },
     {
       key: 'forced-rules',
-      title: '全局强制规则',
-      meta: data.globalConfig === null
-        ? '命中即直接定级并记满分 · 加载中'
-        : `命中即直接定级并记满分 · ${readForcedRules(data.globalConfig).length} 条`,
-      body: <RuleEngineForcedRules mode={effectiveMode} embedded />,
+      title: '维度例外规则',
+      meta: `${selectedDim.name} · ${selectedDim.forcedRules.length} 条 · 只读`,
+      body: (
+        <DimensionExceptions
+          dimensionName={selectedDim.name}
+          rules={selectedDim.forcedRules}
+        />
+      ),
     },
   ];
   const globalSectionCount = globalSections.length;

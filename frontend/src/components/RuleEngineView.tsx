@@ -628,7 +628,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
               aria-label="规则引擎视图切换"
               data-testid="rule-engine-tabs"
               onKeyDown={handleTabListKeyDown}
-              className="flex items-end gap-6 border-b border-slate-200/80 dark:border-slate-700/60"
+              className="hidden"
             >
               {TAB_ITEMS.map((item) => {
                 const isActive = activeTab === item.tab;
@@ -714,7 +714,11 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
             <div
               data-testid="rule-engine-dimension-header"
               aria-label={`${selectedDim.name} 维度概览（只读）`}
-              className="mb-2 rounded-2xl border border-slate-200/80 bg-white/80 p-5 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60"
+              className={
+                effectiveMode === 'observation'
+                  ? 'hidden'
+                  : 'mb-2 rounded-2xl border border-slate-200/80 bg-white/80 p-5 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60'
+              }
             >
               {/* 左右分栏比例 1fr / 1.6fr（原型 dim-layout 同构）：右侧三块 stats 需要横向空间。
                   旧 1.2fr/1fr 在 1440 桌面只给 stats 约 490px，内层三卡各剩 155px，「启用匹配柱」
@@ -1281,6 +1285,16 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                   activeEventType={data.trace?.event?.event_type ?? null}
                 />
               </section>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => handleTabChange(activeTab === 'global' ? 'dimension' : 'global')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12px] font-bold text-[#424751] hover:border-[#004782] hover:text-[#004782] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              >
+                {activeTab === 'global' ? '返回维度视图' : '全局规则'}
+              </button>
             </div>
         </div>
       </div>

@@ -232,7 +232,6 @@ const SupplierRow = ({supplier, onSelectAlert}: {
         )}
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-slate-500">
-        <span>分数 {supplier.score}</span>
         <span>报警状态 {supplier.alert_status}</span>
         <span>截止 {formatMoment(supplier.expires_at)}</span>
         {alertId !== null && (

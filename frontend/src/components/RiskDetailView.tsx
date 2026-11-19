@@ -174,11 +174,6 @@ export const RiskDetailView = ({alertId, onAskAssistant, onClose, onExportReport
             </div>
             <h1 className="mt-3 text-xl font-black tracking-tight text-slate-900 dark:text-white lg:text-2xl">{alert.supplier_name}</h1>
           </div>
-          <p className="flex items-baseline gap-1.5 lg:justify-end">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">综合风险评分</span>
-            <span className="font-mono text-2xl font-black text-slate-900 dark:text-white">{alert.score}</span>
-            <span className="font-mono text-sm text-slate-400">/ 100</span>
-          </p>
           <p className="w-full min-w-0 break-words text-sm leading-relaxed text-slate-600 lg:col-span-2 dark:text-slate-300">{alert.event_summary}</p>
         </div>
 

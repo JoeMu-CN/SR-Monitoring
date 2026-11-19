@@ -128,7 +128,6 @@ describe('RuleEnginePipelineV2', () => {
   it('双轴段展示 impact、certainty、机制与因子', () => {
     renderPipeline();
     const dual = screen.getByTestId('rule-engine-pipeline-stage-dual-axis');
-    expect(within(dual).getByText('70')).toBeInTheDocument();
     expect(within(dual).getByText(/high/)).toBeInTheDocument();
     expect(within(dual).getByText(/主体精确/)).toBeInTheDocument();
     expect(within(dual).getByText(/上限 P1/)).toBeInTheDocument();
@@ -168,7 +167,7 @@ describe('RuleEnginePipelineV2', () => {
     renderPipeline();
     const level = screen.getByTestId('rule-engine-pipeline-stage-level');
     expect(within(level).getByText('P2')).toBeInTheDocument();
-    expect(within(level).getByText('影响分 70')).toBeInTheDocument();
+    expect(within(level).getByText('影响 high')).toBeInTheDocument();
   });
 
   it('trace 为空时显示加载中，不渲染阶段', () => {

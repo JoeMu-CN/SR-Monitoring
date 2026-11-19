@@ -8,7 +8,6 @@ export interface ImpactMatrixSelection {
   certainty: string;
   level: string;
   ceiling: string;
-  score: number;
 }
 
 export interface ImpactMatrixDetailProps {
@@ -35,7 +34,6 @@ export const ImpactMatrixDetail: React.FC<ImpactMatrixDetailProps> = ({
   const detail = traceDetail ?? {};
   const matchesTrace =
     detail.impact_level === selection.impact && detail.certainty === selection.certainty;
-  const impactScore = selection.score;
   const mechanism =
     typeof detail.impact_mechanism === 'string' ? detail.impact_mechanism : '';
   const facts = Array.isArray(detail.impact_facts)
@@ -66,8 +64,8 @@ export const ImpactMatrixDetail: React.FC<ImpactMatrixDetailProps> = ({
       </div>
       <dl className="mt-3 grid grid-cols-[64px_1fr] gap-y-1.5 text-[12px]">
         <dt className="text-slate-500 dark:text-slate-400">影响强度</dt>
-        <dd className="font-mono font-bold text-[#101d28] dark:text-white">
-          {impactScore ?? '—'}
+        <dd className="font-bold text-[#101d28] dark:text-white">
+          {selection.impact}
         </dd>
         <dt className="text-slate-500 dark:text-slate-400">关联确定性</dt>
         <dd className="text-[#101d28] dark:text-white">

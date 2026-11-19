@@ -31,7 +31,6 @@ describe('ImpactCertaintyMatrix', () => {
       certainty: 'entity_exact',
       level: 'P2',
       ceiling: 'P1',
-      score: 70,
     });
   });
 

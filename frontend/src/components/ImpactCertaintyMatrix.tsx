@@ -44,13 +44,6 @@ const DEFAULT_CEILINGS: Record<CertaintyKey, string> = {
   macro: 'P4',
 };
 
-const DEFAULT_IMPACT_SCORES: Record<ImpactKey, number> = {
-  critical: 90,
-  high: 70,
-  medium: 50,
-  low: 25,
-};
-
 const LEVEL_CLASS: Record<string, string> = {
   P1: 'bg-red-500/10 text-red-600 dark:text-red-400',
   P2: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
@@ -75,7 +68,6 @@ export interface ImpactCertaintyMatrixProps {
     certainty: string;
     level: string;
     ceiling: string;
-    score: number;
   }) => void;
 }
 
@@ -95,7 +87,8 @@ export const ImpactCertaintyMatrix: React.FC<ImpactCertaintyMatrixProps> = ({
   selected = null,
   onSelect,
 }) => {
-  const scores = {...DEFAULT_IMPACT_SCORES, ...(impactScores ?? {})};
+  // impactScores 保留为兼容入参；分值不再展示，档位本身即语义。
+  void impactScores;
   const ceilings = {...DEFAULT_CEILINGS, ...(certaintyCeilings ?? {})};
 
   return (
@@ -131,9 +124,6 @@ export const ImpactCertaintyMatrix: React.FC<ImpactCertaintyMatrixProps> = ({
                 <b className="text-[11px] font-bold text-[#101d28] dark:text-white">
                   {impact}
                 </b>
-                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                  {scores[impact]}
-                </span>
               </div>
               {CERTAINTY_ORDER.map((certainty) => {
                 const level = resolveLevel(impact, ceilings[certainty]);
@@ -155,7 +145,6 @@ export const ImpactCertaintyMatrix: React.FC<ImpactCertaintyMatrixProps> = ({
                         certainty,
                         level,
                         ceiling: ceilings[certainty],
-                        score: scores[impact],
                       })
                     }
                     className={`flex min-h-[52px] cursor-pointer flex-col justify-center rounded-lg border px-1.5 py-1.5 text-left transition hover:border-slate-300 dark:hover:border-slate-600 ${

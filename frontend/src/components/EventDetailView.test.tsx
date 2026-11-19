@@ -81,7 +81,7 @@ describe('EventDetailView', () => {
     expect(screen.getByText('宁波精密部件有限公司')).toBeInTheDocument();
     expect(screen.getByText('已被新版本替代')).toBeInTheDocument();
     const firstSupplierRow = screen.getByRole('button', {name: /宁波精密部件有限公司/});
-    expect(within(firstSupplierRow).getByText('分数 78')).toBeInTheDocument();
+    expect(within(firstSupplierRow).getByText('P2')).toBeInTheDocument();
     expect(within(firstSupplierRow).getByText('报警状态 current')).toBeInTheDocument();
 
     await userEvent.setup().click(firstSupplierRow);

@@ -17,7 +17,6 @@ import {
   StageShell,
   asArray,
   asNumber,
-  asOptionalNumber,
   asRecord,
   asText,
   formatMoment,
@@ -201,7 +200,6 @@ export const RuleEnginePipelineV2: React.FC<RuleEnginePipelineV2Props> = ({
   );
   const evidenceCount = asArray<unknown>(match?.match_evidence).length;
 
-  const impact = asOptionalNumber(detail.impact);
   const impactLevel = asText(detail.impact_level);
   const certainty = asText(detail.certainty);
   const ceiling = asText(detail.certainty_ceiling);
@@ -214,7 +212,6 @@ export const RuleEnginePipelineV2: React.FC<RuleEnginePipelineV2Props> = ({
   const forcedRule = asRecord(detail.forced_rule);
   const forcedName = asText(forcedRule.name);
   const finalLevel = asText(detail.final_level) || asText(score?.level);
-  const total = asOptionalNumber(score?.total);
 
   return (
     <section
@@ -331,9 +328,8 @@ export const RuleEnginePipelineV2: React.FC<RuleEnginePipelineV2Props> = ({
         >
           <dl className="grid grid-cols-[72px_1fr] gap-y-1 text-[11px]">
             <dt className="text-slate-500 dark:text-slate-400">影响强度</dt>
-            <dd className="text-slate-800 dark:text-slate-100">
-              <b className="font-mono">{impact ?? '—'}</b>
-              {impactLevel ? ` · ${impactLevel}` : ''}
+            <dd className="font-bold text-slate-800 dark:text-slate-100">
+              {impactLevel || '—'}
             </dd>
             <dt className="text-slate-500 dark:text-slate-400">关联确定性</dt>
             <dd className="text-slate-800 dark:text-slate-100">
@@ -388,7 +384,7 @@ export const RuleEnginePipelineV2: React.FC<RuleEnginePipelineV2Props> = ({
               {finalLevel || '—'}
             </span>
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              影响分 {total ?? '—'}
+              影响 {impactLevel || '—'}
             </span>
           </div>
         </StageShell>

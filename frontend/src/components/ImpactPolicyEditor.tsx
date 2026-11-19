@@ -1,6 +1,6 @@
 import React from 'react';
 import {CERTAINTY_LABELS} from './ImpactCertaintyMatrix';
-import {DEFAULT_CERTAINTY_CEILINGS, DEFAULT_IMPACT_SCORES, useRuleEngineContext} from './RuleEngineContext';
+import {DEFAULT_CERTAINTY_CEILINGS, useRuleEngineContext} from './RuleEngineContext';
 
 /**
  * 规则引擎 v2 配置编辑器：只编辑两轴参数。
@@ -30,17 +30,6 @@ export const ImpactPolicyEditor: React.FC = () => {
   const {draft, updateDraft, mode} = useRuleEngineContext();
   const disabled = mode !== 'config';
 
-  const setImpact = (band: string, raw: string) => {
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return;
-    updateDraft({
-      impactScores: {
-        ...(draft.impactScores ?? {}),
-        [band]: Math.min(100, Math.max(0, parsed)),
-      },
-    });
-  };
-
   const setCeiling = (key: string, level: string) => {
     updateDraft({
       certaintyCeilings: {...(draft.certaintyCeilings ?? {}), [key]: level},
@@ -55,29 +44,17 @@ export const ImpactPolicyEditor: React.FC = () => {
         </h3>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {IMPACT_BANDS.map((band) => (
-            <label
+            <div
               key={band}
               className="rounded-xl border border-slate-200 bg-[#f8fafc] p-2 dark:border-slate-700 dark:bg-slate-950/40"
             >
-              <span className="flex items-baseline justify-between gap-1">
-                <b className="text-[11.5px] font-bold text-[#101d28] dark:text-white">
-                  {band}
-                </b>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  aria-label={`${band} 影响分`}
-                  value={draft.impactScores?.[band] ?? DEFAULT_IMPACT_SCORES[band] ?? 50}
-                  disabled={disabled}
-                  onChange={(event) => setImpact(band, event.target.value)}
-                  className="w-14 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-right font-mono text-[12px] font-bold text-[#101d28] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-              </span>
+              <b className="block text-[11.5px] font-bold text-[#101d28] dark:text-white">
+                {band}
+              </b>
               <span className="mt-1 block text-[10px] text-slate-500 dark:text-slate-400">
                 {IMPACT_HINTS[band]}
               </span>
-            </label>
+            </div>
           ))}
         </div>
       </div>

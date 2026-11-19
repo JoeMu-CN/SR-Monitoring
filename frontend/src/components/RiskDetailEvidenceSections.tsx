@@ -213,7 +213,7 @@ const LEVEL_DETAIL_KEYS: readonly string[] = ['deterministic_level', 'llm_level'
 /** 分组即展示顺序：数组顺序 = 组顺序，keys 顺序 = 组内展示顺序；`levelRow` 走固定四列单行。 */
 const SCORE_DETAIL_GROUPS: ReadonlyArray<{title: string; keys: readonly string[]; levelRow?: boolean}> = [
   {title: '等级判定', keys: [...LEVEL_DETAIL_KEYS, 'level_cap'], levelRow: true},
-  {title: '双轴定档', keys: ['impact', 'impact_level', 'certainty', 'certainty_ceiling', 'impact_mechanism', 'impact_facts']},
+  {title: '双轴定档', keys: ['impact_level', 'certainty', 'certainty_ceiling', 'impact_mechanism', 'impact_facts']},
   // v1 五项仅历史记录存在；v2 记录走上方双轴组。
   {title: '评分构成', keys: ['severity', 'association', 'source_credibility', 'timeliness', 'product_relevance']},
   {title: 'LLM 建议采纳', keys: ['llm_adopted', 'llm_confidence', 'llm_theta', 'llm_rationale']},
@@ -260,7 +260,10 @@ interface ScoreDetailGroup {
 
 /** 按预定义分组切分明细：已知键按分组顺序排列，未知键兜底到「其他」。 */
 function groupScoreDetail(detail: Record<string, unknown>): ScoreDetailGroup[] {
-  const remaining = new Map<string, unknown>(Object.entries(detail));
+  // impact 代表分不再作为用户可见信息；明细只展示档位。
+  const remaining = new Map<string, unknown>(
+    Object.entries(detail).filter(([key]) => key !== 'impact'),
+  );
   const groups: Array<{title: string; entries: Array<[string, unknown]>; levelRow: boolean}> = [];
   for (const {title, keys, levelRow = false} of SCORE_DETAIL_GROUPS) {
     const entries: Array<[string, unknown]> = [];

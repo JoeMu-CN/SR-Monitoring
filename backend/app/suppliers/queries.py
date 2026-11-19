@@ -59,7 +59,7 @@ def list_suppliers(
             func.row_number()
             .over(
                 partition_by=SupplierEventMatch.supplier_id,
-                order_by=(level_strength, RiskAlert.score.desc(), RiskAlert.id.asc()),
+                order_by=(level_strength, RiskAlert.updated_at.desc(), RiskAlert.id.desc()),
             )
             .label("risk_rank"),
         )

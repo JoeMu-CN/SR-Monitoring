@@ -19,7 +19,7 @@ export const CERTAINTY_ORDER = [
 export type ImpactKey = (typeof IMPACT_ORDER)[number];
 export type CertaintyKey = (typeof CERTAINTY_ORDER)[number];
 
-const CERTAINTY_LABELS: Record<CertaintyKey, string> = {
+export const CERTAINTY_LABELS: Record<CertaintyKey, string> = {
   entity_exact: '主体精确',
   site_district: '区县精确',
   site_region: '省市',
@@ -27,7 +27,7 @@ const CERTAINTY_LABELS: Record<CertaintyKey, string> = {
   macro: '国家 / 币种',
 };
 
-const IMPACT_LEVEL: Record<ImpactKey, string> = {
+export const IMPACT_LEVEL: Record<ImpactKey, string> = {
   critical: 'P1',
   high: 'P2',
   medium: 'P3',
@@ -70,7 +70,13 @@ export interface ImpactCertaintyMatrixProps {
   certaintyCeilings?: Record<string, string>;
   points?: ImpactMatrixPoint[];
   selected?: {impact: string; certainty: string} | null;
-  onSelect?: (cell: {impact: string; certainty: string; level: string}) => void;
+  onSelect?: (cell: {
+    impact: string;
+    certainty: string;
+    level: string;
+    ceiling: string;
+    score: number;
+  }) => void;
 }
 
 export function resolveLevel(impact: string, ceiling: string): string {
@@ -143,7 +149,15 @@ export const ImpactCertaintyMatrix: React.FC<ImpactCertaintyMatrixProps> = ({
                     data-testid={`impact-cell-${impact}-${certainty}`}
                     aria-label={`${impact} × ${CERTAINTY_LABELS[certainty]} = ${level}`}
                     aria-pressed={isSelected}
-                    onClick={() => onSelect?.({impact, certainty, level})}
+                    onClick={() =>
+                      onSelect?.({
+                        impact,
+                        certainty,
+                        level,
+                        ceiling: ceilings[certainty],
+                        score: scores[impact],
+                      })
+                    }
                     className={`flex min-h-[52px] cursor-pointer flex-col justify-center rounded-lg border px-1.5 py-1.5 text-left transition hover:border-slate-300 dark:hover:border-slate-600 ${
                       LEVEL_CLASS[level]
                     } ${

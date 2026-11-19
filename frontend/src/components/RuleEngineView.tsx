@@ -1,8 +1,11 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {api, ApiError, GlobalScoringPatchPayload, SandboxResult} from '../api';
 import {MonitoringDimension} from '../types';
 import {SignalFilterSection} from './SignalFilterSection';
+import {ImpactCertaintyMatrix} from './ImpactCertaintyMatrix';
+import {ImpactMatrixDetail} from './ImpactMatrixDetail';
+import type {ImpactMatrixSelection} from './ImpactMatrixDetail';
 import {RuleEngineDimensionSources} from './RuleEngineDimensionSources';
 import {RuleEngineMatchColumns} from './RuleEngineMatchColumns';
 import {RuleEngineEventTypes} from './RuleEngineEventTypes';
@@ -309,6 +312,32 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
   const [sandboxError, setSandboxError] = useState('');
   const [sandboxLoading, setSandboxLoading] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
+
+  // —— v2 双轴矩阵：选中格与当前轨迹落点 ——
+  const [matrixSelection, setMatrixSelection] = useState<ImpactMatrixSelection | null>(null);
+  const traceDetail = data.trace?.score?.detail ?? null;
+  const matrixPoints = useMemo(() => {
+    if (!traceDetail) return [];
+    const impact =
+      typeof traceDetail.impact_level === 'string' ? traceDetail.impact_level : null;
+    const certainty =
+      typeof traceDetail.certainty === 'string' ? traceDetail.certainty : null;
+    if (!impact || !certainty) return [];
+    const score = typeof traceDetail.impact === 'number' ? traceDetail.impact : null;
+    const mechanism =
+      typeof traceDetail.impact_mechanism === 'string'
+        ? traceDetail.impact_mechanism
+        : '';
+    const label = [mechanism, score]
+      .filter((value) => value !== null && value !== '')
+      .join(' ');
+    return [{id: 'trace', impact, certainty, label: label || '当前轨迹'}];
+  }, [traceDetail]);
+
+  // 切换维度时清空矩阵选中格，避免详情卡残留上一维度的坐标。
+  useEffect(() => {
+    setMatrixSelection(null);
+  }, [selectedDim.id]);
 
   // 外部改 hash（地址栏手改、外链或其它脚本写 location.hash）时回读并同步；
   // 点击 Tab 走 replaceState，不会触发 hashchange，所以 handleTabChange 里需显式 setActiveTab。
@@ -859,6 +888,19 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                       全局配置加载失败：{data.globalConfigError}
                     </div>
                   )}
+                  <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+                    <ImpactCertaintyMatrix
+                      impactScores={selectedDim.impactScores}
+                      certaintyCeilings={selectedDim.certaintyCeilings}
+                      points={matrixPoints}
+                      selected={matrixSelection}
+                      onSelect={(cell) => setMatrixSelection(cell)}
+                    />
+                    <ImpactMatrixDetail
+                      selection={matrixSelection}
+                      traceDetail={traceDetail}
+                    />
+                  </div>
                   {/* ①② 两块维度级内容在 ≥1280px 并排（原型 .dim-layout，scheme-b-two-tabs.html:647、CSS :257）：
                       1.05fr / 1fr、items-start，窄屏回落单列；grid 只做布局，两个锚点元素自身的
                       testid / data-dimension 语义保持不变。 */}

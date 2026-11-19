@@ -11,6 +11,16 @@ describe('ImpactCertaintyMatrix', () => {
     expect(screen.getAllByRole('button')).toHaveLength(20);
   });
 
+  it('行头只显示档位，不显示分值', () => {
+    render(<ImpactCertaintyMatrix />);
+    expect(screen.getByText('critical')).toBeInTheDocument();
+    expect(screen.getByText('high')).toBeInTheDocument();
+    expect(screen.queryByText('90')).not.toBeInTheDocument();
+    expect(screen.queryByText('70')).not.toBeInTheDocument();
+    expect(screen.queryByText('50')).not.toBeInTheDocument();
+    expect(screen.queryByText('25')).not.toBeInTheDocument();
+  });
+
   it('等级由 impact 与上限取更宽松者', () => {
     expect(resolveLevel('critical', 'P1')).toBe('P1');
     expect(resolveLevel('high', 'P1')).toBe('P2');

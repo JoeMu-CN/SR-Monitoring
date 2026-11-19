@@ -28,7 +28,7 @@ D8 前端页面、D9 真实信息源与独立调度器，以及 D10 验收收口
 - 事件地点与生产地点的区县行政区名称精确匹配；事件无法解析区县时不生成地点匹配，显式 district 支持县级市，经纬度与影响半径不参与匹配。
 - 受影响产品与供应产品名称、人工关键词匹配。
 - 结构化匹配证据，包括供应商、别名、生产地点、区县、匹配方法和产品。
-- 可配置评分引擎，各维度分值和分级阈值可通过 `RISK_SCORING_CONFIG` 环境变量调整。
+- 可配置评分引擎（v2 双轴：影响强度 × 关联确定性），影响分、确定性上限与维度例外可通过 `RISK_SCORING_CONFIG` 环境变量和工作台调整。
 - 强制规则，供应商主体直接命中制裁/合规事件时自动提升为 P1。
 - 模块化监控维度，支持工作台运行时启停和参数热更新；新增代码维度仍随应用镜像发布。
 - 风险大类与风险细类分离；只有明确的制裁、出口管制等细类可以触发对应强制规则。
@@ -352,10 +352,15 @@ API Key 不以明文写入数据库，仅保存 SHA-256 指纹和末四位；实
 - 报告以周度信号落库，信源策略为 `until_superseded`（`fixed_days=30` 兜底）：同一周内幂等，跨周按权威时间原子替代；长期未跑时旧报告 30 天后自然过期。
 - 落库仅存归一化报告与必要片段，字段级白名单（allowlist）排除自然人电话、证件号、住址与无关姓名；本版本不实现按信源独立保留期，沿用全局保留加数据最小化。
 
-### LLM 建议等级与阈值采纳
+### 规则引擎 v2：双轴评分
 
-- AI 分析提示版本为 `signal-analysis-v9`，输出的 `suggested_level`（P1 至 P4 或 null）仅作规则引擎参考。
-- 最终风险等级与提醒始终由确定性规则引擎决定，`suggested_level` 不直接生成提醒；阈值采纳规则以规则引擎生效配置为准。
+- 等级由两轴决定：`impact`（影响强度：critical / high / medium / low）与 `certainty`（关联确定性：主体精确 / 区县精确 / 省市 / 产品行业 / 国家币种）。
+- `impact` 由信源结构化事实推导：天眼查按命中的风险维度与风险总览等级、天气按预警颜色与灾害现象、行情按既有 severity band、政策按措施关键词；LLM 的 `suggested_severity` 只作审计字段，不参与定档。
+- `certainty` 给出等级上限：主体精确 P1、区县 P2、省市与产品行业 P3、国家/币种 P4；最终等级取 `impact_level` 与上限中更宽松者。
+- 强制规则是上限的唯一例外通道，只由维度 `forced_rules_add` 声明；命中时等级由规则决定、`impact` 记 100，明细中 `forced_rule` 与 `impact` 可区分。全局层不再接受强制规则，携带 `forced_rules` 的 PUT 返回 422。
+- `score_detail` 写入 `engine / impact / impact_level / impact_source / impact_mechanism / impact_facts / certainty / certainty_basis / certainty_ceiling / base_level / final_level / forced_rule` 等审计键；旧记录的 `severity / association / ...` 仅作历史兼容。
+- 旧提醒可用 `scripts/recompute_impact_v2.py` 重算：默认 dry-run，确认后加 `--apply`；只改提醒等级、分数与明细，不动事件、信号与匹配。
+- AI 分析提示版本仍为 `signal-analysis-v9`；`suggested_level` 不再被采纳，只保留在分析记录中供复核。
 
 ### 监控健康语义
 

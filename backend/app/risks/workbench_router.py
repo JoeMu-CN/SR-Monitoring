@@ -118,6 +118,8 @@ def _scoring_summary(dim: RuntimeDimension) -> dict[str, object]:
         "rule_version": s.rule_version,
         "severity_scores": s.severity_scores,
         "association_scores": s.association_scores,
+        "impact_scores": s.impact_scores,
+        "certainty_ceilings": s.certainty_ceilings,
         "credibility_weight": s.credibility_weight,
         "timeliness_with_date": s.timeliness_with_date,
         "timeliness_without_date": s.timeliness_without_date,
@@ -296,6 +298,8 @@ def _global_config_read(session: Session) -> GlobalScoringConfigRead:
     defaults: dict[str, object] = {
         "severity_scores": dict(settings.severity_scores),
         "association_scores": dict(settings.association_scores),
+        "impact_scores": dict(settings.impact_scores),
+        "certainty_ceilings": dict(settings.certainty_ceilings),
         "credibility_weight": settings.credibility_weight,
         "timeliness_with_date": settings.timeliness_with_date,
         "timeliness_without_date": settings.timeliness_without_date,

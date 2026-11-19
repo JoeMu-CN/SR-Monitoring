@@ -48,7 +48,7 @@ from app.risks.models import (
     SupplierEventMatch,
 )
 from app.risks.schemas import RiskProcessResult
-from app.risks.scoring import compute_level, load_scoring_settings
+from app.risks.scoring import load_scoring_settings
 from app.risks.service import process_analysis
 from app.signals.models import DataSource, RawSignal
 from app.signals.relevance import invalidate_filter_rules_cache
@@ -669,13 +669,14 @@ def test_second_day_same_episode_refreshes_event_snapshot_in_place(
     assert alert.id == day1_alert_id
     assert alert.status == "current"
     settings = load_scoring_settings()
-    severity_delta = (
-        settings.severity_scores["critical"] - settings.severity_scores["medium"]
-    )
-    assert alert.score == day1_alert_score + severity_delta
-    assert alert.level != day1_alert_level
-    assert alert.level == compute_level(settings, alert.score)
-    assert alert.score_detail["severity"] == settings.severity_scores["critical"]
+    assert day1_alert_score == settings.impact_scores["medium"]
+    assert alert.score == settings.impact_scores["critical"]
+    # 行情经行业柱传导，certainty=product_industry 的上限是 P3：
+    # impact 从 medium 升到 critical 只抬分数，不抬等级。
+    assert day1_alert_level == "P3"
+    assert alert.level == "P3"
+    assert alert.score_detail["impact_level"] == "critical"
+    assert alert.score_detail["certainty_ceiling"] == "P3"
     assert alert.score_detail["final_level"] == alert.level
 
 

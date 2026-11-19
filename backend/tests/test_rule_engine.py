@@ -415,10 +415,10 @@ def test_disable_dimension_blocks_alerts(
     assert alerts == []
 
 
-def test_db_override_severity_score_takes_effect(
+def test_db_override_certainty_ceiling_takes_effect(
     client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
 ) -> None:
-    """DB 覆盖维度评分参数即时生效（热更新）：把 high 严重性降到 1 分。"""
+    """DB 覆盖维度评分参数即时生效（热更新）：把省市上限压到 P4。"""
     _add_supplier(
         db_session, code="C2", name="测试供应商有限公司", registry_no="REG-C2", city="上海市"
     )
@@ -427,7 +427,7 @@ def test_db_override_severity_score_takes_effect(
             key="natural",
             label="自然环境",
             enabled=True,
-            config={"severity_scores": {"high": 1}},
+            config={"certainty_ceilings": {"site_region": "P4"}},
         )
     )
     db_session.flush()
@@ -439,13 +439,15 @@ def test_db_override_severity_score_takes_effect(
             event_type="weather",
             event_subtype="weather_alert",
             suggested_severity="high",
-            organizations=[{"name": "测试供应商有限公司", "aliases": []}],
+            organizations=[],
             locations=[{"name": "上海市", "country_code": "CN", "city": "上海市"}],
         ),
         "ENG-OVERRIDE",
     )
     assert alerts
-    assert all(a.score_detail["severity"] == 1 for a in alerts)
+    assert all(a.score_detail["certainty"] == "site_region" for a in alerts)
+    assert all(a.score_detail["certainty_ceiling"] == "P4" for a in alerts)
+    assert all(a.level == "P4" for a in alerts)
 
 
 def test_match_column_override_changes_rule_version(db_session: Session) -> None:

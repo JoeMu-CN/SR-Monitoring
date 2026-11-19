@@ -42,6 +42,8 @@ from app.risks.scoring import (
 _OVERRIDABLE_SCORING_KEYS = {
     "severity_scores",
     "association_scores",
+    "impact_scores",
+    "certainty_ceilings",
     "credibility_weight",
     "timeliness_with_date",
     "timeliness_without_date",
@@ -71,7 +73,12 @@ def merge_scoring_config(
     """
     merged: dict[str, object] = dict(base)
     for key, value in patch.items():
-        if key in ("severity_scores", "association_scores") and isinstance(value, dict):
+        if key in (
+            "severity_scores",
+            "association_scores",
+            "impact_scores",
+            "certainty_ceilings",
+        ) and isinstance(value, dict):
             existing = merged.get(key)
             if isinstance(existing, dict):
                 combined = dict(cast(dict[str, object], existing))
@@ -123,6 +130,11 @@ def _apply_scoring_overrides(
             merged: dict[str, int] = dict(getattr(base, dict_key))
             merged.update(cast(dict[str, int], kwargs[dict_key]))
             kwargs[dict_key] = merged
+    for v2_key in ("impact_scores", "certainty_ceilings"):
+        if v2_key in kwargs and isinstance(kwargs[v2_key], dict):
+            merged_v2: dict[str, object] = dict(getattr(base, v2_key))
+            merged_v2.update(cast(dict[str, object], kwargs[v2_key]))
+            kwargs[v2_key] = merged_v2
     if "strong_match_types" in overrides and isinstance(
         overrides["strong_match_types"], list
     ):
@@ -252,6 +264,8 @@ def build_scoring(
         "match_columns": db_overrides.get("match_columns", list(dim.match_columns)),
         "severity_scores": scoring.severity_scores,
         "association_scores": scoring.association_scores,
+        "impact_scores": scoring.impact_scores,
+        "certainty_ceilings": scoring.certainty_ceilings,
         "credibility_weight": scoring.credibility_weight,
         "timeliness_with_date": scoring.timeliness_with_date,
         "timeliness_without_date": scoring.timeliness_without_date,

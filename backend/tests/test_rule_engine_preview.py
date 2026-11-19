@@ -94,7 +94,7 @@ def test_preview_matches_saved_dimension_config_including_stored_overrides(
             key="geopolitical",
             label="地缘政治与安全",
             enabled=True,
-            config={"credibility_weight": 0.5, "p2_min": 55},
+            config={"impact_scores": {"critical": 30}},
         )
     )
     db_session.flush()
@@ -106,7 +106,7 @@ def test_preview_matches_saved_dimension_config_including_stored_overrides(
         "organizations": [_organization(supplier)],
         "credibility": 80,
     }
-    draft = {"match_columns": ["entity"], "severity_scores": {"critical": 30}}
+    draft = {"match_columns": ["entity"], "impact_scores": {"critical": 20}}
 
     before = _counts(db_session)
     preview = _post_test(
@@ -117,11 +117,12 @@ def test_preview_matches_saved_dimension_config_including_stored_overrides(
 
     assert preview["dimension"]["key"] == "geopolitical"
     detail = _first_detail(preview)
-    assert detail["source_credibility"] == 40
-    assert detail["source_credibility"] != round(80 * 0.2)  # 负向对照
-    assert detail["severity"] == 30
+    assert detail["impact"] == 20  # 草稿覆盖 DB 行的 30
+    assert detail["impact_level"] == "critical"
+    assert detail["certainty"] == "entity_exact"
+    assert detail["certainty_ceiling"] == "P1"
     candidate = _first_candidate(preview)
-    assert candidate["score"] == 100
+    assert candidate["score"] == 20
     assert candidate["level"] == "P1"
 
     # 真正保存同一草稿（键级深合并保留 credibility_weight/p2_min）
@@ -141,7 +142,7 @@ def test_preview_global_draft_deep_merges_with_stored_global_row(
     请求不带 dimension_key：全局草稿同样生效（resolve_dimension 自动判定
     接管维度）。
     """
-    saved_global = client.put(GLOBAL_URL, json={"severity_scores": {"critical": 30}})
+    saved_global = client.put(GLOBAL_URL, json={"impact_scores": {"critical": 30}})
     assert saved_global.status_code == 200, saved_global.text
     supplier = _add_supplier(db_session, code="PREV-2", name="全局供应商")
 
@@ -149,7 +150,7 @@ def test_preview_global_draft_deep_merges_with_stored_global_row(
         "event_type": "compliance",
         "organizations": [_organization(supplier)],
     }
-    global_draft = {"severity_scores": {"high": 20}}
+    global_draft = {"impact_scores": {"high": 20}}
 
     before = _counts(db_session)
     preview_critical = _post_test(
@@ -160,8 +161,8 @@ def test_preview_global_draft_deep_merges_with_stored_global_row(
     )
     assert _counts(db_session) == before
 
-    assert _first_detail(preview_critical)["severity"] == 30
-    assert _first_detail(preview_high)["severity"] == 20
+    assert _first_detail(preview_critical)["impact"] == 30
+    assert _first_detail(preview_high)["impact"] == 20
 
     saved = client.put(GLOBAL_URL, json=global_draft)
     assert saved.status_code == 200, saved.text
@@ -187,11 +188,14 @@ def test_preview_country_only_draft_matches_saved_result(
         "credibility": 80,
         "dimension_key": "natural",
     }
-    draft = {"match_columns": ["country"], "severity_scores": {"critical": 30}}
+    draft = {"match_columns": ["country"], "impact_scores": {"critical": 30}}
 
     preview = _post_test(client, {**sample, "draft_config": draft})
     candidate = _first_candidate(preview)
-    assert candidate["score_detail"]["level_cap"] == "country_only_max_p4"
+    detail = candidate["score_detail"]
+    assert detail["certainty"] == "macro"
+    assert detail["certainty_ceiling"] == "P4"
+    assert detail["impact"] == 30
     assert candidate["level"] == "P4"
 
     saved = client.put(f"{DIMENSION_URL}/natural", json={"config": draft})
@@ -441,10 +445,10 @@ def test_preview_legacy_request_shape_unchanged(
     assert _first_candidate(payload)["supplier_name"] == supplier.legal_name
 
 
-def test_preview_lower_p1_threshold_upgrades_level(
+def test_preview_impact_score_override_keeps_band_level(
     client: TestClient, db_session: Session
 ) -> None:
-    """QA happy：草稿 p1_min=70 后，同一候选等级由 P2 变 P1（预览不写库）。"""
+    """v2：草稿只改 impact 代表分，不改变由档位决定的等级（预览不写库）。"""
     supplier = _add_supplier(db_session, code="PREV-8", name="阈值供应商", city="上海市")
     sample: dict[str, object] = {
         "event_type": "weather",
@@ -457,14 +461,16 @@ def test_preview_lower_p1_threshold_upgrades_level(
     before = _counts(db_session)
     baseline = _post_test(client, sample)
     baseline_candidate = _first_candidate(baseline)
-    assert baseline_candidate["score"] == 71
-    assert baseline_candidate["level"] == "P2"
+    assert baseline_candidate["score"] == 50
+    assert baseline_candidate["level"] == "P3"
 
-    preview = _post_test(client, {**sample, "draft_config": {"p1_min": 70}})
+    preview = _post_test(
+        client, {**sample, "draft_config": {"impact_scores": {"medium": 40}}}
+    )
     assert _counts(db_session) == before
     preview_candidate = _first_candidate(preview)
-    assert preview_candidate["score"] == 71
-    assert preview_candidate["level"] == "P1"
+    assert preview_candidate["score"] == 40
+    assert preview_candidate["level"] == "P3"
 
 
 # ── 手动 QA 转录：真实请求的原始 status+body 与落库计数（-s 运行） ────

@@ -3,6 +3,7 @@
 from sqlalchemy.orm import Session
 
 from app.ai.schemas import SignalAnalysisResult
+from app.risks.engine.impact import ImpactEvidence
 from app.risks.engine.matching import MatchCandidate
 from app.risks.engine.processing import (
     MATCHERS,
@@ -12,7 +13,11 @@ from app.risks.engine.processing import (
     resolve_dimension_reason,
 )
 from app.risks.engine.registry import RuntimeDimension, load_dimensions
-from app.risks.scoring import LlmSuggestion, compute_score, resolve_level
+from app.risks.scoring import (
+    IMPACT_LEVEL,
+    certainty_for_match_types,
+    resolve_level_v2,
+)
 
 
 def evaluate_event(
@@ -80,30 +85,36 @@ def evaluate_event_with_dimension(
     candidates: list[dict[str, object]] = []
     for candidate in (matches[key] for key in sorted(matches)):
         candidate_match_type = match_type(candidate.match_types)
-        product_relevant = any(
-            item.get("object_type") == "product" for item in candidate.evidence
+        # 沙箱没有原始信号上下文：直接用样例 severity 作为 impact 档位，
+        # 保证预览可重复、可解释；真实处理链仍由信源结构化事实定档。
+        band = (
+            result.suggested_severity
+            if result.suggested_severity in IMPACT_LEVEL
+            else "medium"
         )
-        score, score_detail = compute_score(
-            scoring,
-            result.suggested_severity,
-            candidate.association_score,
-            credibility,
-            has_published_at,
-            product_relevant,
+        impact = ImpactEvidence(
+            mechanism="沙箱模拟",
+            band=band,
+            score=scoring.impact_scores.get(band, 50),
+            factors=("sandbox",),
+            source="sandbox:severity",
         )
-        score_detail["dimension"] = dimension.key
-        level, score = resolve_level(
+        score_detail: dict[str, object] = {"dimension": dimension.key}
+        level, score = resolve_level_v2(
             scoring,
-            LlmSuggestion(
-                suggested_level=result.suggested_level,
-                confidence=result.confidence,
-                rationale=result.level_rationale,
-            ),
-            result.event_type,
-            candidate_match_type,
-            score,
-            score_detail,
+            impact_band=impact.band,
+            impact_score=impact.score,
+            impact_source=impact.source,
+            impact_mechanism=impact.mechanism,
+            impact_facts=list(impact.factors),
+            certainty=certainty_for_match_types(candidate.match_types),
+            match_type=candidate_match_type,
+            event_type=result.event_type,
             event_subtype=result.event_subtype,
+            detail=score_detail,
+            llm_severity=result.suggested_severity,
+            needs_review=impact.needs_review,
+            review_reason=impact.review_reason,
         )
         candidates.append(
             {

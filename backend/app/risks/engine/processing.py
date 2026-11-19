@@ -24,6 +24,7 @@ from app.risks.engine.event_identity import (
     persist_event_facts,
     refresh_result_fields,
 )
+from app.risks.engine.impact import impact_for
 from app.risks.engine.matching import (
     MATCH_ORDER,
     MatchCandidate,
@@ -43,11 +44,10 @@ from app.risks.engine.registry import RuntimeDimension, load_dimensions
 from app.risks.models import RiskEventSignal, SupplierEventMatch
 from app.risks.schemas import RiskProcessResult
 from app.risks.scoring import (
-    LlmSuggestion,
     ScoringSettings,
-    compute_score,
+    certainty_for_match_types,
     load_scoring_settings,
-    resolve_level,
+    resolve_level_v2,
 )
 from app.risks.validity import (
     InactiveRiskSignalError,
@@ -302,32 +302,41 @@ def process_event(
             )
         for candidate in (matches[key] for key in sorted(matches)):
             match = _upsert_match(session, event.id, candidate)
-            product_relevant = any(
-                item.get("object_type") == "product" for item in match.evidence
-            )
-            score, score_detail = compute_score(
-                scoring,
-                result.suggested_severity,
-                match.score,
-                source.credibility,
-                signal.published_at is not None,
-                product_relevant,
-            )
-            score_detail["dimension"] = dimension.key
-            # 唯一评分链：base → LLM 采纳（仅确认或提升）→ 上限 → 强制规则。
-            level, score = resolve_level(
-                scoring,
-                LlmSuggestion(
-                    suggested_level=result.suggested_level,
-                    confidence=result.confidence,
-                    rationale=result.level_rationale,
-                ),
-                event.event_type,
-                match.match_type,
-                score,
-                score_detail,
+            # v2 唯一评分链：确定性 impact → certainty 上限 → 强制规则。
+            # LLM 的 suggested_severity 只作为审计字段，不参与定档。
+            impact = impact_for(
+                dimension.key,
+                event_type=event.event_type,
                 event_subtype=result.event_subtype,
+                raw_data=signal.raw_data,
+                title=signal.title,
+                content=signal.content,
+                suggested_severity=result.suggested_severity,
             )
+            score_detail: dict[str, object] = {"dimension": dimension.key}
+            level, score = resolve_level_v2(
+                scoring,
+                impact_band=impact.band,
+                impact_score=impact.score,
+                impact_source=impact.source,
+                impact_mechanism=impact.mechanism,
+                impact_facts=list(impact.factors),
+                certainty=certainty_for_match_types(set(match.match_type.split("+"))),
+                match_type=match.match_type,
+                event_type=event.event_type,
+                event_subtype=result.event_subtype,
+                detail=score_detail,
+                llm_severity=result.suggested_severity,
+                needs_review=impact.needs_review,
+                review_reason=impact.review_reason,
+            )
+            if impact.needs_review:
+                analysis.needs_review = True
+                analysis.review_reason = "；".join(
+                    item
+                    for item in (analysis.review_reason, impact.review_reason)
+                    if item
+                )
             alert = upsert_alert(
                 session,
                 match,

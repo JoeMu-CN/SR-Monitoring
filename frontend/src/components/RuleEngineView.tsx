@@ -17,7 +17,6 @@ import {RuleEngineSampleSelector} from './RuleEngineSampleSelector';
 import {RuleEngineExplainers} from './RuleEngineExplainers';
 import {useRuleEngineData} from './useRuleEngineData';
 import {
-  ASSOCIATION_MAX,
   defaultSampleEvent,
   draftFromDimension,
   GLOBAL_DRAFT_NOT_LOADED_ERROR,
@@ -28,7 +27,6 @@ import {
   RuleEngineEventTypeConflict,
   RuleEngineMode,
   RuleEngineSampleEvent,
-  SEVERITY_MAX,
 } from './RuleEngineContext';
 import {RULE_ENGINE_EXPLAINERS} from './ruleEngineExplainerCopy';
 import {routePaths} from '../routes';
@@ -69,43 +67,6 @@ const SUMMARY_MATCH_COLUMN_LABELS: Record<string, string> = {
   industry: '行业/原材料',
   currency: '结算币种',
 };
-const SUMMARY_SEVERITY_LABELS: Record<string, string> = {critical: '严重', high: '高', medium: '中', low: '低'};
-const SUMMARY_SEVERITY_ORDER: ReadonlyArray<string> = ['critical', 'high', 'medium', 'low'];
-/**
- * 观察态只读摘要的「关联类型分值」6 组展示映射（口径对齐 `RuleEngineRuleMatrix.tsx` 的
- * `ASSOCIATION_GROUPS`：8 个关联键合并为 6 组，组内取最高分计入）。与 Matrix 一样在本文件
- * 本地定义、不做跨组件 import，避免摘要与矩阵表互相耦合；未知键不回退展示、绝不臆造数值。
- */
-const SUMMARY_ASSOCIATION_GROUPS: ReadonlyArray<{label: string; keys: ReadonlyArray<string>}> = [
-  {label: '注册号', keys: ['registry_no']},
-  {label: '法人全称 / 别名', keys: ['legal_name', 'alias']},
-  {label: '地点', keys: ['site_distance', 'site_text']},
-  {label: '产品', keys: ['product']},
-  {label: '行业', keys: ['industry']},
-  {label: '国家', keys: ['country']},
-];
-const SUMMARY_THRESHOLD_KEYS: ReadonlyArray<'p1' | 'p2' | 'p3'> = ['p1', 'p2', 'p3'];
-/** 阈值等级 chip 配色（P1 红 / P2 琥珀 / P3 蓝，与规则矩阵表的等级 chip 同款）。 */
-const SUMMARY_THRESHOLD_CHIP_CLASS: Record<'p1' | 'p2' | 'p3', string> = {
-  p1: 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300',
-  p2: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
-  p3: 'bg-blue-100 text-[#004782] dark:bg-blue-950/60 dark:text-blue-300',
-};
-
-/** 只读进度条宽度百分比：真实数值 / 上限 × 100，越界与非有限值收敛到 0–100。 */
-function summaryBarPercent(value: unknown, max: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || max <= 0) return 0;
-  return Math.max(0, Math.min(100, (value / max) * 100));
-}
-
-/** 关联分组取最高分：全组缺失时返回 null（渲染为「—」），不把缺失误显示成 0。 */
-function summaryGroupMax(scores: Record<string, number>, keys: ReadonlyArray<string>): number | null {
-  const values = keys
-    .map((key) => scores[key])
-    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
-  return values.length > 0 ? Math.max(...values) : null;
-}
-
 /**
  * 一级 Tab：维度视图（默认）/ 全局规则。
  * hash 只是同步镜像，不承载其它路由语义：`#dimension` 与 `#global`，其余一律回落维度视图。
@@ -962,109 +923,6 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                         </div>
                       </div>
 
-                      {/* 3. 严重程度分值：行式进度条（原型 scheme-b-two-tabs.html:666-674）。
-                          为什么观察态用 bar 而非数字宫格：严重程度是同一量纲（0–35）上的少数几档，
-                          bar 让「哪一档更重、差距多大」一眼可比，mono 数值右对齐后信息密度与原型对齐；
-                          数字宫格只能逐格读数字，横向比较成本高。条宽按真实值 / 35 计算，不写死。 */}
-                      <div data-testid="rule-engine-summary-severity" className="space-y-2">
-                        <h3 className="flex flex-wrap items-baseline gap-2 text-[13px] font-bold text-[#424751] dark:text-slate-300">
-                          严重程度分值
-                          <span className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
-                            继承全局默认 · 可调范围 0–{SEVERITY_MAX}
-                          </span>
-                        </h3>
-                        <div className="grid gap-1.5">
-                          {SUMMARY_SEVERITY_ORDER.map((key) => {
-                            const value = selectedDim.severityScores[key];
-                            return (
-                              <div
-                                key={key}
-                                className="grid grid-cols-[88px_minmax(0,1fr)_40px] items-center gap-2.5 sm:grid-cols-[100px_minmax(0,1fr)_40px]"
-                              >
-                                <span className="truncate text-[11.5px] font-bold text-slate-600 dark:text-slate-300">
-                                  {SUMMARY_SEVERITY_LABELS[key] ?? key}
-                                  <i className="ml-1 font-mono text-[10px] font-normal text-slate-400 dark:text-slate-500">{key}</i>
-                                </span>
-                                <span
-                                  aria-hidden="true"
-                                  className="h-1.5 overflow-hidden rounded-full border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800"
-                                >
-                                  <span
-                                    className="block h-full rounded-full bg-[#004782] dark:bg-blue-400"
-                                    style={{width: `${summaryBarPercent(value, SEVERITY_MAX)}%`}}
-                                  />
-                                </span>
-                                <span
-                                  data-testid={`rule-engine-summary-severity-${key}`}
-                                  className="text-right font-mono text-[12px] font-bold text-[#101d28] dark:text-white"
-                                >
-                                  {value ?? '—'}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* 4. 关联类型分值：6 组行式进度条，宽屏两列（原型 :675-685）。
-                          组内多键（法人全称/别名、地点距离/地点文本）取最高分，与评分引擎
-                          「命中多种关联时取最高分计入」的语义一致；条宽按真实值 / 30 计算。
-                          两列用「容器查询」而非视口断点：本卡在左栏 + 双卡并排下宽度远小于视口，
-                          容器 < 420px 时若强行两列，固定列（标签 + 数值）会把 bar 列压成 0 宽；
-                          容器 ≥ 420px（约 1920 视口起）再分两列，每列仍 ≥ 200px。 */}
-                      <div data-testid="rule-engine-summary-association" className="@container space-y-2">
-                        <h3 className="flex flex-wrap items-baseline gap-2 text-[13px] font-bold text-[#424751] dark:text-slate-300">
-                          关联类型分值
-                          <span className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
-                            继承全局默认 · 命中多种关联时取最高分计入
-                          </span>
-                        </h3>
-                        <div className="grid gap-1.5 @min-[420px]:grid-cols-2 @min-[420px]:gap-x-5">
-                          {SUMMARY_ASSOCIATION_GROUPS.map((group) => {
-                            const value = summaryGroupMax(selectedDim.associationScores, group.keys);
-                            return (
-                              <div
-                                key={group.label}
-                                className="grid grid-cols-[88px_minmax(0,1fr)_40px] items-center gap-2.5 sm:grid-cols-[100px_minmax(0,1fr)_40px]"
-                              >
-                                <span className="truncate text-[11.5px] font-bold text-slate-600 dark:text-slate-300">{group.label}</span>
-                                <span
-                                  aria-hidden="true"
-                                  className="h-1.5 overflow-hidden rounded-full border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800"
-                                >
-                                  <span
-                                    className="block h-full rounded-full bg-[#004782] dark:bg-blue-400"
-                                    style={{width: `${summaryBarPercent(value, ASSOCIATION_MAX)}%`}}
-                                  />
-                                </span>
-                                <span className="text-right font-mono text-[12px] font-bold text-[#101d28] dark:text-white">
-                                  {value ?? '—'}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* 5. 分级阈值：单行三档「总分 ≥ N」（原型 :686-693），低于 P3 线即 P4 */}
-                      <div data-testid="rule-engine-summary-thresholds" className="space-y-2">
-                        <h3 className="flex flex-wrap items-baseline gap-2 text-[13px] font-bold text-[#424751] dark:text-slate-300">
-                          分级阈值
-                          <span className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">低于 P3 线为 P4</span>
-                        </h3>
-                        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-                          {SUMMARY_THRESHOLD_KEYS.map((key) => (
-                            <span key={key} className="inline-flex items-center gap-1.5 text-[12px]">
-                              <span className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${SUMMARY_THRESHOLD_CHIP_CLASS[key]}`}>
-                                {key.toUpperCase()}
-                              </span>
-                              <span className="font-mono text-[12px] font-bold text-[#101d28] dark:text-white">
-                                总分 ≥ <span data-testid={`rule-engine-summary-threshold-${key}`}>{selectedDim.thresholds[key]}</span>
-                              </span>
-                            </span>
-                          ))}
-                        </div>
-                      </div>
                     </section>
                   </div>
                   {/* ② 证据（维度级）锚点：本维度自己的运行轨迹、引用信源与样例都属「证据」。

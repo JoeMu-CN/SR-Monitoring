@@ -217,8 +217,8 @@ class TestImpacForDispatch:
     def test_corporate_without_dimensions_falls_back(self) -> None:
         impact = impact_for(
             "corporate",
-            event_type="judicial",
-            event_subtype="judicial_case",
+            event_type="corporate",
+            event_subtype=None,
             raw_data=None,
             title="",
             content="",

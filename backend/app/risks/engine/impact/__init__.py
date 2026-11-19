@@ -12,6 +12,7 @@ from __future__ import annotations
 from app.risks.engine.impact.fallback import fallback_impact
 from app.risks.engine.impact.market import market_impact
 from app.risks.engine.impact.policy import policy_impact
+from app.risks.engine.impact.subtype import subtype_impact
 from app.risks.engine.impact.tyc import tyc_impact
 from app.risks.engine.impact.types import ImpactEvidence
 from app.risks.engine.impact.weather import weather_impact
@@ -31,7 +32,16 @@ def impact_for(
     if dimension_key == "corporate":
         if isinstance(raw_data, dict) and isinstance(raw_data.get("dimensions"), list):
             return tyc_impact(raw_data)
-        # 沙箱/无结构化上下文：走兜底，由调用方决定是否用样例 severity 模拟。
+        # 无天眼查维度时，制裁/出口管制/经营异常等细类本身有明确语义，
+        # 按细类与原文关键词定档；其余走兜底，沙箱可再用样例 severity 模拟。
+        if event_subtype in {
+            "sanctions",
+            "export_control",
+            "judicial_case",
+            "compliance_violation",
+            "corporate_distress",
+        }:
+            return subtype_impact(event_subtype, title, content)
         return fallback_impact(event_type=event_type, title=title, content=content)
     if dimension_key == "natural":
         return weather_impact(title, content)

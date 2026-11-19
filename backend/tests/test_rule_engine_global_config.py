@@ -8,17 +8,14 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 
 from fastapi.testclient import TestClient
-from pytest import MonkeyPatch
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.models import SecurityAuditEvent
 from app.risks.models import RuleDimensionConfig
-from app.risks.scoring import ForcedRule
 from app.suppliers.models import Supplier, SupplierProduct
 
 GLOBAL_KEY = "__global_scoring__"
@@ -152,19 +149,6 @@ def test_put_severity_critical_configured_and_synthesized(
         assert dim.scoring.severity_scores["critical"] == 30
 
 
-def test_partial_put_preserves_existing_forced_rules(
-    client: TestClient, db_session: Session
-) -> None:
-    """仅 PUT p1_min 时，已存的 forced_rules 不被清空（合并语义）。"""
-    defaults = client.get(URL).json()["defaults"]["forced_rules"]
-    _put(client, {"forced_rules": defaults, "p1_min": 88})
-    _put(client, {"p1_min": 90})
-
-    row = _global_row(db_session)
-    assert row is not None
-    assert _names(row.config["forced_rules"]) == _names(defaults)
-
-
 def test_global_put_deep_merges_score_dicts(client: TestClient, db_session: Session) -> None:
     """连续两次部分 PUT severity（critical 再 high）后两个键都保留。"""
     _put(client, {"severity_scores": {"critical": 30}})
@@ -209,14 +193,12 @@ def test_dimension_put_deep_merges_score_dicts(client: TestClient, db_session: S
 def test_partial_put_keeps_dimension_forced_rule_appends(
     client: TestClient, db_session: Session
 ) -> None:
-    """仅 PUT p1_min（不含 forced_rules 键）不触发整体替换，维度追加仍生效。"""
+    """v2：全局只写 p1_min 时，维度声明的例外规则仍生效。"""
     _put(client, {"p1_min": 90})
 
     rules = _dimension_rules(db_session)
-    assert {"sanctions_entity_hit", "sanctions_geopolitical_entity_hit"} <= set(
-        rules["geopolitical"]
-    )
-    assert {"sanctions_entity_hit", "sanctions_product_hit"} <= set(rules["economic"])
+    assert "sanctions_geopolitical_entity_hit" in rules["geopolitical"]
+    assert "sanctions_product_hit" in rules["economic"]
     assert "policy_industry_hit" in rules["policy"]
 
 
@@ -235,33 +217,6 @@ def test_put_dropping_forced_rules_requires_confirm(
     assert _global_row(db_session) is None
 
 
-def test_put_forced_rules_replaces_and_skips_dimension_appends(
-    client: TestClient, db_session: Session
-) -> None:
-    """全局行含 forced_rules 时整体替换：geopolitical 生效列表恰好等于该列表。"""
-    body = _put(client, {"forced_rules": [_rule("only_entity_hit")]}, confirm=True)
-    assert _names(body["effective"]["forced_rules"]) == ["only_entity_hit"]
-
-    rules = _dimension_rules(db_session)
-    assert rules["geopolitical"] == ["only_entity_hit"]
-    assert rules["economic"] == ["only_entity_hit"]
-    assert rules["natural"] == ["only_entity_hit"]
-
-
-def test_put_empty_forced_rules_requires_confirm_then_clears_all(
-    client: TestClient, db_session: Session
-) -> None:
-    """空列表语义：无确认 422 且配置不变；带确认则全部维度强制规则清空。"""
-    response = client.put(URL, json={"forced_rules": []})
-    assert response.status_code == 422
-    assert _global_row(db_session) is None
-
-    body = _put(client, {"forced_rules": []}, confirm=True)
-    assert body["effective"]["forced_rules"] == []
-    rules = _dimension_rules(db_session)
-    assert all(names == [] for names in rules.values())
-
-
 def test_put_custom_rule_without_entity_hit_requires_confirm(
     client: TestClient, db_session: Session
 ) -> None:
@@ -269,93 +224,6 @@ def test_put_custom_rule_without_entity_hit_requires_confirm(
     response = client.put(URL, json={"forced_rules": [_rule("only_x")]})
     assert response.status_code == 422
     assert _global_row(db_session) is None
-
-
-def test_delete_restores_code_defaults(client: TestClient, db_session: Session) -> None:
-    """DELETE 后回退代码默认：source=default，geopolitical 恢复两条强制规则。"""
-    _put(client, {"forced_rules": [_rule("only_entity_hit")]}, confirm=True)
-
-    body = _delete(client, confirm=True)
-    assert body["source"] == "default"
-    assert _global_row(db_session) is None
-
-    rules = _dimension_rules(db_session)
-    assert "sanctions_entity_hit" in rules["geopolitical"]
-    assert "sanctions_geopolitical_entity_hit" in rules["geopolitical"]
-
-
-def test_delete_removing_custom_rule_requires_confirm(
-    client: TestClient, db_session: Session
-) -> None:
-    """DELETE 会移除当前生效规则时，无确认 422 且行不变；带确认才删除。"""
-    _put(client, {"forced_rules": [_rule("only_x")]}, confirm=True)
-
-    response = client.delete(URL)
-    assert response.status_code == 422
-    assert _global_row(db_session) is not None
-
-    body = _delete(client, confirm=True)
-    assert body["source"] == "default"
-    assert _global_row(db_session) is None
-
-
-def test_delete_after_subset_write_needs_no_confirm(
-    client: TestClient, db_session: Session
-) -> None:
-    """先写入默认集合子集，再 DELETE：差集为空 → 无需确认即可删除并回退默认。"""
-    defaults = client.get(URL).json()["defaults"]["forced_rules"]
-    subset = [rule for rule in defaults if rule["name"] == "sanctions_entity_hit"]
-    _put(client, {"forced_rules": subset}, confirm=True)
-
-    body = _delete(client)
-    assert body["source"] == "default"
-    assert _global_row(db_session) is None
-
-
-def test_dimension_put_removing_forced_rules_requires_confirm(
-    client: TestClient, db_session: Session
-) -> None:
-    """维度 PUT 的 forced_rules 旁路同样受确认门保护。"""
-    response = client.put(
-        f"{DIMENSION_URL}/natural",
-        json={"config": {"forced_rules": []}},
-    )
-    assert response.status_code == 422
-    row = db_session.scalar(
-        select(RuleDimensionConfig).where(RuleDimensionConfig.key == "natural")
-    )
-    assert row is None
-
-    confirmed = client.put(
-        f"{DIMENSION_URL}/natural",
-        json={"config": {"forced_rules": []}},
-        params={"confirm_disable_forced_rules": "true"},
-    )
-    assert confirmed.status_code == 200
-    row = db_session.scalar(
-        select(RuleDimensionConfig).where(RuleDimensionConfig.key == "natural")
-    )
-    assert row is not None
-    assert row.config == {"forced_rules": []}
-
-
-def test_confirm_flag_never_stored_in_config(client: TestClient, db_session: Session) -> None:
-    """确认标志仅查询参数：不得进入 row.config；放进请求体则 extra=forbid 拒绝。"""
-    _put(client, {"forced_rules": []}, confirm=True)
-    row = _global_row(db_session)
-    assert row is not None
-    assert "confirm_disable_forced_rules" not in row.config
-
-    rejected = client.put(
-        URL,
-        json={"confirm_disable_forced_rules": True, "p1_min": 90},
-    )
-    assert rejected.status_code == 422
-    db_session.refresh(row)
-    assert "p1_min" not in row.config
-
-
-# ── 校验边界 ─────────────────────────────────────────────────────────
 
 
 def test_put_invalid_threshold_order_rejected(client: TestClient, db_session: Session) -> None:
@@ -420,27 +288,6 @@ def test_put_rejects_forced_rule_names_duplicated_after_strip(
     )
     assert response.status_code == 422, response.text
     assert _global_row(db_session) is None
-
-
-def test_put_forced_rules_round_trip_verbatim(
-    client: TestClient, db_session: Session
-) -> None:
-    """校验仅用 strip 形式判空/去重，不改写存储值：合法名称/原因逐字落库与回读。"""
-    rules = [_rule("plain_rule"), _rule(" padded_rule ", reason=" 原因含首尾空白 ")]
-    _put(client, {"forced_rules": rules}, confirm=True)
-
-    row = _global_row(db_session)
-    assert row is not None
-    stored = row.config["forced_rules"]
-    assert isinstance(stored, list)
-    assert [item["name"] for item in stored] == ["plain_rule", " padded_rule "]
-    assert stored[1]["reason"] == " 原因含首尾空白 "
-
-    body = client.get(URL).json()
-    assert _names(body["effective"]["forced_rules"]) == ["plain_rule", " padded_rule "]
-
-
-# ── 审计 ─────────────────────────────────────────────────────────────
 
 
 def test_global_put_writes_audit_with_actor(client: TestClient, db_session: Session) -> None:
@@ -515,19 +362,25 @@ def test_global_association_merge_and_shadowed_by(
 
 
 def test_get_default_forced_rules_excludes_policy_rule(client: TestClient) -> None:
-    """GET 默认含三条强制规则、不含 policy_industry_hit；被排除规则有披露。"""
+    """v2：默认强制规则只含维度例外；已删除的全局规则与 policy 规则不出现。"""
     body = client.get(URL).json()
     names = _names(body["defaults"]["forced_rules"])
     assert names == [
-        "sanctions_entity_hit",
         "sanctions_geopolitical_entity_hit",
         "sanctions_product_hit",
     ]
+    assert "sanctions_entity_hit" not in names
     assert body["source"] == "default"
 
     dropped = body["dropped_dimension_rules"]
     assert [rule["name"] for rule in dropped] == ["policy_industry_hit"]
     assert dropped[0]["dimension"] == "policy"
+
+
+def test_global_put_rejects_forced_rules(client: TestClient) -> None:
+    """v2：全局层不再接受强制规则，携带该键直接 422。"""
+    response = client.put(URL, json={"forced_rules": []})
+    assert response.status_code == 422
 
 
 def test_get_only_returns_global_layer(client: TestClient) -> None:
@@ -567,125 +420,6 @@ def test_disabled_global_row_falls_back_to_defaults(
 # ── 默认列表原样落库的行为等价（含 /test 前后一致） ──────────────────
 
 
-def test_put_default_forced_rules_behavior_equivalent(
-    client: TestClient, db_session: Session
-) -> None:
-    """对默认强制规则做原样 PUT：按行为等价断言各维度可见规则集合不变。"""
-    defaults = client.get(URL).json()["defaults"]["forced_rules"]
-
-    from app.risks.engine.registry import load_dimensions
-
-    before: dict[str, tuple[tuple[ForcedRule, ...], set[str]]] = {}
-    for dim in load_dimensions(db_session):
-        before[dim.key] = (dim.scoring.forced_rules, set(dim.config.event_types))
-    _put(client, {"forced_rules": defaults})
-    after: dict[str, tuple[ForcedRule, ...]] = {}
-    for dim in load_dimensions(db_session):
-        after[dim.key] = dim.scoring.forced_rules
-
-    def visible(rules: tuple[ForcedRule, ...], event_types: set[str]) -> set[str]:
-        """只保留 event_types 与该维度有交集的规则（policy 无交集 → 空集）。"""
-        return {rule.name for rule in rules if set(rule.event_types) & event_types}
-
-    for key in ("natural", "geopolitical", "economic", "industry", "corporate"):
-        before_rules, before_types = before[key]
-        assert visible(before_rules, before_types) == visible(after[key], before_types), key
-    # policy 例外：policy_industry_hit 因维度未声明事件类型被排除
-    assert "policy_industry_hit" in {rule.name for rule in before["policy"][0]}
-    assert "policy_industry_hit" not in {rule.name for rule in after["policy"]}
-
-
-def test_sandbox_results_unchanged_after_default_forced_rules_put(
-    client: TestClient, db_session: Session
-) -> None:
-    """5 个有事件类型的维度：原样 PUT 默认前后 /test 的 level/score/forced_rule 一致。"""
-    supplier = _add_supplier(
-        db_session,
-        code="GLOBAL-QA-1",
-        name="全局QA供应商",
-        registry_no="REG-GLOBAL-QA-1",
-    )
-    organization = {
-        "name": supplier.legal_name,
-        "aliases": [],
-        "registry_no": supplier.registry_no,
-    }
-    samples: dict[str, dict[str, object]] = {
-        "natural": {
-            "event_type": "weather",
-            "event_subtype": "weather_alert",
-            "severity": "high",
-            "organizations": [organization],
-        },
-        "geopolitical": {
-            "event_type": "geopolitical",
-            "event_subtype": "sanctions",
-            "organizations": [organization],
-        },
-        "economic": {
-            "event_type": "trade_policy",
-            "event_subtype": "export_control",
-            "affected_products": ["高端芯片"],
-        },
-        "industry": {
-            "event_type": "logistics",
-            "event_subtype": "transport_disruption",
-            "affected_industries": ["稀土永磁材料"],
-        },
-        "corporate": {
-            "event_type": "compliance",
-            "event_subtype": "compliance_violation",
-            "organizations": [organization],
-        },
-    }
-
-    before: dict[str, dict[str, object]] = {}
-    for key, sample in samples.items():
-        response = client.post("/api/v1/rule-engine/test", json=sample)
-        assert response.status_code == 200, response.text
-        before[key] = response.json()
-        assert before[key]["dimension"]["key"] == key, key
-        assert before[key]["candidates"], key
-
-    defaults = client.get(URL).json()["defaults"]["forced_rules"]
-    _put(client, {"forced_rules": defaults})
-
-    for key, sample in samples.items():
-        response = client.post("/api/v1/rule-engine/test", json=sample)
-        assert response.status_code == 200, response.text
-        after = response.json()
-        assert before[key]["dimension"] == after["dimension"], key
-        assert _test_signature(before[key]) == _test_signature(after), key
-
-
-# ── RISK_SCORING_CONFIG 一致性 ───────────────────────────────────────
-
-
-def test_risk_scoring_config_env_consistent_get_delete_restore(
-    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
-) -> None:
-    """环境变量自定义 forced_rules 时，GET 默认、DELETE 与恢复默认三者一致。"""
-    custom = _rule("env_custom_hit")
-    monkeypatch.setenv("RISK_SCORING_CONFIG", json.dumps({"forced_rules": [custom]}))
-    expected = ["env_custom_hit", "sanctions_geopolitical_entity_hit", "sanctions_product_hit"]
-
-    defaults = client.get(URL).json()["defaults"]["forced_rules"]
-    assert _names(defaults) == expected
-
-    _put(client, {"forced_rules": defaults})
-    assert _names(client.get(URL).json()["effective"]["forced_rules"]) == expected
-
-    deleted = _delete(client)
-    assert deleted["source"] == "default"
-    assert _names(deleted["defaults"]["forced_rules"]) == expected
-
-    _put(client, {"forced_rules": defaults})
-    assert _names(client.get(URL).json()["effective"]["forced_rules"]) == expected
-
-
-# ── 权限与 CSRF ──────────────────────────────────────────────────────
-
-
 def test_global_config_permissions(
     client: TestClient,
     db_session: Session,
@@ -705,39 +439,6 @@ def test_global_config_permissions(
 
 
 # ── 修复轮次：停用行确认门、阈值基线、列表替换、遮蔽口径与名单去重 ──
-
-
-def test_disabled_row_reenabled_by_plain_put_requires_confirm(
-    client: TestClient, db_session: Session
-) -> None:
-    """缺陷回归：停用行存 forced_rules=[] 时，仅 PUT p1_min 也会清空默认强制规则。
-
-    修复后语义：PUT 总会启用行，确认门必须按"操作起始状态 vs 结果状态"的强制
-    规则差集判断；无确认 422 且行保持停用未变，带确认才落库且 [] 被原样保留。
-    """
-    _add_disabled_global_row(db_session, {"forced_rules": []})
-
-    response = client.put(URL, json={"p1_min": 90})
-    assert response.status_code == 422, response.text
-    detail = response.json()["detail"]
-    assert set(detail["removed"]) == {
-        "sanctions_entity_hit",
-        "sanctions_geopolitical_entity_hit",
-        "sanctions_product_hit",
-    }
-    db_session.expire_all()
-    row = _global_row(db_session)
-    assert row is not None
-    assert row.enabled is False
-    assert row.config == {"forced_rules": []}
-
-    body = _put(client, {"p1_min": 90}, confirm=True)
-    db_session.expire_all()
-    row = _global_row(db_session)
-    assert row is not None
-    assert row.enabled is True
-    assert row.config == {"forced_rules": [], "p1_min": 90}
-    assert body["effective"]["forced_rules"] == []
 
 
 def test_disabled_row_legacy_invalid_thresholds_rejected_on_enable(
@@ -834,28 +535,3 @@ def test_forced_rules_shadowed_by_only_declared_dimensions(
     assert body["forced_rules_shadowed_by"] == ["natural"]
 
 
-def test_global_forced_rule_defaults_dedupe_name_collision(
-    client: TestClient, monkeypatch: MonkeyPatch
-) -> None:
-    """代码/环境默认与维度 forced_rules_add 同名时按名称去重，代码默认胜出。"""
-    env_rule = _rule("sanctions_product_hit", description="环境变量覆盖版")
-    monkeypatch.setenv("RISK_SCORING_CONFIG", json.dumps({"forced_rules": [env_rule]}))
-
-    from app.risks.engine.registry import global_forced_rule_defaults
-
-    defaults = global_forced_rule_defaults()
-    assert [rule.name for rule in defaults.rules] == [
-        "sanctions_product_hit",
-        "sanctions_geopolitical_entity_hit",
-    ]
-    assert defaults.rules[0].description == "环境变量覆盖版"
-    assert [entry["name"] for entry in defaults.dropped] == ["policy_industry_hit"]
-
-    # 去重后的默认列表可直接原样 PUT 回存（PUT 拒绝重复名称）。
-    body = _put(
-        client, {"forced_rules": client.get(URL).json()["defaults"]["forced_rules"]}
-    )
-    assert _names(body["effective"]["forced_rules"]) == [
-        "sanctions_product_hit",
-        "sanctions_geopolitical_entity_hit",
-    ]

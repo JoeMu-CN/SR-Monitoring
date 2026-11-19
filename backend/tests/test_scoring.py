@@ -39,8 +39,7 @@ class TestLoadScoringSettings:
         assert settings.p2_min == 65
         assert settings.p3_min == 40
         assert settings.alert_expiry_days == 90
-        assert len(settings.forced_rules) == 1
-        assert settings.forced_rules[0].name == "sanctions_entity_hit"
+        assert settings.forced_rules == ()
 
     def test_valid_json_override(self, monkeypatch: MonkeyPatch) -> None:
         config = {"p1_min": 90, "alert_expiry_days": 60, "rule_version": "custom-v2"}
@@ -192,8 +191,16 @@ class TestApplyLevelCap:
 
 
 class TestApplyForcedRules:
-    def test_sanctions_entity_hit_forces_p1(self) -> None:
-        settings = ScoringSettings()
+    def test_explicit_rule_forces_p1(self) -> None:
+        rule = ForcedRule(
+            name="explicit_sanctions",
+            description="测试：主体命中制裁",
+            event_types=("compliance",),
+            match_types=("legal_name",),
+            forced_level="P1",
+            reason="测试",
+        )
+        settings = ScoringSettings(forced_rules=(rule,))
         detail: dict[str, object] = {}
         level, score = apply_forced_rules(
             settings,
@@ -208,7 +215,7 @@ class TestApplyForcedRules:
         assert score == 100
         forced = detail["forced_rule"]
         assert isinstance(forced, dict)
-        assert forced["name"] == "sanctions_entity_hit"
+        assert forced["name"] == "explicit_sanctions"
         assert forced["original_level"] == "P3"
         assert forced["original_score"] == 55
 
@@ -295,12 +302,6 @@ class TestApplyForcedRules:
 
         assert (level, score) == ("P3", 55)
         assert "forced_rule" not in detail
-
-    def test_default_entity_hit_rule_is_limited_to_sanctions_subtype(self) -> None:
-        """默认制裁主体规则只认明确 sanctions 子类型（配置层锁定，机器消费该元组）。"""
-        rule = ScoringSettings().forced_rules[0]
-        assert rule.name == "sanctions_entity_hit"
-        assert rule.event_subtypes == ("sanctions",)
 
     def test_no_forced_rules(self) -> None:
         settings = ScoringSettings(forced_rules=())
@@ -493,7 +494,7 @@ def test_alert_has_expires_at(
     assert alert.expires_at > datetime(2026, 8, 12, tzinfo=UTC)
 
 
-def test_forced_rule_sanctions_compliance_entity_hit(
+def test_sanctions_compliance_entity_hit_is_p1(
     client: TestClient,
     db_session: Session,
     monkeypatch: MonkeyPatch,
@@ -523,10 +524,10 @@ def test_forced_rule_sanctions_compliance_entity_hit(
     alert = db_session.scalar(select(RiskAlert))
     assert alert is not None
     assert alert.level == "P1"
-    assert alert.score == 100
-    forced = alert.score_detail.get("forced_rule")
-    assert forced is not None
-    assert forced["name"] == "sanctions_entity_hit"  # type: ignore[index]
+    assert alert.score == 90
+    assert alert.score_detail["impact_level"] == "critical"
+    assert alert.score_detail["certainty"] == "entity_exact"
+    assert alert.score_detail.get("forced_rule") is None
 
 
 def test_forced_rule_does_not_trigger_for_weather(

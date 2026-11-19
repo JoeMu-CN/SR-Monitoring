@@ -666,7 +666,8 @@ def test_sandbox_test_api(client: TestClient, db_session: Session) -> None:
         json={
             "event_type": "compliance",
             "event_subtype": "sanctions",
-            "severity": "high",
+            # v2：沙箱用样例 severity 模拟 impact 档位；制裁要 P1 需 critical。
+            "severity": "critical",
             "organizations": [{"name": "沙盘供应商", "aliases": [], "registry_no": "REG-D1"}],
             "locations": [{"name": "上海市", "country_code": "CN", "city": "上海市"}],
             "affected_products": [],

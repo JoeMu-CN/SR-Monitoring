@@ -108,11 +108,12 @@ class DimensionConfigPatch(_ForcedRuleNamesValidated):
         return value
 
 
-class GlobalScoringPatch(_ForcedRuleNamesValidated):
-    """全局评分与强制规则覆盖（PUT 为合并语义，只更新传入字段）。
+class GlobalScoringPatch(BaseModel):
+    """全局评分覆盖（PUT 为合并语义，只更新传入字段）。
 
-    confirm_disable_forced_rules 是仅查询参数，不在本模型内；extra=forbid
-    确保它不能混进请求体，也绝不会被写入配置行。
+    v2 起全局层不再接受强制规则：本模型没有 forced_rules 字段，
+    extra=forbid 会让携带该键的请求直接 422。例外规则由维度
+    forced_rules_add 声明。
     """
 
     model_config = ConfigDict(extra="forbid")

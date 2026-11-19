@@ -177,7 +177,10 @@ def load_global_scoring_config(session: Session) -> dict[str, object] | None:
     )
     if row is None or not row.enabled:
         return None
-    return dict(row.config or {})
+    config = dict(row.config or {})
+    # v2：全局层不再接受强制规则；旧行遗留键读时忽略，不删数据。
+    config.pop("forced_rules", None)
+    return config
 
 
 @dataclass(frozen=True)
@@ -224,15 +227,11 @@ def global_forced_rule_defaults() -> GlobalForcedRuleDefaults:
 def effective_global_forced_rules(
     global_config: dict[str, object] | None,
 ) -> tuple[ForcedRule, ...]:
-    """全局层当前生效的强制规则（不含维度 DB 行第五层覆盖）。
+    """全局层当前生效的强制规则（v2：只含维度声明的例外）。
 
-    global_config 来自 load_global_scoring_config；含 forced_rules 键时以它为
-    整体替换结果，否则回退 global_forced_rule_defaults（含维度追加默认）。
+    全局层不再接受 forced_rules；参数保留以兼容既有调用方，值被忽略。
     """
-    if global_config is not None and "forced_rules" in global_config:
-        return _apply_scoring_overrides(
-            load_scoring_settings(), global_config
-        ).forced_rules
+    del global_config
     return global_forced_rule_defaults().rules
 
 
@@ -247,13 +246,10 @@ def build_scoring(
     全局行不含该键时保持现行行为（维度追加照常生效）。
     """
     scoring = load_scoring_settings()
-    global_replaces_forced_rules = (
-        global_overrides is not None and "forced_rules" in global_overrides
-    )
     if global_overrides:
         scoring = _apply_scoring_overrides(scoring, global_overrides)
     scoring = _apply_scoring_overrides(scoring, dim.scoring_overrides)
-    if dim.forced_rules_add and not global_replaces_forced_rules:
+    if dim.forced_rules_add:
         scoring = dataclasses.replace(
             scoring, forced_rules=(*scoring.forced_rules, *dim.forced_rules_add)
         )
@@ -352,7 +348,9 @@ def _global_overrides_from_rows(
     row = rows.get(GLOBAL_SCORING_CONFIG_KEY)
     if row is None or not row.enabled:
         return None
-    return dict(row.config or {})
+    config = dict(row.config or {})
+    config.pop("forced_rules", None)
+    return config
 
 
 def load_dimensions(session: Session) -> list[RuntimeDimension]:

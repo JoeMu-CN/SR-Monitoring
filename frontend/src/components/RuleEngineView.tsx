@@ -11,7 +11,7 @@ import {RuleEngineMatchColumns} from './RuleEngineMatchColumns';
 import {RuleEngineEventTypes} from './RuleEngineEventTypes';
 import {RuleEngineForcedRules, readForcedRules} from './RuleEngineForcedRules';
 import {RuleEngineScoringEditor, validateDimensionDraft} from './RuleEngineScoringEditor';
-import {RuleEnginePipeline} from './RuleEnginePipeline';
+import {RuleEnginePipelineV2} from './RuleEnginePipelineV2';
 import {RuleEngineRuleMatrix} from './RuleEngineRuleMatrix';
 import {RuleEngineSampleSelector} from './RuleEngineSampleSelector';
 import {RuleEngineExplainers} from './RuleEngineExplainers';
@@ -559,7 +559,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
           />
         </div>
         <div data-testid="rule-engine-evidence-timeline" className="min-w-0">
-          <RuleEnginePipeline
+          <RuleEnginePipelineV2
             dimension={selectedDim}
             trace={data.trace}
             traceError={data.traceError}

@@ -150,17 +150,17 @@ const CAP_EXPLANATIONS: Record<string, {title: string; detail: string}> = {
 
 /* ---------- 防御式解析：脏数据只降级、不抛错 ---------- */
 
-function asArray<T>(value: unknown): T[] {
+export function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
-function asText(value: unknown, fallback = ''): string {
+export function asText(value: unknown, fallback = ''): string {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   return fallback;
 }
 
-function asNumber(value: unknown, fallback = 0): number {
+export function asNumber(value: unknown, fallback = 0): number {
   const parsed = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
@@ -169,7 +169,7 @@ function asNumber(value: unknown, fallback = 0): number {
  * 缺失数值探测：只有 API 明确返回有限数字才算"有值"，否则为 null。
  * 用于把"真实 0"与"字段缺失"区分开——缺失渲染 —，不伪造 0。
  */
-function asOptionalNumber(value: unknown): number | null {
+export function asOptionalNumber(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
   const parsed = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : null;
@@ -258,7 +258,7 @@ function readLlmSuggestion(detail: Record<string, unknown>): LlmSuggestionView {
   };
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
+export function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
@@ -268,7 +268,7 @@ function clampPercent(value: number): number {
   return Math.min(Math.max(value, 0), 100);
 }
 
-function formatMoment(value: unknown): string {
+export function formatMoment(value: unknown): string {
   const text = asText(value);
   if (!text) return '时间未披露';
   const date = new Date(text);
@@ -277,7 +277,7 @@ function formatMoment(value: unknown): string {
 }
 
 /** 减少动效时返回空 props：motion 组件完全静止，也不会留下任何 transform 内联样式。 */
-function entranceMotion(reduceMotion: boolean, delay = 0): MotionProps {
+export function entranceMotion(reduceMotion: boolean, delay = 0): MotionProps {
   return reduceMotion
     ? {}
     : {
@@ -305,7 +305,7 @@ interface StageShellProps {
   children: React.ReactNode;
 }
 
-const StageShell: React.FC<StageShellProps> = ({stageId, label, icon: Icon, reduceMotion, delay, isLast, children}) => (
+export const StageShell: React.FC<StageShellProps> = ({stageId, label, icon: Icon, reduceMotion, delay, isLast, children}) => (
   <li
     data-stage={stageId}
     data-testid={`rule-engine-pipeline-stage-${stageId}`}

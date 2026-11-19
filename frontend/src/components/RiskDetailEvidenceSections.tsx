@@ -1,6 +1,7 @@
 import {Building2, CalendarDays, FileText, MapPin, ShieldCheck, Signal, Target} from 'lucide-react';
 import {formatProcessingState, formatValidityState, type EventDetailRead, type EventLocationEvidence, type RiskAlertRead, type ValidityReasonRead} from '../api';
 import {ValidityStateBadge} from './ValidityStateBadge';
+import {CERTAINTY_LABELS} from './ImpactCertaintyMatrix';
 
 interface RiskDetailEvidenceSectionsProps {
   readonly alert: RiskAlertRead;
@@ -174,12 +175,20 @@ const SCORE_DETAIL_LABELS: Record<string, string> = {
   level_cap: '等级封顶原因',
   deterministic_level: '确定性基线等级',
   llm_level: 'LLM 建议等级',
-  // 评分构成
+  // 评分构成（v1，历史记录兼容）
   severity: '事件严重程度',
   association: '关联强度',
   source_credibility: '来源可信度',
   timeliness: '时效性',
   product_relevance: '产品相关性',
+  // 双轴定档（v2）
+  impact: '影响强度',
+  impact_level: '影响档位',
+  certainty: '关联确定性',
+  certainty_ceiling: '确定性上限',
+  impact_mechanism: '影响机制',
+  impact_facts: '影响因子',
+  engine: '评分引擎',
   // LLM 建议采纳
   llm_adopted: '是否采纳 LLM 建议',
   llm_confidence: 'LLM 置信度',
@@ -204,10 +213,12 @@ const LEVEL_DETAIL_KEYS: readonly string[] = ['deterministic_level', 'llm_level'
 /** 分组即展示顺序：数组顺序 = 组顺序，keys 顺序 = 组内展示顺序；`levelRow` 走固定四列单行。 */
 const SCORE_DETAIL_GROUPS: ReadonlyArray<{title: string; keys: readonly string[]; levelRow?: boolean}> = [
   {title: '等级判定', keys: [...LEVEL_DETAIL_KEYS, 'level_cap'], levelRow: true},
+  {title: '双轴定档', keys: ['impact', 'impact_level', 'certainty', 'certainty_ceiling', 'impact_mechanism', 'impact_facts']},
+  // v1 五项仅历史记录存在；v2 记录走上方双轴组。
   {title: '评分构成', keys: ['severity', 'association', 'source_credibility', 'timeliness', 'product_relevance']},
   {title: 'LLM 建议采纳', keys: ['llm_adopted', 'llm_confidence', 'llm_theta', 'llm_rationale']},
   {title: '强制规则', keys: ['forced_rule']},
-  {title: '规则与维度', keys: ['dimension', 'rule_version']},
+  {title: '规则与维度', keys: ['dimension', 'rule_version', 'engine']},
 ];
 
 /**
@@ -232,6 +243,13 @@ const DIMENSION_LABELS: Record<string, string> = {
 const LEVEL_CAP_LABELS: Record<string, string> = {
   country_only_max_p4: '仅命中国家，最高 P4',
   weak_association_max_p2: '弱关联，最高 P2',
+};
+
+const IMPACT_LEVEL_LABELS: Record<string, string> = {
+  critical: '严重',
+  high: '高',
+  medium: '中',
+  low: '低',
 };
 
 interface ScoreDetailGroup {
@@ -261,10 +279,19 @@ function groupScoreDetail(detail: Record<string, unknown>): ScoreDetailGroup[] {
 /** 评分明细标量值的中文/可读化处理。 */
 function formatScoreDetailValue(key: string, value: unknown): string {
   if (value === null || value === undefined || value === '') return '—';
+  if (Array.isArray(value)) {
+    const items = value
+      .map((item) => formatScoreDetailValue(key, item))
+      .filter((item) => item !== '—');
+    return items.length > 0 ? items.join('、') : '—';
+  }
   if (typeof value === 'boolean') return value ? '是' : '否';
   if (typeof value === 'string') {
     if (key === 'dimension') return DIMENSION_LABELS[value] ?? value;
     if (key === 'level_cap') return LEVEL_CAP_LABELS[value] ?? value;
+    if (key === 'certainty') return CERTAINTY_LABELS[value as keyof typeof CERTAINTY_LABELS] ?? value;
+    if (key === 'impact_level') return IMPACT_LEVEL_LABELS[value] ?? value;
+    if (key === 'engine') return value === 'v2' ? 'v2 双轴' : value;
     return value;
   }
   return String(value);

@@ -520,34 +520,37 @@ describe('方案 B 布局与位置契约（#1/#16/#17/#18/#19/#33）', () => {
     expect(panel).toContainElement(naturalChip);
   });
 
-  it('样例选择器位于证据卡内而非矩阵卡或外层壳（#17）', () => {
+  it('样例选择器位于观察态摘要行，不在矩阵卡或规则矩阵内（#17）', () => {
     renderViewer([dimension()]);
 
     const selector = screen.getByTestId('rule-engine-sample-selector');
-    expect(screen.getByTestId('rule-engine-tabpanel-dimension')).toContainElement(selector);
-    expect(selector.closest('[data-testid="rule-engine-scope-evidence"]')).not.toBeNull();
+    expect(screen.getByTestId('rule-engine-observation')).toContainElement(selector);
     expect(selector.closest('[data-testid="rule-engine-rule-matrix"]')).toBeNull();
-    expect(within(screen.getByTestId('rule-engine-rule-matrix')).queryByTestId('rule-engine-sample-selector')).toBeNull();
   });
 
-  it('观察态与配置态证据块顺序一致：信源 → 样例 → 运行轨迹（#19）且三者垂直堆叠', () => {
-    const expected = ['rule-engine-evidence-sources', 'rule-engine-evidence-sample', 'rule-engine-evidence-timeline'];
-
+  it('观察态证据区折叠为信源 → 轨迹；配置态证据卡保持信源 → 样例 → 轨迹', () => {
     renderViewer([geopoliticalDimension()]);
-    expect(evidenceOrder()).toEqual(expected);
-    // 三块统一单列垂直堆叠：任何视口宽度下都不再回落为两列网格
+    const observed = within(screen.getByTestId('rule-engine-observation'))
+      .getAllByTestId(/^rule-engine-evidence-/)
+      .map((node) => node.getAttribute('data-testid'));
+    expect(observed).toEqual([
+      'rule-engine-evidence-sources',
+      'rule-engine-evidence-timeline',
+    ]);
     const stack = screen.getByTestId('rule-engine-evidence-sources').parentElement as HTMLElement;
     expect(stack.className).not.toContain('xl:grid-cols-');
-    expect(stack).toContainElement(screen.getByTestId('rule-engine-evidence-sample'));
     expect(stack).toContainElement(screen.getByTestId('rule-engine-evidence-timeline'));
 
     cleanup();
     renderAdminConfig([geopoliticalDimension()]);
     expect(screen.getByTestId('rule-engine-config')).toBeInTheDocument();
-    expect(evidenceOrder()).toEqual(expected);
+    expect(evidenceOrder()).toEqual([
+      'rule-engine-evidence-sources',
+      'rule-engine-evidence-sample',
+      'rule-engine-evidence-timeline',
+    ]);
     const configStack = screen.getByTestId('rule-engine-evidence-sources').parentElement as HTMLElement;
     expect(configStack.className).not.toContain('xl:grid-cols-');
-    expect(configStack).toContainElement(screen.getByTestId('rule-engine-evidence-sample'));
     expect(configStack).toContainElement(screen.getByTestId('rule-engine-evidence-timeline'));
   });
 

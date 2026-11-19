@@ -6,6 +6,8 @@ import {SignalFilterSection} from './SignalFilterSection';
 import {ImpactCertaintyMatrix} from './ImpactCertaintyMatrix';
 import {ImpactMatrixDetail} from './ImpactMatrixDetail';
 import type {ImpactMatrixSelection} from './ImpactMatrixDetail';
+import {ImpactScoreFlow} from './ImpactScoreFlow';
+import {ImpactMechanismTable} from './ImpactMechanismTable';
 import {RuleEngineDimensionSources} from './RuleEngineDimensionSources';
 import {RuleEngineMatchColumns} from './RuleEngineMatchColumns';
 import {RuleEngineEventTypes} from './RuleEngineEventTypes';
@@ -847,94 +849,69 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
               className="space-y-6 min-w-0"
             >
               {effectiveMode === 'observation' ? (
-                <div data-testid="rule-engine-observation" data-mode={effectiveMode} className="space-y-6">
+                <div data-testid="rule-engine-observation" data-mode={effectiveMode} className="space-y-4">
                   {data.globalConfigError && (
                     <div role="alert" className="text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 dark:text-red-300 dark:bg-red-950/30 dark:border-red-900">
                       全局配置加载失败：{data.globalConfigError}
                     </div>
                   )}
-                  <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
-                    <ImpactCertaintyMatrix
-                      impactScores={selectedDim.impactScores}
-                      certaintyCeilings={selectedDim.certaintyCeilings}
-                      points={matrixPoints}
-                      selected={matrixSelection}
-                      onSelect={(cell) => setMatrixSelection(cell)}
-                    />
-                    <ImpactMatrixDetail
-                      selection={matrixSelection}
-                      traceDetail={traceDetail}
-                    />
-                  </div>
-                  {/* ①② 两块维度级内容在 ≥1280px 并排（原型 .dim-layout，scheme-b-two-tabs.html:647、CSS :257）：
-                      1.05fr / 1fr、items-start，窄屏回落单列；grid 只做布局，两个锚点元素自身的
-                      testid / data-dimension 语义保持不变。 */}
-                  <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] xl:gap-4">
-                  {/* ① 配置（维度级）锚点：观察态只读配置摘要的归属容器（摘要内容由 todo 13 填充）。
-                      data-dimension 是机械可校验的归属标记——切维度后必须同步为新的 selectedDim.id，
-                      让「这段内容属于哪个维度」不依赖页面文案判断。 */}
-                  <div data-testid="rule-engine-scope-config" data-dimension={selectedDim.id} aria-labelledby="rule-engine-scope-config-title" className="space-y-4 rounded-2xl border border-slate-200/80 bg-white/80 p-5 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60">
-                    <ScopeCardHeader
-                      titleId="rule-engine-scope-config-title"
-                      title="配置"
-                      dimensionName={selectedDim.name}
-                    />
-                    {/* todo 13：观察态只读配置摘要。
-                        为什么只读：观察态的职责是「如实讲清当前生效的规则」，而不是修改它；可编辑控件
-                        全部只属于配置态（rule-engine-config-panel），这里只用文本与 chip，不出现
-                        button/input/select/textarea。
-                        为什么取 selectedDim 的已保存值而非 draft：draft 是配置态编辑中的未保存草稿，
-                        管理员改完草稿后切回观察态时 draft 可能领先于数据库；观察态若读草稿，用户会
-                        误以为「页面显示的就是已生效配置」。摘要必须展示已保存、真正生效的值。 */}
-                    <section
-                      data-testid="rule-engine-config-summary"
-                      aria-label={`${selectedDim.name} 维度级配置摘要（只读）`}
-                      className="space-y-5"
-                    >
-                      {/* 1. 启用匹配柱 */}
-                      <div data-testid="rule-engine-summary-match-columns" className="space-y-1.5">
-                        <h3 className="text-[13px] font-bold text-[#424751] dark:text-slate-300">启用匹配柱</h3>
-                        <div className="flex flex-wrap gap-1.5">
-                          {selectedDim.matchColumns.map((column) => (
-                            <span
-                              key={column}
-                              className="rounded-xl border border-[#004782]/30 bg-[#eef6ff] px-2 py-0.5 text-[11px] font-bold text-[#004782] dark:border-blue-300/40 dark:bg-slate-700 dark:text-blue-300"
-                            >
-                              {SUMMARY_MATCH_COLUMN_LABELS[column] ?? column}
-                            </span>
-                          ))}
-                          {selectedDim.matchColumns.length === 0 && (
-                            <span className="text-[11px] text-slate-400 dark:text-slate-500">—</span>
-                          )}
-                        </div>
-                      </div>
 
-                      {/* 2. 接管事件类型：value → label 用 data.options.event_types 映射，找不到或选项未加载时回退 value */}
-                      <div data-testid="rule-engine-summary-event-types" className="space-y-1.5">
-                        <h3 className="text-[13px] font-bold text-[#424751] dark:text-slate-300">接管事件类型</h3>
-                        <div className="flex flex-wrap gap-1.5">
-                          {selectedDim.eventTypes.map((eventType) => (
-                            <span
-                              key={eventType}
-                              className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-300"
-                            >
-                              {data.options.event_types.find((option) => option.value === eventType)?.label ?? eventType}
-                            </span>
-                          ))}
-                          {selectedDim.eventTypes.length === 0 && (
-                            <span className="text-[11px] text-slate-400 dark:text-slate-500">—</span>
-                          )}
-                        </div>
-                      </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-[11.5px] text-slate-500 dark:text-slate-400">
+                    <b className="text-[13px] text-[#101d28] dark:text-white">{selectedDim.name}</b>
+                    <span aria-hidden="true">·</span>
+                    <span>{selectedDim.dataSources.filter((source) => source.linked).length} / {selectedDim.dataSources.length} 信源已接入</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{selectedDim.source?.active_alerts ?? 0} 条有效提醒</span>
+                    <div className="ml-auto w-full min-w-0 sm:w-auto sm:min-w-[260px]">
+                      <RuleEngineSampleSelector
+                        options={data.options}
+                        samples={data.trace?.samples ?? []}
+                        selectedSampleId={selectedSampleId}
+                        onSelectSample={setSelectedSampleId}
+                      />
+                    </div>
+                  </div>
 
-                    </section>
+                  <ImpactCertaintyMatrix
+                    impactScores={selectedDim.impactScores}
+                    certaintyCeilings={selectedDim.certaintyCeilings}
+                    points={matrixPoints}
+                    selected={matrixSelection}
+                    onSelect={(cell) => setMatrixSelection(cell)}
+                  />
+
+                  <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[1.2fr_.8fr]">
+                    <ImpactMatrixDetail selection={matrixSelection} traceDetail={traceDetail} />
+                    <ImpactScoreFlow detail={traceDetail} />
                   </div>
-                  {/* ② 证据（维度级）锚点：本维度自己的运行轨迹、引用信源与样例都属「证据」。
-                      观察态/配置态两支互斥渲染，故两支各挂同一 evidenceCard；同一时刻只存在一支。 */}
-                  {evidenceCard}
-                  </div>
-                  {/* 规则矩阵表 / 规则语义说明 / 信号过滤已迁入全局面板（全维度共用，全页唯一），
-                      本分支不再挂载，避免同一语义出现两份实例与重复请求 */}
+
+                  <ImpactMechanismTable />
+
+                  <details className="rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm dark:border-slate-700/60 dark:bg-slate-800/60">
+                    <summary className="cursor-pointer text-[12.5px] font-bold text-[#101d28] dark:text-white">
+                      证据：信源与运行轨迹
+                    </summary>
+                    <div className="mt-3 space-y-3">
+                      <div data-testid="rule-engine-evidence-sources" className="min-w-0">
+                        <RuleEngineDimensionSources
+                          dimension={selectedDim}
+                          inputs={data.inputs}
+                          inputsError={data.inputsError}
+                        />
+                      </div>
+                      <div data-testid="rule-engine-evidence-timeline" className="min-w-0">
+                        <RuleEnginePipelineV2
+                          dimension={selectedDim}
+                          trace={data.trace}
+                          traceError={data.traceError}
+                          inputs={data.inputs}
+                          inputsError={data.inputsError}
+                          selectedSampleId={selectedSampleId}
+                          embedded
+                        />
+                      </div>
+                    </div>
+                  </details>
                 </div>
               ) : (
                 <div data-testid="rule-engine-config" data-mode={effectiveMode} className="space-y-6">

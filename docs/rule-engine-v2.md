@@ -17,14 +17,14 @@
 
 ### 2.1 impact（影响强度）
 
-| 档位 | 代表分 | 语义 | 天眼查示例 | 天气示例 | 行情 |
-|---|---:|---|---|---|---|
-| critical | 90 | 影响持续履约能力 | 失信/被执行（在执）、严重违法 | 红色预警 | 超阈值 2 倍 |
-| high | 70 | 影响单笔交易或短期交付 | 涉诉开庭（被告）、大额行政处罚 | 橙色预警 | 超阈值 1.5 倍 |
-| medium | 50 | 影响治理或合规状态 | 法人/实控人变更、一般处罚 | 黄色预警 | 刚越阈值 |
-| low | 25 | 仅信息变化 | 一般变更记录、行政许可 | 蓝色预警 | — |
+| 档位 | 语义 | 天眼查示例 | 天气示例 | 行情 |
+|---|---|---|---|---|
+| critical | 影响持续履约能力 | 失信/被执行（在执）、严重违法 | 红色预警 | 超阈值 2 倍 |
+| high | 影响单笔交易或短期交付 | 涉诉开庭（被告）、大额行政处罚 | 橙色预警 | 超阈值 1.5 倍 |
+| medium | 影响治理或合规状态 | 法人/实控人变更、一般处罚 | 黄色预警 | 刚越阈值 |
+| low | 仅信息变化 | 一般变更记录、行政许可 | 蓝色预警 | — |
 
-分数只用于排序；等级由档位决定，不按分数线换算。
+档位本身即语义：等级由档位决定，不按分数线换算，页面不展示分值。
 
 ### 2.2 certainty（关联确定性）
 
@@ -43,7 +43,6 @@
 ```
 impact_level = {critical: P1, high: P2, medium: P3, low: P4}[impact]
 level = 取更宽松者(impact_level, certainty_ceiling)
-score = impact 代表分
 ```
 
 实现：`backend/app/risks/scoring.py` 的 `certainty_for_match_types` 与 `resolve_level_v2`。
@@ -56,7 +55,7 @@ score = impact 代表分
 |---|---|---|
 | `tyc.py` | `raw_signals.raw_data.dimensions` | 失信/被执行 → critical；开庭/法院公告/司法解析 → high；法人/实控人变更 → medium；其他变更 → low；风险总览高风险 → critical、警示/中风险 → medium |
 | `weather.py` | 标题与正文 | 红/橙/黄/蓝预警 → critical/high/medium/low；无颜色时按暴雪、台风、地震等关键词 → high；否则 medium |
-| `market.py` | 行情 band | critical/high/medium/low → 90/70/50/25 |
+| `market.py` | 行情 band | 沿用行情评估的四档 band，映射到 impact 档位 |
 | `policy.py` | 标题与正文 | 全面制裁/禁运/封锁 → critical；出口管制/关税/断供 → high；监管新规/合规 → medium；否则 medium |
 | `subtype.py` | 事件细类与正文 | 无天眼查维度时：制裁 → critical；出口管制/司法案件 → high；经营异常含停业/吊销/破产/清算 → critical，否则 high；合规违规 → medium |
 | `fallback.py` | — | 统一 medium，等级仍受 certainty 上限约束 |
@@ -97,12 +96,14 @@ score = impact 代表分
 }
 ```
 
+`impact` 是内部兼容分（写入 `risk_alerts.score`），页面与 API 展示都不使用；对外只展示 `impact_level`。
+
 `rule_version` 仍由维度配置摘要生成；配置变化会改变版本，`upsert_alert` 据此把旧提醒转 `expired` 并重建 current。
 
 ## 6. 工作台
 
 - **维度观察态**：顶部是 5×4 矩阵（影响强度 × 关联确定性），事件落点来自 `trace.score.detail`；点击格子显示等级、影响分、上限、机制与因子。
-- **维度配置态**：只编辑两轴参数——四档影响分（0–100）与五档确定性上限（P1–P4）；保存生成 `impact_scores` / `certainty_ceilings` 的键级 diff。
+- **维度配置态**：影响强度只读展示 critical/high/medium/low 档位序列；关联确定性上限（P1–P4）可编辑，保存生成 `certainty_ceilings` 的键级 diff。
 - **运行轨迹**：四段——事实 → 双轴定档 → 上限与强制 → 最终等级。
 - **全局页**：语义说明、信号过滤、当前维度例外规则（只读）、规则矩阵总览。
 - **详情页**：评分明细新增“双轴定档”分组；旧记录仍按 v1 五项展示。

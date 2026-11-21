@@ -51,7 +51,7 @@ def coerce_llm_adopt_threshold(value: object) -> float | None:
 class ScoringSettings:
     """评分配置。所有维度分值、分级阈值和强制规则均可通过配置调整。"""
 
-    rule_version: str = "risk-score-v1"
+    rule_version: str = "risk-score-v2"
     severity_scores: dict[str, int] = field(
         default_factory=lambda: {"critical": 35, "high": 28, "medium": 20, "low": 10}
     )

@@ -254,8 +254,8 @@ describe('规则引擎配置项语义说明层（todo 10）', () => {
     // todo 18 迁移：说明层属全局层，已迁入 `rule-engine-tabpanel-global`（默认 hidden）。
     // 按真实用户路径先切「全局规则」Tab，再验证 viewer 只读路径；并断言面板确实被激活，
     // 保证本用例验证的是可见面板而非 jsdom 对 hidden 的容忍。
-    fireEvent.click(screen.getByTestId('rule-engine-tab-global'));
-    expect(screen.getByTestId('rule-engine-tab-global')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('button', {name: '全局规则'}));
+    expect(screen.getByTestId('rule-engine-tabpanel-global')).not.toHaveAttribute('hidden');
     expect(screen.getByTestId('rule-engine-tabpanel-global')).not.toHaveAttribute('hidden');
 
     const section = await screen.findByTestId('rule-engine-explainers');

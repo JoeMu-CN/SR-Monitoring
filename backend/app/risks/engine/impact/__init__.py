@@ -30,6 +30,9 @@ def impact_for(
 ) -> ImpactEvidence:
     """按维度分派影响策略；未知维度走兜底。"""
     if dimension_key == "corporate":
+        # 制裁细类优先于画像维度：天眼查报告可能只标记 sanctions 而没有独立维度命中。
+        if event_subtype == "sanctions":
+            return subtype_impact("sanctions", title, content)
         if isinstance(raw_data, dict) and isinstance(raw_data.get("dimensions"), list):
             return tyc_impact(raw_data)
         # 无天眼查维度时，制裁/出口管制/经营异常等细类本身有明确语义，

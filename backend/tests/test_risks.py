@@ -160,10 +160,10 @@ def test_complete_risk_pipeline_merges_and_scores_idempotently(
     assert payload["total"] == 1
     alert = payload["items"][0]
     assert alert["level"] == "P2"
-    assert alert["score"] == 73
+    assert alert["score"] == 70
     assert alert["supplier_name"] == "测试供应商有限公司"
     assert alert["match_type"] == "legal_name"
-    assert alert["score_detail"]["rule_version"].startswith("risk-score-v1-")
+    assert alert["score_detail"]["rule_version"].startswith("risk-score-v2-")
     # 增量组级字段：单事件单信源时组即自身，合并数为 1。
     assert alert["group_status"] == "active"
     assert alert["group_event_count"] == 1
@@ -799,9 +799,9 @@ def test_product_keyword_match_sets_product_relevance(
     assert alert is not None and match is not None
     assert match.match_type == "product"
     assert match.evidence[0]["product_name"] == "精密零部件"
-    assert alert.score == 57
+    assert alert.score == 50
     assert alert.level == "P3"
-    assert alert.score_detail["product_relevance"] == 5
+    assert alert.score_detail["certainty"] == "product_industry"
 
 
 def test_dashboard_summary_reflects_current_alerts(
@@ -851,7 +851,7 @@ def test_risk_alert_detail_contains_evidence_and_score(
     response = client.get(f"/api/v1/risk-alerts/{alert_id}")
     assert response.status_code == 200
     detail = response.json()
-    assert detail["score_detail"]["rule_version"].startswith("risk-score-v1-")
+    assert detail["score_detail"]["rule_version"].startswith("risk-score-v2-")
     assert detail["match_reasons"]
     assert detail["match_evidence"]
     assert detail["source_url"] == "https://example.com/d5/001"

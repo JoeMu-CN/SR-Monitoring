@@ -31,7 +31,7 @@ from app.ai.schemas import SignalAnalysisResult
 from app.risks.engine.matching import match_products
 from app.risks.models import RiskAlert, SupplierEventMatch
 from app.risks.schemas import RiskProcessResult
-from app.risks.scoring import ForcedRule, ScoringSettings
+from app.risks.scoring import ForcedRule
 from app.risks.service import process_analysis
 from app.signals.models import DataSource, RawSignal
 from app.suppliers.models import Supplier, SupplierProduct
@@ -441,10 +441,10 @@ def test_compliance_sanctions_subtype_still_forces_p1(db_session: Session) -> No
     assert outcome.alert_ids
     alert = _alerts_by_supplier(db_session, outcome.event_id)[target.id][0]
     assert alert.level == "P1"
-    assert alert.score == 100
-    forced = alert.score_detail.get("forced_rule")
-    assert isinstance(forced, dict)
-    assert forced["name"] == "sanctions_entity_hit"
+    assert alert.score == 90
+    assert alert.score_detail["impact_level"] == "critical"
+    assert alert.score_detail["certainty"] == "entity_exact"
+    assert alert.score_detail.get("forced_rule") is None
 
 
 # ── 5. 规则版本切割：旧规则版本的 P1 提醒不得被复用为 current ──
@@ -456,17 +456,26 @@ def test_rule_version_covers_forced_rules(db_session: Session) -> None:
     from app.risks.engine.registry import build_scoring
 
     current = build_scoring(DIMENSION, {}, None).rule_version
-    rule = current and ScoringSettings().forced_rules[0]
-    assert rule is not None
+    rule = ForcedRule(
+        name="test_sanctions_rule",
+        description="测试：主体命中制裁",
+        event_types=("compliance", "judicial"),
+        match_types=("registry_no", "legal_name", "alias"),
+        forced_level="P1",
+        reason="测试",
+        event_subtypes=("sanctions",),
+    )
 
     def digest_with(rules: tuple[ForcedRule, ...]) -> str:
         return build_scoring(
             DIMENSION, {"forced_rules": [dataclasses.asdict(r) for r in rules]}, None
         ).rule_version
 
+    with_rule = digest_with((rule,))
+    assert with_rule != current
     # 去掉 event_subtypes 限定（即修复前的粗放定义）必须得到不同规则版本。
     relaxed = dataclasses.replace(rule, event_subtypes=())
-    assert digest_with((relaxed,)) != current
+    assert digest_with((relaxed,)) != with_rule
 
 
 def test_stale_p1_alert_is_cut_over_not_kept_current(db_session: Session) -> None:
@@ -527,4 +536,4 @@ def test_stale_p1_alert_is_cut_over_not_kept_current(db_session: Session) -> Non
     assert current.level != "P1"
     assert current.score < 100
     assert current.score_detail["rule_version"] != legacy_p1.score_detail["rule_version"]
-    assert str(current.score_detail["rule_version"]).startswith("risk-score-v1-")
+    assert str(current.score_detail["rule_version"]).startswith("risk-score-v2-")

@@ -34,7 +34,7 @@ class TestLoadScoringSettings:
     def test_defaults_when_no_env(self, monkeypatch: MonkeyPatch) -> None:
         monkeypatch.delenv("RISK_SCORING_CONFIG", raising=False)
         settings = load_scoring_settings()
-        assert settings.rule_version == "risk-score-v1"
+        assert settings.rule_version == "risk-score-v2"
         assert settings.p1_min == 85
         assert settings.p2_min == 65
         assert settings.p3_min == 40
@@ -61,12 +61,12 @@ class TestLoadScoringSettings:
     def test_invalid_json_returns_defaults(self, monkeypatch: MonkeyPatch) -> None:
         monkeypatch.setenv("RISK_SCORING_CONFIG", "not-json{{{")
         settings = load_scoring_settings()
-        assert settings.rule_version == "risk-score-v1"
+        assert settings.rule_version == "risk-score-v2"
 
     def test_empty_string_returns_defaults(self, monkeypatch: MonkeyPatch) -> None:
         monkeypatch.setenv("RISK_SCORING_CONFIG", "")
         settings = load_scoring_settings()
-        assert settings.rule_version == "risk-score-v1"
+        assert settings.rule_version == "risk-score-v2"
 
     def test_custom_forced_rules(self, monkeypatch: MonkeyPatch) -> None:
         config = {
@@ -92,7 +92,7 @@ class TestComputeScore:
     def test_default_scoring(self) -> None:
         settings = ScoringSettings()
         score, detail = compute_score(settings, "high", 25, 80, True, False)
-        assert detail["rule_version"] == "risk-score-v1"
+        assert detail["rule_version"] == "risk-score-v2"
         assert detail["severity"] == 28
         assert detail["association"] == 25
         assert detail["source_credibility"] == 16  # 80 * 0.2
@@ -469,7 +469,7 @@ def test_scoring_uses_v1_rule_version(
     assert response.status_code == 200
     alert = db_session.scalar(select(RiskAlert))
     assert alert is not None
-    assert str(alert.score_detail["rule_version"]).startswith("risk-score-v1-")
+    assert str(alert.score_detail["rule_version"]).startswith("risk-score-v2-")
 
 
 def test_alert_has_expires_at(

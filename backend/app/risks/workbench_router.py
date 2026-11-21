@@ -112,7 +112,10 @@ _EVENT_SUBTYPE_LABELS = {
 }
 
 
-def _scoring_summary(dim: RuntimeDimension) -> dict[str, object]:
+def _scoring_summary(
+    dim: RuntimeDimension,
+    mechanism_counts: dict[str, int] | None = None,
+) -> dict[str, object]:
     s = dim.scoring
     return {
         "rule_version": s.rule_version,
@@ -120,6 +123,7 @@ def _scoring_summary(dim: RuntimeDimension) -> dict[str, object]:
         "association_scores": s.association_scores,
         "impact_scores": s.impact_scores,
         "certainty_ceilings": s.certainty_ceilings,
+        "impact_mechanisms": dict(mechanism_counts or {}),
         "credibility_weight": s.credibility_weight,
         "timeliness_with_date": s.timeliness_with_date,
         "timeliness_without_date": s.timeliness_without_date,
@@ -143,6 +147,23 @@ def _scoring_summary(dim: RuntimeDimension) -> dict[str, object]:
             for rule in s.forced_rules
         ],
     }
+
+
+def _impact_mechanism_counts(session: Session) -> dict[str, dict[str, int]]:
+    """当前有效提醒按 维度 → 影响机制 聚合，供工作台机制表展示命中数。"""
+    dimension_col = RiskAlert.score_detail["dimension"].astext
+    mechanism_col = RiskAlert.score_detail["impact_mechanism"].astext
+    rows = session.execute(
+        select(dimension_col, mechanism_col, func.count())
+        .where(RiskAlert.status == "current")
+        .group_by(dimension_col, mechanism_col)
+    ).all()
+    result: dict[str, dict[str, int]] = {}
+    for dimension, mechanism, count in rows:
+        if dimension is None or mechanism is None:
+            continue
+        result.setdefault(str(dimension), {})[str(mechanism)] = int(count)
+    return result
 
 
 def _active_alert_counts(session: Session) -> dict[str, int]:
@@ -235,6 +256,7 @@ def _to_read(
     override_keys: set[str],
     counts: dict[str, int],
     source_map: dict[str, _SourceRealState],
+    mechanism_counts: dict[str, dict[str, int]],
 ) -> DimensionRead:
     data_sources = [
         DimensionSourceRead(
@@ -260,19 +282,26 @@ def _to_read(
         enabled=dim.enabled,
         has_override=dim.key in override_keys,
         active_alerts=counts.get(dim.key, 0),
-        scoring=_scoring_summary(dim),
+        scoring=_scoring_summary(dim, mechanism_counts.get(dim.key)),
     )
 
 
 def _load_state(
     session: Session,
-) -> tuple[list[RuntimeDimension], set[str], dict[str, int], dict[str, _SourceRealState]]:
+) -> tuple[
+    list[RuntimeDimension],
+    set[str],
+    dict[str, int],
+    dict[str, _SourceRealState],
+    dict[str, dict[str, int]],
+]:
     dimensions = load_dimensions(session)
     override_keys = set(session.scalars(select(RuleDimensionConfig.key)))
     counts = _active_alert_counts(session)
     source_codes = {s.code for d in dimensions for s in d.config.data_sources}
     source_map = _source_status_map(session, source_codes)
-    return dimensions, override_keys, counts, source_map
+    mechanism_counts = _impact_mechanism_counts(session)
+    return dimensions, override_keys, counts, source_map, mechanism_counts
 
 
 def _shadowed_score_keys() -> dict[str, list[str]]:
@@ -418,19 +447,22 @@ def _raise_on_event_type_conflicts(
 def list_dimensions(
     session: SessionDependency, _user: RuleSummaryView
 ) -> list[DimensionRead]:
-    dimensions, override_keys, counts, source_map = _load_state(session)
-    return [_to_read(dim, override_keys, counts, source_map) for dim in dimensions]
+    dimensions, override_keys, counts, source_map, mechanism_counts = _load_state(session)
+    return [
+        _to_read(dim, override_keys, counts, source_map, mechanism_counts)
+        for dim in dimensions
+    ]
 
 
 @router.get("/dimensions/{key}", response_model=DimensionRead)
 def get_dimension(
     key: str, session: SessionDependency, _user: RuleSummaryView
 ) -> DimensionRead:
-    dimensions, override_keys, counts, source_map = _load_state(session)
+    dimensions, override_keys, counts, source_map, mechanism_counts = _load_state(session)
     dim = next((d for d in dimensions if d.key == key), None)
     if dim is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="维度不存在")
-    return _to_read(dim, override_keys, counts, source_map)
+    return _to_read(dim, override_keys, counts, source_map, mechanism_counts)
 
 
 @router.get("/global-config", response_model=GlobalScoringConfigRead)
@@ -564,7 +596,7 @@ def get_dimension_inputs(
     RiskEventSignal → RawSignal → DataSource）。未声明但实际有产出的
     信源如实返回、不隐藏。
     """
-    dimensions, _, _, _ = _load_state(session)
+    dimensions, _, _, _, _ = _load_state(session)
     dim = next((d for d in dimensions if d.key == key), None)
     if dim is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="维度不存在")
@@ -799,7 +831,7 @@ def update_dimension(
     _csrf: CsrfGuard,
     confirm_disable_forced_rules: Annotated[bool, Query()] = False,
 ) -> DimensionRead:
-    dimensions, _, _, _ = _load_state(session)
+    dimensions, _, _, _, _ = _load_state(session)
     base = next((d for d in dimensions if d.key == key), None)
     if base is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="维度不存在")
@@ -853,9 +885,9 @@ def update_dimension(
     session.commit()
     session.expire_all()
 
-    dimensions, override_keys, counts, source_map = _load_state(session)
+    dimensions, override_keys, counts, source_map, mechanism_counts = _load_state(session)
     dim = next(d for d in dimensions if d.key == key)
-    return _to_read(dim, override_keys, counts, source_map)
+    return _to_read(dim, override_keys, counts, source_map, mechanism_counts)
 
 
 @router.post("/dimensions/{key}/toggle", response_model=DimensionRead)

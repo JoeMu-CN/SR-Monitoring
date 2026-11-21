@@ -122,7 +122,7 @@ describe('规则引擎观察/配置双态壳层', () => {
     expect(within(configPanel).getByText('事件类型')).toBeInTheDocument();
     // 信号过滤区块已迁入全局面板（常驻、只切 hidden）：切到「全局规则」Tab 后再断言，
     // 配置态下其编辑输入框因此才在可见 DOM 中（role 查询忽略 hidden 面板）
-    fireEvent.click(screen.getByTestId('rule-engine-tab-global'));
+    fireEvent.click(screen.getByRole('button', {name: '全局规则'}));
     const globalPanel = screen.getByTestId('rule-engine-tabpanel-global');
     const filterSection = (await screen.findByTestId('signal-filter-field-keywords')).closest('section') as HTMLElement;
     // align-T 迁移：SignalFilter embedded 后不再自带标题「信号过滤规则」，标题改由全局层

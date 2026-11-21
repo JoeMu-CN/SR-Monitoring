@@ -62,14 +62,7 @@ function splitValues(value: string): string[] {
  * SEVERITY_LABELS / ASSOCIATION_LABELS 一致）。在本文件内本地定义而非从矩阵表导入：
  * 摘要与矩阵表是两块独立展示，不为此建立组件耦合；未知值一律回退原值，绝不隐藏数据。
  */
-const SUMMARY_MATCH_COLUMN_LABELS: Record<string, string> = {
-  entity: '主体',
-  location: '地点',
-  product: '产品',
-  country: '国家/区域',
-  industry: '行业/原材料',
-  currency: '结算币种',
-};
+
 /**
  * 一级 Tab：维度视图（默认）/ 全局规则。
  * hash 只是同步镜像，不承载其它路由语义：`#dimension` 与 `#global`，其余一律回落维度视图。
@@ -101,10 +94,7 @@ export function writeTabToHash(tab: RuleEngineTab): void {
  * （`rule-engine-tab-${tab}` / `rule-engine-tabpanel-${tab}`），避免同一约定在多处重复。
  * tabpanel 本体由 todo 3 创建，本任务先按约定写好引用。
  */
-const TAB_ITEMS: ReadonlyArray<{tab: RuleEngineTab; label: string}> = [
-  {tab: 'dimension', label: '维度视图'},
-  {tab: 'global', label: '全局规则'},
-];
+
 
 interface ScopeCardHeaderProps {
   /** 标题元素 id：观察态/配置态互斥渲染，同一时刻只有一支存在，可安全复用同一 id */
@@ -345,44 +335,6 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
     writeTabToHash(next);
   }, []);
 
-  // —— Tab 栏键盘导航（WAI-ARIA tabs 模式） ——
-  // roving tabindex：整个 tablist 只保留一个可 Tab 键进入的停靠点（激活 tab tabIndex=0，
-  // 其余 -1），页面 Tab 顺序不会被两个并列 Tab 占成两站；进入后改用左右方向键在 tab 间移动。
-  const tabRefs = useRef<Record<RuleEngineTab, HTMLButtonElement | null>>({dimension: null, global: null});
-  // automatic activation：焦点移动即激活（并按既有约定经 handleTabChange 写 hash）。
-  // 两个 Tab 都只切换常驻面板、无网络/计算成本，比手动激活少一次 Enter/Space；
-  // 激活后立即把焦点落到新 tab，键盘与读屏用户不会丢失位置。
-  const handleTabListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const currentIndex = Math.max(
-      TAB_ITEMS.findIndex((item) => item.tab === activeTab),
-      0,
-    );
-    let nextIndex: number;
-    switch (event.key) {
-      case 'ArrowRight':
-        nextIndex = (currentIndex + 1) % TAB_ITEMS.length;
-        break;
-      case 'ArrowLeft':
-        nextIndex = (currentIndex - 1 + TAB_ITEMS.length) % TAB_ITEMS.length;
-        break;
-      case 'Home':
-        nextIndex = 0;
-        break;
-      case 'End':
-        nextIndex = TAB_ITEMS.length - 1;
-        break;
-      default:
-        // 其余按键（Tab 离开、Enter/Space 触发按钮自身 click 等）交给浏览器默认行为
-        return;
-    }
-    // 方向键/Home/End 默认会滚动页面，tablist 内必须拦截
-    event.preventDefault();
-    const nextTab = TAB_ITEMS[nextIndex].tab;
-    // 已激活的 tab 只需把焦点搬回它（例如 Home 落在当前项），避免重复 replaceState
-    if (nextTab !== activeTab) handleTabChange(nextTab);
-    tabRefs.current[nextTab]?.focus();
-  };
-
   const handleSaveConfig = async () => {
     if (!selectedDim) return;
     // 保存路径复用评分编辑器的完整校验（severity 0-35、association 0-30、阈值 0-100、
@@ -476,7 +428,6 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
 
   // 维度序号（原型「维度 N / M」，scheme-b-two-tabs.html:620）：N 为当前维度在 dimensions
   // 中的 1 基序号；activeDimId 失配回落 dimensions[0] 时 N=1。dimensions 为空已在早退拦截。
-  const dimensionIndex = Math.max(1, dimensions.findIndex((d) => d.id === selectedDim.id) + 1);
 
   const contextValue: RuleEngineContextValue = {
     mode: effectiveMode,
@@ -617,53 +568,10 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
             外层按全站统一卡片样式（同 PolicyIntelligenceView / CurrentRisksView 的 section）加一圈边框，
             让「维度视图 / 全局规则」两个 tabpanel 与 Tab 栏同属一张卡，不再直接裸露在页面背景上。 */}
         <div className="min-w-0 space-y-6 rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60">
-            {/* 一级 Tab 栏（下划线式，原型 scheme-b-two-tabs.html:589-594 + CSS :131-145）：
-                与「观察态/配置态」模式切换正交——Tab 决定看哪一层内容，模式只决定是否可编辑。
-                保持既有无障碍契约：role=tablist / role=tab / aria-selected / aria-controls /
-                roving tabIndex / 方向键自动激活（handleTabListKeyDown）全部不变。
-                Tab 文案只保留标签本身：全局 Tab 旁的计数胶囊已按需求移除，
-                 分节数仅在 global-head 的「N 项」处展示（仍取 globalSectionCount）。 */}
-            <div
-              role="tablist"
-              aria-label="规则引擎视图切换"
-              data-testid="rule-engine-tabs"
-              onKeyDown={handleTabListKeyDown}
-              className="hidden"
-            >
-              {TAB_ITEMS.map((item) => {
-                const isActive = activeTab === item.tab;
-                return (
-                  <button
-                    key={item.tab}
-                    ref={(node) => { tabRefs.current[item.tab] = node; }}
-                    type="button"
-                    role="tab"
-                    id={`rule-engine-tab-${item.tab}`}
-                    data-testid={`rule-engine-tab-${item.tab}`}
-                    aria-selected={isActive}
-                    aria-controls={`rule-engine-tabpanel-${item.tab}`}
-                    // roving tabindex：只有激活 tab 可被 Tab 键停靠，另一个交给方向键
-                    tabIndex={isActive ? 0 : -1}
-                    onClick={() => handleTabChange(item.tab)}
-                    className={`inline-flex items-center gap-1 border-b-[3px] px-0 pb-2.5 pt-2 text-[13.5px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004782] focus-visible:ring-offset-2 dark:focus-visible:ring-blue-400 sm:text-[14px] ${
-                      isActive
-                        ? 'border-[#004782] text-[#004782] dark:border-blue-300 dark:text-blue-300'
-                        : 'border-transparent text-[#424751] hover:text-[#004782] dark:text-slate-300 dark:hover:text-white'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
-
             {/* 维度视图面板（tabpanel）：必须常驻挂载、切换 Tab 只切 hidden，绝不条件卸载。
                 两个面板共享 useRuleEngineData 的同一次请求与壳层草稿状态：若按 activeTab 卸载/重挂，
                 每次切 Tab 都会重放全量数据请求（并重置面板内子组件状态），这是本页面刻意避免的。 */}
             <div
-              role="tabpanel"
-              id="rule-engine-tabpanel-dimension"
-              aria-labelledby="rule-engine-tab-dimension"
               data-testid="rule-engine-tabpanel-dimension"
               hidden={activeTab !== 'dimension'}
             >
@@ -705,115 +613,6 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                   </button>
                 );
               })}
-            </div>
-            {/* 维度头卡（原型 scheme-b-two-tabs.html:617-645）：序号 / 名称 / ID / 启停 /
-                接管事件类型 chips / 右侧三块 stats（输入状态+备注、引用信源、启用匹配柱）。
-                只读概览，两种模式（观察/配置）均可见；启停开关随维度选择器一起从左栏迁入头卡
-                （仅配置态 admin 可操作，观察态为只读徽标），不再有页面级左栏。
-                位置在 motion.div（key=维度-模式）之外：切维度/切模式不重放它的入场动画，且它始终先于两态内容出现。 */}
-            <div
-              data-testid="rule-engine-dimension-header"
-              aria-label={`${selectedDim.name} 维度概览（只读）`}
-              className="hidden"
-            >
-              {/* 左右分栏比例 1fr / 1.6fr（原型 dim-layout 同构）：右侧三块 stats 需要横向空间。
-                  旧 1.2fr/1fr 在 1440 桌面只给 stats 约 490px，内层三卡各剩 155px，「启用匹配柱」
-                  只能排成三行（主体·地点·产品 / ·国家/区域 / ·行业/原材料）。实测两行所需的内容盒
-                  下限是 152px（5 柱 · 13px 字号），把右栏抬到 1.6fr 后 1440 下三卡各约 213px、
-                  内容盒约 186px，稳定两行；左栏仍有 415px 容纳 22px 维度名与事件类型 chips 换行。 */}
-              <div className="grid grid-cols-1 gap-x-8 gap-y-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
-                      维度 {dimensionIndex} / {dimensions.length}
-                    </span>
-                  </div>
-                  <h2 className="mt-1.5 text-[22px] font-bold leading-tight tracking-tight text-[#101d28] dark:text-white">
-                    {selectedDim.name}
-                  </h2>
-                  <div className="mt-1 font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                    ID: {selectedDim.ruleId}
-                  </div>
-                  {/* 接管事件类型 chip 行：value → label 用 data.options.event_types 映射，找不到或
-                      选项未加载时回退 value；chip 内附 mono code（对齐原型 .chip-code） */}
-                  <div className="mt-3 flex flex-wrap items-start gap-2" data-testid="rule-engine-dim-event-types">
-                    <span className="pt-0.5 text-[10.5px] font-bold tracking-wide text-slate-500 dark:text-slate-400">
-                      接管事件类型
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {selectedDim.eventTypes.map((eventType) => (
-                        <span
-                          key={eventType}
-                          className="inline-flex items-center gap-1 rounded-xl border border-[#004782]/30 bg-[#eef6ff] px-2 py-0.5 text-[11px] font-bold text-[#004782] dark:border-blue-300/40 dark:bg-slate-700 dark:text-blue-300"
-                        >
-                          {data.options.event_types.find((option) => option.value === eventType)?.label ?? eventType}
-                          <code className="font-mono text-[10px] opacity-70">{eventType}</code>
-                        </span>
-                      ))}
-                      {selectedDim.eventTypes.length === 0 && (
-                        <span className="text-[11px] text-slate-400 dark:text-slate-500">—</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* 右侧三块 stats：内层小卡与原型 .dim-stat 同构（10.5px 标签 + 13px 值 + mono 备注行）。
-                    等宽契约：auto-fit + 1fr 轨道让三张卡各占恰好一条等宽轨道（列数随宽度自动 3→2→1，
-                    但每列宽度始终相同），匹配柱卡因此不会比输入状态/引用信源更宽或更窄。
-                    最小轨道 200px：低于该值 auto-fit 会排出装不下 5 柱两行的窄列（实测内容盒
-                    需 ≥152px，旧 140px 下限在部分桌面宽度会退化成三行），200px 给足余量。 */}
-                <dl className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(200px,1fr))] content-start gap-3">
-                  <div className="min-w-0 rounded-xl border border-slate-200/80 bg-[#f8fafc] p-3 dark:border-slate-700 dark:bg-slate-900/40">
-                    <dt className="text-[10.5px] font-bold tracking-wide text-slate-500 dark:text-slate-400">输入状态</dt>
-                    <dd className="mt-1 text-[13px] font-bold text-[#101d28] dark:text-white">
-                      {data.inputsError ? (
-                        <span className="text-red-700 dark:text-red-300">输入健康度加载失败</span>
-                      ) : data.inputs === null ? (
-                        <span className="font-normal text-slate-500 dark:text-slate-400">输入健康度加载中…</span>
-                      ) : data.inputs.has_input ? (
-                        <span>近 30 天 {data.inputs.observed.length} 个信源有输入</span>
-                      ) : (
-                        <span className="font-normal text-slate-500 dark:text-slate-400">当前无输入</span>
-                      )}
-                    </dd>
-                    {/* 备注行：各信源条数摘要（原型 dim-stat-note，scheme-b-two-tabs.html:634）；
-                        break-words + min-w-0 保证 CJK/英文混排（如「USGS 地震 3 条」）不溢出小卡 */}
-                    {!data.inputsError && data.inputs !== null && data.inputs.has_input && data.inputs.observed.length > 0 && (
-                      <dd
-                        data-testid="rule-engine-dim-input-note"
-                        className="mt-0.5 break-words font-mono text-[11px] font-normal text-slate-500 dark:text-slate-400"
-                      >
-                        {data.inputs.observed.map((item) => `${displaySourceName(item.name)} ${item.signal_count} 条`).join(' · ')}
-                      </dd>
-                    )}
-                  </div>
-                  {/* 引用信源：N = 已接入（linked）信源数，M = 声明信源总数（原型 :638） */}
-                  <div className="min-w-0 rounded-xl border border-slate-200/80 bg-[#f8fafc] p-3 dark:border-slate-700 dark:bg-slate-900/40">
-                    <dt className="text-[10.5px] font-bold tracking-wide text-slate-500 dark:text-slate-400">引用信源</dt>
-                    <dd data-testid="rule-engine-dim-source-count" className="mt-1 break-words font-mono text-[13px] font-bold text-[#101d28] dark:text-white">
-                      {selectedDim.dataSources.filter((source) => source.linked).length} / {selectedDim.dataSources.length} 已接入
-                    </dd>
-                  </div>
-                  {/* 启用匹配柱：value → 中文标签（SUMMARY_MATCH_COLUMN_LABELS），· 连接（原型 :642）。
-                      为什么逐项 nowrap 而不是给整行加 nowrap：窄卡里 5 根柱必须能在「名称之间」换行，
-                      整行 nowrap 会横向溢出；父级仍保留 break-words 作为单根超长柱的兜底。
-                      为什么分隔符并进同一片段：`国家/区域`、`行业/原材料` 必须在同一行，
-                      断在 `·` 之后会出现行首孤立分隔符，所以 `·` 与前置间距一起放进后一项的不换行片段。 */}
-                  <div className="min-w-0 rounded-xl border border-slate-200/80 bg-[#f8fafc] p-3 dark:border-slate-700 dark:bg-slate-900/40">
-                    <dt className="text-[10.5px] font-bold tracking-wide text-slate-500 dark:text-slate-400">启用匹配柱</dt>
-                    <dd data-testid="rule-engine-dim-match-columns" className="mt-1 break-words text-[13px] font-bold text-[#101d28] dark:text-white">
-                      {selectedDim.matchColumns.length === 0
-                        ? '—'
-                        : selectedDim.matchColumns.map((column, index) => (
-                            <span key={column} className="inline-block whitespace-nowrap">
-                              {index > 0 && <span className="mx-1" aria-hidden="true">·</span>}
-                              {SUMMARY_MATCH_COLUMN_LABELS[column] ?? column}
-                            </span>
-                          ))}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
             </div>
             {/* 内容区：不用 AnimatePresence mode="wait"，避免切换时新面板延迟挂载 */}
             <motion.div
@@ -860,7 +659,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                     <ImpactScoreFlow detail={traceDetail} />
                   </div>
 
-                  <ImpactMechanismTable />
+                  <ImpactMechanismTable counts={selectedDim.impactMechanisms} />
 
                   <details className="rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm dark:border-slate-700/60 dark:bg-slate-800/60">
                     <summary className="cursor-pointer text-[12.5px] font-bold text-[#101d28] dark:text-white">
@@ -1207,9 +1006,6 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
 
             {/* 全局规则面板（tabpanel）：与维度面板平级、同样常驻，只切 hidden。 */}
             <div
-              role="tabpanel"
-              id="rule-engine-tabpanel-global"
-              aria-labelledby="rule-engine-tab-global"
               data-testid="rule-engine-tabpanel-global"
               hidden={activeTab !== 'global'}
             >

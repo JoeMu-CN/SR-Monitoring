@@ -166,8 +166,9 @@ export interface MonitoringDimension {
   ruleId: string;
   severityScores: Record<string, number>; // 严重程度分值，0-35
   associationScores: Record<string, number>; // 关联类型分值，0-30
-  impactScores?: Record<string, number>; // v2 影响强度代表分（0-100）
+  impactScores?: Record<string, number>; // v2 影响强度代表分（0-100，内部兼容）
   certaintyCeilings?: Record<string, string>; // v2 关联确定性上限（P1-P4）
+  impactMechanisms?: Record<string, number>; // v2 当前有效提醒按影响机制聚合的命中数
   thresholds: {
     p1: number; // >= 85
     p2: number; // >= 65

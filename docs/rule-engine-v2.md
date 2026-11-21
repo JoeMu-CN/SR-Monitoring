@@ -76,7 +76,7 @@ level = 取更宽松者(impact_level, certainty_ceiling)
 
 ```json
 {
-  "rule_version": "risk-score-v1-corporate-xxxx",
+  "rule_version": "risk-score-v2-corporate-xxxx",
   "engine": "v2",
   "impact": 70,
   "impact_level": "high",

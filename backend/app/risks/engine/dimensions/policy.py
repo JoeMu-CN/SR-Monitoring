@@ -24,6 +24,7 @@ from app.risks.engine.config import (
     COLUMN_PRODUCT,
     DimensionConfig,
     DimensionDataSource,
+    ImpactMechanism,
 )
 from app.risks.scoring import ForcedRule
 
@@ -41,6 +42,12 @@ DIMENSION = DimensionConfig(
         DimensionDataSource("mee-announcement", "生态环境部公告", "connected"),
     ),
     match_columns=(COLUMN_INDUSTRY, COLUMN_PRODUCT, COLUMN_COUNTRY),
+    impact_policy=(
+        ImpactMechanism("监管合规", "critical", "全面禁售 / 禁用 / 禁令"),
+        ImpactMechanism("监管合规", "high", "出口管制 / 断供 / 反倾销"),
+        ImpactMechanism("监管合规", "medium", "监管新规 / CSDDD / CBAM / UFLPA"),
+        ImpactMechanism("政策与合规", "medium", "劳动法规 / 税收法规"),
+    ),
     enabled=False,
     scoring_overrides={"association_scores": {"country": 8, "industry": 12}},
     forced_rules_add=(

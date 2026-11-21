@@ -51,9 +51,9 @@ def impact_for(
     if dimension_key == "industry":
         if event_type in {"market", "exchange_rate"}:
             return market_impact(suggested_severity)
-        return policy_impact(title, content)
+        return policy_impact(title, content, dimension_key)
     if dimension_key in {"economic", "geopolitical", "policy"}:
-        return policy_impact(title, content)
+        return policy_impact(title, content, dimension_key)
     return fallback_impact(event_type=event_type, title=title, content=content)
 
 

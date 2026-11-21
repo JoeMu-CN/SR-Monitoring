@@ -194,6 +194,23 @@ class TestOtherStrategies:
         assert policy_impact("", "实施全面制裁").band == "critical"
         assert policy_impact("", "新增出口管制清单").band == "high"
 
+    def test_policy_mechanism_differs_by_dimension(self) -> None:
+        # 同一句制裁文本，三个宏观维度给出不同机制，机制表因此不会雷同。
+        text = "实施全面制裁"
+        assert policy_impact("", text, "geopolitical").mechanism == "准入限制"
+        assert policy_impact("", text, "economic").mechanism == "贸易摩擦"
+        assert policy_impact("", text, "policy").mechanism == "政策与合规"
+
+    def test_economic_exchange_rate_mechanism(self) -> None:
+        impact = policy_impact("", "人民币汇率大幅波动", "economic")
+        assert impact.mechanism == "汇率波动"
+        assert impact.band == "medium"
+
+    def test_industry_logistics_mechanism(self) -> None:
+        impact = policy_impact("", "港口拥堵导致运价上涨", "industry")
+        assert impact.mechanism == "供应链中断"
+        assert impact.band == "medium"
+
     def test_market_band(self) -> None:
         assert market_impact("high").band == "high"
         assert market_impact(None).band == "medium"
@@ -247,3 +264,43 @@ class TestImpacForDispatch:
             suggested_severity="critical",
         )
         assert impact.band == "critical"
+
+
+class TestDimensionImpactPolicy:
+    """各维度声明的机制表必须完整、可区分，并与影响策略真实产出的机制一致。"""
+
+    def test_total_rows_within_expected_range(self) -> None:
+        from app.risks.engine.dimensions import default_dimensions
+
+        total = sum(len(d.impact_policy) for d in default_dimensions())
+        assert 30 <= total <= 45
+
+    def test_every_dimension_declares_policy(self) -> None:
+        from app.risks.engine.dimensions import default_dimensions
+
+        for key, dimension in {d.key: d for d in default_dimensions()}.items():
+            assert dimension.impact_policy, f"{key} 未声明 impact_policy"
+
+    def test_dimension_tables_are_not_identical(self) -> None:
+        from app.risks.engine.dimensions import default_dimensions
+
+        signatures = {
+            key: tuple((m.mechanism, m.band) for m in d.impact_policy)
+            for key, d in {d.key: d for d in default_dimensions()}.items()
+        }
+        assert len(set(signatures.values())) == len(signatures)
+
+
+    def test_db_override_keeps_impact_policy(self) -> None:
+        from app.risks.engine.dimensions import default_dimensions
+        from app.risks.engine.registry import build_draft_dimension
+
+        for base in default_dimensions():
+            runtime = build_draft_dimension(
+                base,
+                stored_overrides={"match_columns": list(base.match_columns)},
+                draft_overrides={"certainty_ceilings": {"macro": "P4"}},
+                global_overrides=None,
+                enabled=True,
+            )
+            assert runtime.config.impact_policy == base.impact_policy, base.key

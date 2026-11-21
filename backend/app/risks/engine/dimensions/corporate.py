@@ -6,7 +6,12 @@
 90 天失效），保证既有测试与数据兼容。
 """
 
-from app.risks.engine.config import DEFAULT_COLUMNS, DimensionConfig, DimensionDataSource
+from app.risks.engine.config import (
+    DEFAULT_COLUMNS,
+    DimensionConfig,
+    DimensionDataSource,
+    ImpactMechanism,
+)
 
 DIMENSION = DimensionConfig(
     key="corporate",
@@ -24,4 +29,18 @@ DIMENSION = DimensionConfig(
         DimensionDataSource("tianyancha", "天眼查企业核查", "external_tool"),
     ),
     match_columns=DEFAULT_COLUMNS,
+    impact_policy=(
+        ImpactMechanism("履约能力", "critical", "失信 / 被执行（在执）"),
+        ImpactMechanism("履约能力", "critical", "停业 / 吊销 / 破产 / 清算"),
+        ImpactMechanism("法律争议", "high", "开庭 / 法院公告 / 司法案件"),
+        ImpactMechanism("经营异常", "high", "经营异常名录"),
+        ImpactMechanism("治理变动", "medium", "法人 / 实控人 / 股东变更"),
+        ImpactMechanism("监管处罚", "medium", "行政处罚 / 合规违规"),
+        ImpactMechanism("准入限制", "critical", "供应商主体被制裁"),
+        ImpactMechanism("准入限制", "high", "出口管制 / 实体清单"),
+        ImpactMechanism("综合风险", "critical", "风险总览 = 高风险"),
+        ImpactMechanism("综合风险", "medium", "风险总览 = 警示 / 中风险"),
+        ImpactMechanism("一般变更", "low", "其他变更记录"),
+        ImpactMechanism("未知机制", "medium", "未能识别的风险维度"),
+    ),
 )

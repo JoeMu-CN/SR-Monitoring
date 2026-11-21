@@ -6,7 +6,12 @@
 评分沿用全局默认（弱关联 P2 上限），不新增强制规则以免误伤既有用例。
 """
 
-from app.risks.engine.config import DEFAULT_COLUMNS, DimensionConfig, DimensionDataSource
+from app.risks.engine.config import (
+    DEFAULT_COLUMNS,
+    DimensionConfig,
+    DimensionDataSource,
+    ImpactMechanism,
+)
 
 DIMENSION = DimensionConfig(
     key="natural",
@@ -27,4 +32,10 @@ DIMENSION = DimensionConfig(
         DimensionDataSource("mem-incident-bulletin", "应急管理部事故通报", "planned"),
     ),
     match_columns=DEFAULT_COLUMNS,
+    impact_policy=(
+        ImpactMechanism("灾害性天气", "critical", "红色预警"),
+        ImpactMechanism("灾害性天气", "high", "橙色预警 / 台风 / 地震 / 特大暴雨"),
+        ImpactMechanism("灾害性天气", "medium", "黄色预警"),
+        ImpactMechanism("一般天气", "low", "蓝色预警 / 无预警"),
+    ),
 )

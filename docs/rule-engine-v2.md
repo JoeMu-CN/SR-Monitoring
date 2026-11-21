@@ -56,7 +56,7 @@ level = 取更宽松者(impact_level, certainty_ceiling)
 | `tyc.py` | `raw_signals.raw_data.dimensions` | 失信/被执行 → critical；开庭/法院公告/司法解析 → high；法人/实控人变更 → medium；其他变更 → low；风险总览高风险 → critical、警示/中风险 → medium |
 | `weather.py` | 标题与正文 | 红/橙/黄/蓝预警 → critical/high/medium/low；无颜色时按暴雪、台风、地震等关键词 → high；否则 medium |
 | `market.py` | 行情 band | 沿用行情评估的四档 band，映射到 impact 档位 |
-| `policy.py` | 标题与正文 | 全面制裁/禁运/封锁 → critical；出口管制/关税/断供 → high；监管新规/合规 → medium；否则 medium |
+| `policy.py` | 标题与正文 | 全面制裁/禁运/封锁 → critical；出口管制/关税/断供 → high；监管新规/合规 → medium；否则 medium。机制名按维度区分：地缘 → 准入限制；经济 → 贸易摩擦 / 汇率波动；政策法规 → 监管合规；产业 → 供应链中断 |
 | `subtype.py` | 事件细类与正文 | 无天眼查维度时：制裁 → critical；出口管制/司法案件 → high；经营异常含停业/吊销/破产/清算 → critical，否则 high；合规违规 → medium |
 | `fallback.py` | — | 统一 medium，等级仍受 certainty 上限约束 |
 
@@ -102,10 +102,10 @@ level = 取更宽松者(impact_level, certainty_ceiling)
 
 ## 6. 工作台
 
-- **维度观察态**：顶部是 5×4 矩阵（影响强度 × 关联确定性），事件落点来自 `trace.score.detail`；点击格子显示等级、影响档位、上限、机制与因子。
-- **维度配置态**：影响强度只读展示 critical/high/medium/low 档位序列；关联确定性上限（P1–P4）可编辑，保存生成 `certainty_ceilings` 的键级 diff。
+- **维度观察态**：顶部是 5×4 矩阵（影响强度 × 关联确定性），事件落点来自 `trace.score.detail`；点击格子显示等级、影响档位、上限、机制与因子。影响机制表按维度声明渲染（`DimensionConfig.impact_policy`，六个维度合计 35 条），命中数来自当前有效提醒按机制聚合。
+- **维度配置态**：影响强度只读展示 critical/high/medium/low 档位序列（代表因子取自该维度机制表）；关联确定性上限（P1–P4）可编辑，保存生成 `certainty_ceilings` 的键级 diff。
 - **运行轨迹**：四段——事实 → 双轴定档 → 上限与强制 → 最终等级。
-- **全局页**：语义说明、信号过滤、当前维度例外规则（只读）、规则矩阵总览。
+- **全局页**：语义说明、信号过滤、当前维度例外规则（只读）、按维度分组的规则总表（35 条影响机制规则，标注维度启用状态）与事件类型归属。
 - **详情页**：评分明细新增“双轴定档”分组；旧记录仍按 v1 五项展示。
 
 ## 7. 迁移与重算
@@ -147,3 +147,5 @@ npm run test:unit -- src/components/ImpactCertaintyMatrix.test.tsx \
 - `macro` 上限暂保持 P4；全境制裁等“影响极大但只有国家柱”的事件是否提到 P3，待业务确认。
 - 旧组件 `RuleEngineScoringEditor`、`RuleEngineForcedRules`、旧 `RuleEnginePipeline` 已不在页面挂载，保留一个发布周期后清理。
 - 政策/地缘的 impact 仍是关键词表，覆盖面有限；未命中时统一 medium，由 certainty 上限约束等级。
+
+

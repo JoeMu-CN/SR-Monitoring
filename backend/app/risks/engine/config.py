@@ -28,6 +28,15 @@ class DimensionDataSource:
     name: str
     status: str  # connected / planned / external_tool
 
+
+@dataclass(frozen=True)
+class ImpactMechanism:
+    """维度声明的一条影响机制：机制名、档位与因子，供工作台机制表展示。"""
+
+    mechanism: str
+    band: str  # critical / high / medium / low
+    factor: str
+
 # 匹配柱标识
 COLUMN_ENTITY = "entity"        # 主体：注册号/法人全称/别名
 COLUMN_LOCATION = "location"    # 地点：文本 + PostGIS 空间半径
@@ -60,6 +69,8 @@ class DimensionConfig:
     content_items: tuple[str, ...] = ()
     data_sources: tuple[DimensionDataSource, ...] = ()
     match_columns: tuple[str, ...] = DEFAULT_COLUMNS
+    # 该维度声明的影响机制表（机制 → 档位 → 因子），只用于工作台展示。
+    impact_policy: tuple[ImpactMechanism, ...] = ()
     enabled: bool = True
     # 评分增量：dict 字段（severity_scores/association_scores）按键级合并到
     # 全局默认之上；标量字段（p1_min 等）直接覆盖。不含 forced_rules（用

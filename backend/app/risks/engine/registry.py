@@ -307,6 +307,8 @@ def _merge_dimension_config(
         enabled=enabled,
         scoring_overrides=base.scoring_overrides,
         forced_rules_add=base.forced_rules_add,
+        # 影响机制表由维度策略代码声明，DB 覆盖只改匹配柱/事件类型/评分，不能把它清空。
+        impact_policy=base.impact_policy,
     )
     return RuntimeDimension(config=config, scoring=scoring)
 

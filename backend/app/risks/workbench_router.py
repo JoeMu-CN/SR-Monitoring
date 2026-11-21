@@ -124,6 +124,10 @@ def _scoring_summary(
         "impact_scores": s.impact_scores,
         "certainty_ceilings": s.certainty_ceilings,
         "impact_mechanisms": dict(mechanism_counts or {}),
+        "impact_policies": [
+            {"mechanism": m.mechanism, "band": m.band, "factor": m.factor}
+            for m in dim.config.impact_policy
+        ],
         "credibility_weight": s.credibility_weight,
         "timeliness_with_date": s.timeliness_with_date,
         "timeliness_without_date": s.timeliness_without_date,

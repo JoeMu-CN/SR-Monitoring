@@ -1037,6 +1037,7 @@ export interface DimensionRead {
     impact_scores?: Record<string, number>;
     certainty_ceilings?: Record<string, string>;
     impact_mechanisms?: Record<string, number>;
+    impact_policies?: Array<{mechanism: string; band: string; factor: string}>;
     credibility_weight?: number;
     p1_min?: number;
     p2_min?: number;
@@ -2226,6 +2227,7 @@ export function mapDimension(dimension: DimensionRead): MonitoringDimension {
     impactScores: {...(dimension.scoring.impact_scores ?? {})},
     certaintyCeilings: {...(dimension.scoring.certainty_ceilings ?? {})},
     impactMechanisms: {...(dimension.scoring.impact_mechanisms ?? {})},
+    impactPolicies: [...(dimension.scoring.impact_policies ?? [])],
     thresholds: {p1: Number(dimension.scoring.p1_min ?? 85), p2: Number(dimension.scoring.p2_min ?? 65), p3: Number(dimension.scoring.p3_min ?? 40)},
     matchColumns: [...(dimension.match_columns ?? [])],
     eventTypes: [...(dimension.event_types ?? [])],

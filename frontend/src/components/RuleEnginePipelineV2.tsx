@@ -20,7 +20,7 @@ import {
   asRecord,
   asText,
   formatMoment,
-} from './RuleEnginePipeline';
+} from './ruleEnginePipelineUtils';
 
 /**
  * 规则引擎 v2 运行轨迹：四段叙事。

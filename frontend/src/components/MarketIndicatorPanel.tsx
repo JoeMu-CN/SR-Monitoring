@@ -91,10 +91,10 @@ const groupIndicators = (items: readonly MarketIndicatorItem[]) => {
   return orderedKeys.map((key) => ({key, label: groupLabelFor(key), items: buckets.get(key) ?? []}));
 };
 
-/** 汇率是小数量级（0.6~150），大宗商品与指数是大数量级：按量级选小数位，避免出现「7.00」。 */
+/** 汇率是小数量级（0.6~150），大宗商品与指数是大数量级：按量级选小数位，避免出现「7.000」。 */
 const formatValue = (value: number | null) => {
   if (value === null) return '—';
-  const digits = Math.abs(value) < 10 ? 4 : 2;
+  const digits = Math.abs(value) < 10 ? 3 : 2;
   return value.toLocaleString('zh-CN', {minimumFractionDigits: digits, maximumFractionDigits: digits});
 };
 

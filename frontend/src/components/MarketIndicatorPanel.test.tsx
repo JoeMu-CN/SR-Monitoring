@@ -131,7 +131,7 @@ const semiconductor = item({
 
 /** 与组件同源的数值格式化：断言数据流，而不是硬编码某台机器的 locale 输出。 */
 const expectedValue = (value: number) => (
-  value.toLocaleString('zh-CN', {minimumFractionDigits: Math.abs(value) < 10 ? 4 : 2, maximumFractionDigits: Math.abs(value) < 10 ? 4 : 2})
+  value.toLocaleString('zh-CN', {minimumFractionDigits: Math.abs(value) < 10 ? 3 : 2, maximumFractionDigits: Math.abs(value) < 10 ? 3 : 2})
 );
 
 const panelTree = (active: boolean) => (

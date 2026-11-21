@@ -149,6 +149,7 @@ def _snapshot_item(
     """单指标快照：统计来自 compute_stats，极值取累计窗口内的首/末次出现。"""
     stats = compute_stats(spec, series)
     window_points = _window_points(series, stats.cum_window)
+    category = _category(spec.source_code)
     base = (
         window_points[0]
         if stats.cum_window >= 1 and window_points
@@ -160,11 +161,11 @@ def _snapshot_item(
     return MarketInsightInputItem(
         code=spec.code,
         label=spec.label,
-        category=_category(spec.source_code),
+        category=category,
         unit=spec.unit,
         direction=spec.direction,
         latest=InsightLatest(
-            value=latest.value if latest is not None else None,
+            value=_round_value(latest.value, category) if latest is not None else None,
             observed_at=latest.collected_at if latest is not None else None,
             change_pct=_round_pct(latest.change_pct) if latest is not None else None,
         ),
@@ -172,12 +173,12 @@ def _snapshot_item(
             observations=stats.observations,
             start_at=base.collected_at if base is not None else None,
             end_at=latest.collected_at if latest is not None else None,
-            start_value=stats.base_value,
+            start_value=_round_value(stats.base_value, category),
             cum_pct=_round_pct(stats.cum_pct),
             cum_window=stats.cum_window,
             max_day_pct=_round_pct(stats.max_day_pct),
-            min_value=low.value if low is not None else None,
-            max_value=high.value if high is not None else None,
+            min_value=_round_value(low.value, category) if low is not None else None,
+            max_value=_round_value(high.value, category) if high is not None else None,
             min_at=low.collected_at if low is not None else None,
             max_at=high.collected_at if high is not None else None,
         ),
@@ -200,6 +201,18 @@ def _round_pct(value: float | None) -> float | None:
     两位；在快照这一层就收敛，比在提示词里要求「保留两位」更确定。
     """
     return None if value is None else round(value, 2)
+
+
+def _round_value(value: float | None, category: MarketInsightCategory) -> float | None:
+    """读数按量级保留小数位：汇率到三位，其余到两位。
+
+    汇率读数是 0.6~150 的小数量级，浮点会带出 ``23.646186982108446`` 这种尾巴；
+    期货价格与指数到两位足够。与前端卡片展示精度保持一致，避免「界面三位、
+    解读十二位」。
+    """
+    if value is None:
+        return None
+    return round(value, 3 if category == "汇率" else 2)
 
 
 def input_fingerprint(item: MarketInsightInputItem) -> str:

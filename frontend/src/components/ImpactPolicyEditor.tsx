@@ -5,7 +5,7 @@ import {DEFAULT_CERTAINTY_CEILINGS, useRuleEngineContext} from './RuleEngineCont
 /**
  * 规则引擎 v2 配置编辑器：只编辑两轴参数。
  *
- * 影响强度四档的代表分，关联确定性五档的等级上限；机制本身由维度策略代码
+ * 影响强度四档的代表因子，关联确定性五档的等级上限；机制本身由维度策略代码
  * 声明，不在页面里自由编辑。
  */
 
@@ -19,16 +19,22 @@ const CERTAINTY_KEYS = [
 ] as const;
 const LEVELS = ['P1', 'P2', 'P3', 'P4'] as const;
 
-const IMPACT_HINTS: Record<string, string> = {
-  critical: '失信 / 红色预警',
-  high: '涉诉 / 橙色预警',
-  medium: '法人变更 / 黄色预警',
-  low: '一般变更 / 蓝色预警',
-};
-
 export const ImpactPolicyEditor: React.FC = () => {
-  const {draft, updateDraft, mode} = useRuleEngineContext();
+  const {draft, updateDraft, mode, dimension} = useRuleEngineContext();
   const disabled = mode !== 'config';
+  const policies = dimension?.impactPolicies ?? [];
+
+  /** 该档位的代表因子：取本维度真实声明的机制行（同档最多两行，用「、」连接） */
+  const bandFactor = (band: string): string => {
+    const factors = Array.from(
+      new Set(
+        policies
+          .filter((row) => row.band === band && row.factor.trim() !== '')
+          .map((row) => row.factor),
+      ),
+    );
+    return factors.length > 0 ? factors.slice(0, 2).join('、') : '—';
+  };
 
   const setCeiling = (key: string, level: string) => {
     updateDraft({
@@ -52,7 +58,7 @@ export const ImpactPolicyEditor: React.FC = () => {
                 {band}
               </b>
               <span className="mt-1 block text-[10px] text-slate-500 dark:text-slate-400">
-                {IMPACT_HINTS[band]}
+                {bandFactor(band)}
               </span>
             </div>
           ))}

@@ -20,10 +20,10 @@ export interface RuleEngineExplainersProps {
 }
 
 /**
- * 配置项语义说明层（组件归属 todo 10）。
+ * 配置项语义说明层（组件归属 todo 10，v2 双轴口径）。
  *
- * 为匹配柱、事件类型、严重程度分值、关联类型分值、分级阈值、信号过滤规则
- * 各提供「一句定义 + 一个例子 + 当前值含义」，并解释总分公式与两条封顶规则。
+ * 为匹配柱、事件类型、影响强度、关联确定性、维度例外、信号过滤规则
+ * 各提供「一句定义 + 一个例子 + 当前值含义」，并解释定档公式与五档确定性上限。
  * 文案集中在 `ruleEngineExplainerCopy.ts`，本文件只负责紧凑渲染：
  * 定义行内常显，例子与当前值收在可展开的 details 里，避免淹没界面。
  */
@@ -67,7 +67,7 @@ export const RuleEngineExplainers: React.FC<RuleEngineExplainersProps> = ({mode,
         ))}
       </div>
 
-      <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2 xl:grid-cols-3">
         <article
           data-testid="rule-engine-explainer-total-score"
           className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f8fafc] dark:bg-slate-950/40 p-3"
@@ -86,12 +86,16 @@ export const RuleEngineExplainers: React.FC<RuleEngineExplainersProps> = ({mode,
 
         <article
           data-testid="rule-engine-explainer-level-caps"
-          className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f8fafc] dark:bg-slate-950/40 p-3"
+          className="min-w-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f8fafc] dark:bg-slate-950/40 p-3 xl:col-span-2"
         >
-          <h3 className="text-[12px] font-bold text-[#424751] dark:text-slate-300">等级封顶规则</h3>
-          <div className="mt-1 space-y-1.5">
+          <h3 className="text-[12px] font-bold text-[#424751] dark:text-slate-300">确定性上限</h3>
+          <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {LEVEL_CAP_RULES.map((rule) => (
-              <div key={rule.id}>
+              <div
+                key={rule.id}
+                data-testid={`rule-engine-explainer-ceiling-${rule.id}`}
+                className="min-w-0 rounded-lg border border-slate-200/70 bg-white/60 px-2 py-1.5 dark:border-slate-700/60 dark:bg-slate-900/40"
+              >
                 <p className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
                   <span>{rule.title}</span>
                   <span className="rounded-full bg-[#eef6ff] px-2 py-0.5 text-[10px] font-bold text-[#004782] dark:bg-blue-950/40 dark:text-blue-300">

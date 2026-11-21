@@ -29,6 +29,12 @@ function renderEditor(mode: 'config' | 'observation' = 'config') {
     role: 'admin',
     draft: draft(),
     updateDraft,
+    dimension: {
+      impactPolicies: [
+        {mechanism: '灾害性天气', band: 'high', factor: '预警颜色 / 灾害现象'},
+        {mechanism: '一般天气', band: 'medium', factor: '预警级别'},
+      ],
+    },
   } as unknown as RuleEngineContextValue;
   render(
     <RuleEngineContext.Provider value={value}>
@@ -45,7 +51,11 @@ describe('ImpactPolicyEditor', () => {
     expect(screen.queryAllByRole('spinbutton')).toHaveLength(0);
     expect(screen.getAllByRole('combobox')).toHaveLength(5);
     expect(screen.getByText('critical')).toBeInTheDocument();
-    expect(screen.getByText('失信 / 红色预警')).toBeInTheDocument();
+    // 每档代表因子取自该维度真实声明的 impactPolicies，不再硬编码企业/气象文案
+    expect(screen.getByText('预警颜色 / 灾害现象')).toBeInTheDocument();
+    expect(screen.getByText('预警级别')).toBeInTheDocument();
+    // 该维度未声明 critical / low 档机制时显示占位符
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
     expect(screen.getByLabelText('主体精确上限')).toHaveValue('P1');
   });
 

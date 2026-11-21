@@ -1,5 +1,6 @@
 import React from 'react';
 import {CERTAINTY_LABELS} from './ImpactCertaintyMatrix';
+import {ImpactScoreFlow} from './ImpactScoreFlow';
 
 /** 矩阵选中格与当前轨迹明细的最小展示。 */
 
@@ -26,21 +27,47 @@ function labelOf(certainty: string): string {
   return CERTAINTY_LABELS[certainty as keyof typeof CERTAINTY_LABELS] ?? certainty;
 }
 
+interface StatProps {
+  label: string;
+  value: string;
+  title?: string;
+  mono?: boolean;
+  className?: string;
+}
+
+const Stat: React.FC<StatProps> = ({label, value, title, mono, className = ''}) => (
+  <div
+    className={`flex min-w-0 flex-col justify-center rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-900/40 ${className}`}
+  >
+    <dt className="text-[11px] text-slate-500 dark:text-slate-400">{label}</dt>
+    <dd
+      title={title}
+      className={`mt-0.5 truncate text-[13.5px] font-bold text-[#101d28] dark:text-white ${
+        mono ? 'font-mono' : ''
+      }`}
+    >
+      {value}
+    </dd>
+  </div>
+);
+
 export const ImpactMatrixDetail: React.FC<ImpactMatrixDetailProps> = ({
   selection,
   traceDetail,
 }) => {
   if (selection === null) return null;
   const detail = traceDetail ?? {};
+  // 机制与因子只属于轨迹实际落点的那一格：其它格子只是被点选，挂上同档位机制会失真。
   const matchesTrace =
     detail.impact_level === selection.impact && detail.certainty === selection.certainty;
   const mechanism =
-    typeof detail.impact_mechanism === 'string' ? detail.impact_mechanism : '';
-  const facts = Array.isArray(detail.impact_facts)
-    ? detail.impact_facts.filter((item): item is string => typeof item === 'string')
-    : [];
+    matchesTrace && typeof detail.impact_mechanism === 'string' ? detail.impact_mechanism : '';
+  const factorText =
+    matchesTrace && Array.isArray(detail.impact_facts)
+      ? detail.impact_facts.filter((item): item is string => typeof item === 'string').join('、')
+      : '';
   const forced =
-    detail.forced_rule !== null && typeof detail.forced_rule === 'object'
+    detail.forced_rule && typeof detail.forced_rule === 'object'
       ? (detail.forced_rule as Record<string, unknown>)
       : null;
   const forcedName = typeof forced?.name === 'string' ? forced.name : '';
@@ -48,48 +75,63 @@ export const ImpactMatrixDetail: React.FC<ImpactMatrixDetailProps> = ({
   return (
     <section
       data-testid="impact-matrix-detail"
-      className="rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm dark:border-slate-700/60 dark:bg-slate-800/60"
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200/80 bg-white/80 p-4 shadow-sm dark:border-slate-700/60 dark:bg-slate-800/60"
     >
-      <div className="flex items-baseline gap-2">
+      <header className="flex items-start justify-between gap-2">
         <b
-          className={`text-[24px] font-black leading-none ${
+          aria-label={`最终等级 ${selection.level}`}
+          className={`text-[32px] font-black leading-none ${
             LEVEL_TEXT[selection.level] ?? ''
           }`}
         >
           {selection.level}
         </b>
-        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-          {selection.impact} × {labelOf(selection.certainty)}
-        </span>
-      </div>
-      <dl className="mt-3 grid grid-cols-[64px_1fr] gap-y-1.5 text-[12px]">
-        <dt className="text-slate-500 dark:text-slate-400">影响强度</dt>
-        <dd className="font-bold text-[#101d28] dark:text-white">
-          {selection.impact}
-        </dd>
-        <dt className="text-slate-500 dark:text-slate-400">关联确定性</dt>
-        <dd className="text-[#101d28] dark:text-white">
-          {labelOf(selection.certainty)} · 上限 {selection.ceiling}
-        </dd>
-        {matchesTrace && mechanism && (
-          <>
-            <dt className="text-slate-500 dark:text-slate-400">机制</dt>
-            <dd className="text-[#101d28] dark:text-white">{mechanism}</dd>
-          </>
+        {matchesTrace && (
+          <span className="shrink-0 rounded-full border border-[#007aff]/40 bg-[#007aff]/10 px-2 py-0.5 text-[10.5px] font-bold text-[#007aff] dark:text-blue-300">
+            当前轨迹
+          </span>
         )}
-        {matchesTrace && facts.length > 0 && (
-          <>
-            <dt className="text-slate-500 dark:text-slate-400">因子</dt>
-            <dd className="text-[#101d28] dark:text-white">{facts.join('、')}</dd>
-          </>
-        )}
-        {forcedName && (
-          <>
-            <dt className="text-slate-500 dark:text-slate-400">强制</dt>
-            <dd className="text-[#101d28] dark:text-white">{forcedName}</dd>
-          </>
-        )}
+      </header>
+
+      <dl className="grid flex-1 grid-cols-2 gap-2">
+        <Stat label="影响强度" value={selection.impact} />
+        <Stat label="关联确定性" value={labelOf(selection.certainty)} />
+        <Stat
+          label="确定性上限"
+          value={selection.ceiling}
+          mono
+          className={mechanism === '' ? 'col-span-2' : ''}
+        />
+        {mechanism !== '' && <Stat label="影响机制" value={mechanism} title={mechanism} />}
       </dl>
+
+      {factorText !== '' && (
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">判定因子</span>
+          <span
+            title={factorText}
+            className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[#101d28] dark:text-white"
+          >
+            {factorText}
+          </span>
+        </div>
+      )}
+
+      {forcedName !== '' && (
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">强制规则</span>
+          <span
+            title={forcedName}
+            className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[#101d28] dark:text-white"
+          >
+            {forcedName}
+          </span>
+        </div>
+      )}
+
+      <div className="mt-auto border-t border-slate-100 pt-3 dark:border-slate-800">
+        <ImpactScoreFlow detail={traceDetail ?? null} />
+      </div>
     </section>
   );
 };

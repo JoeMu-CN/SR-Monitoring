@@ -52,27 +52,37 @@ const EMPTY_FILTER_CONFIG = {
 };
 
 /**
- * todo 10 必需的六个说明模块（ID 与标题独立硬编码，不依赖生产数组枚举）。
+ * v2 必需的六个说明模块（ID 与标题独立硬编码，不依赖生产数组枚举）。
  * 缺模块、改 ID 或标题漂移都会先在这里失败；生产数组须与本清单互为镜像。
  */
 const REQUIRED_EXPLAINERS: ReadonlyArray<{id: string; title: string}> = [
   {id: 'match-columns', title: '匹配柱'},
   {id: 'event-types', title: '事件类型'},
-  {id: 'severity-scores', title: '严重程度分值'},
-  {id: 'association-scores', title: '关联类型分值'},
-  {id: 'level-thresholds', title: '分级阈值'},
+  {id: 'impact-band', title: '影响强度'},
+  {id: 'certainty', title: '关联确定性'},
+  {id: 'dimension-exceptions', title: '维度例外'},
   {id: 'signal-filter', title: '信号过滤规则'},
 ];
 
-/**
- * 总分公式分项字段 → 后端 ScoringSettings 默认值（scoring.py:44-47），显式硬编码。
- * 不从 `TOTAL_SCORE_FORMULA.parts` 推导；文案若把默认值写成固定值，此表会直接失败。
- */
-const TOTAL_SCORE_FIELD_DEFAULTS: ReadonlyArray<{field: string; anchor: string; value: number}> = [
-  {field: 'credibility_weight', anchor: '来源可信度', value: 0.2},
-  {field: 'timeliness_with_date', anchor: '有发布时间', value: 10},
-  {field: 'timeliness_without_date', anchor: '无发布时间', value: 5},
-  {field: 'product_relevance_score', anchor: '产品相关性', value: 5},
+/** v2 五档确定性上限镜像（独立硬编码，防止文案与后端默认上限漂移）。 */
+const REQUIRED_CEILINGS: ReadonlyArray<{id: string; title: string; cap: string}> = [
+  {id: 'entity-exact', title: '主体精确', cap: '上限 P1'},
+  {id: 'site-district', title: '区县精确', cap: '上限 P2'},
+  {id: 'site-region', title: '省市', cap: '上限 P3'},
+  {id: 'product-industry', title: '产品 / 行业', cap: '上限 P3'},
+  {id: 'macro', title: '国家 / 币种', cap: '上限 P4'},
+];
+
+/** v1 五项加法评分的标志性字样：v2 说明层中一项都不许残留。 */
+const V1_COPY_MARKERS: readonly string[] = [
+  '严重程度分值',
+  '关联类型分值',
+  '分级阈值',
+  '总分 = 严重程度',
+  '上限 100 分',
+  '85',
+  '65',
+  '40',
 ];
 
 /** viewer 壳路径渲染用的最小维度夹具（观察态数据全部由 mock 提供）。 */
@@ -90,6 +100,12 @@ const viewerDimension = (): MonitoringDimension => ({
   forcedRules: [],
   contentItems: ['地震', '台风'],
   dataSources: [],
+  impactPolicies: [
+    {mechanism: '气象灾害', band: 'critical', factor: '台风红色预警'},
+    {mechanism: '地质灾害', band: 'high', factor: '滑坡 / 泥石流'},
+  ],
+  impactMechanisms: {'气象灾害': 1},
+  certaintyCeilings: {entity_exact: 'P1', site_region: 'P3'},
 });
 
 beforeEach(() => {
@@ -104,7 +120,7 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-describe('规则引擎配置项语义说明层（todo 10）', () => {
+describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
   it('六个必需说明模块全部渲染：ID/标题独立核对，每卡含定义、例子与当前值', () => {
     render(<RuleEngineExplainers mode="observation" />);
 
@@ -123,66 +139,74 @@ describe('规则引擎配置项语义说明层（todo 10）', () => {
     expect(productionPairs).toEqual(requiredPairs);
   });
 
+  it('说明层不再残留 v1 五项加法评分的分值/阈值字样', () => {
+    render(<RuleEngineExplainers mode="observation" />);
+
+    const text = screen.getByTestId('rule-engine-explainers').textContent ?? '';
+    for (const marker of V1_COPY_MARKERS) {
+      expect(text, `v2 说明层不得再出现 v1 字样「${marker}」`).not.toContain(marker);
+    }
+  });
+
+  it('影响强度、关联确定性、维度例外三张卡承载 v2 双轴语义', () => {
+    render(<RuleEngineExplainers mode="observation" />);
+
+    const impact = screen.getByTestId('rule-engine-explainer-impact-band');
+    expect(within(impact).getByText(/失信 \/ 被执行 → critical/)).toBeInTheDocument();
+    expect(impact).toHaveTextContent('开庭 / 法院公告 → high');
+    expect(impact).toHaveTextContent('critical → high → medium → low');
+
+    const certainty = screen.getByTestId('rule-engine-explainer-certainty');
+    expect(certainty).toHaveTextContent('主体精确（上限 P1）');
+    expect(certainty).toHaveTextContent('产品 / 行业（上限 P3）');
+    expect(certainty).toHaveTextContent('可在配置态调整');
+
+    const exceptions = screen.getByTestId('rule-engine-explainer-dimension-exceptions');
+    expect(exceptions).toHaveTextContent('硬上限');
+    expect(exceptions).toHaveTextContent('例外只在维度层声明，全局层不接受强制规则');
+  });
+
+  it('定档公式为「取更宽松者」，上限卡为五张确定性上限', () => {
+    render(<RuleEngineExplainers mode="observation" />);
+
+    const formulaCard = screen.getByTestId('rule-engine-explainer-total-score');
+    expect(within(formulaCard).getByText('定档公式')).toBeInTheDocument();
+    expect(within(formulaCard).getByText(TOTAL_SCORE_FORMULA.formula)).toBeInTheDocument();
+    expect(within(formulaCard).getByText(TOTAL_SCORE_FORMULA.note)).toBeInTheDocument();
+    expect(TOTAL_SCORE_FORMULA.formula).toContain('取更宽松者');
+    expect(TOTAL_SCORE_FORMULA.parts).toHaveLength(3);
+
+    const formulaItems = within(formulaCard).getAllByRole('listitem').map((item) => item.textContent ?? '');
+    expect(formulaItems.some((item) => item.includes('影响档位') && item.includes('critical → P1'))).toBe(true);
+    expect(
+      formulaItems.some((item) => item.includes('关联确定性上限') && item.includes('主体 P1') && item.includes('国家币种 P4')),
+    ).toBe(true);
+    expect(formulaItems.some((item) => item.includes('强制规则命中时直接按规则等级定级'))).toBe(true);
+    expect(formulaCard).toHaveTextContent('上限只会把等级压低，不会抬高');
+    expect(formulaCard).toHaveTextContent('high × 省市 = P3');
+
+    const capsCard = screen.getByTestId('rule-engine-explainer-level-caps');
+    expect(within(capsCard).getByText('确定性上限')).toBeInTheDocument();
+    expect(LEVEL_CAP_RULES).toHaveLength(5);
+    const productionCeilings = LEVEL_CAP_RULES.map((rule) => `${rule.id}:${rule.title}:${rule.cap}`).sort();
+    const requiredCeilings = REQUIRED_CEILINGS.map((rule) => `${rule.id}:${rule.title}:${rule.cap}`).sort();
+    expect(productionCeilings).toEqual(requiredCeilings);
+
+    for (const {id, title, cap} of REQUIRED_CEILINGS) {
+      const card = within(capsCard).getByTestId(`rule-engine-explainer-ceiling-${id}`);
+      expect(within(card).getByText(title)).toBeInTheDocument();
+      expect(within(card).getByText(cap)).toBeInTheDocument();
+      // 每张上限卡都必须给出一句成因说明，不能只有标题与等级
+      expect(card.textContent?.length ?? 0).toBeGreaterThan(title.length + cap.length + 4);
+    }
+    expect(capsCard).toHaveTextContent('强制规则是上限的唯一例外');
+  });
+
   it('匹配柱说明覆盖 currency（结算币种，经济与金融维度，todo 19）', () => {
     render(<RuleEngineExplainers mode="observation" />);
 
     const card = screen.getByTestId('rule-engine-explainer-match-columns');
     expect(within(card).getByText(/结算币种/)).toBeInTheDocument();
-  });
-
-  it('包含总分公式与两条封顶规则的关键词，公式默认值明确标注为「按当前配置/默认」', () => {
-    render(<RuleEngineExplainers mode="observation" />);
-
-    const formulaCard = screen.getByTestId('rule-engine-explainer-total-score');
-    expect(screen.getByText('总分公式')).toBeInTheDocument();
-    expect(within(formulaCard).getByText(TOTAL_SCORE_FORMULA.formula)).toBeInTheDocument();
-    expect(within(formulaCard).getByText(TOTAL_SCORE_FORMULA.note)).toBeInTheDocument();
-
-    // 字段 → 默认值映射独立硬编码核对；每个含默认数字的分项必须声明「按当前配置/默认」
-    const formulaItems = within(formulaCard).getAllByRole('listitem').map((item) => item.textContent ?? '');
-    for (const {field, anchor, value} of TOTAL_SCORE_FIELD_DEFAULTS) {
-      const item = formulaItems.find((text) => text.includes(anchor));
-      expect(item, `总分公式缺少字段 ${field}（锚点「${anchor}」）对应分项`).toBeDefined();
-      expect(item ?? '', `字段 ${field} 的默认值 ${value} 应出现在文案中`).toContain(String(value));
-      expect(item ?? '', `字段 ${field} 的默认值必须标注为按当前配置/默认，不能写成固定值`).toMatch(/按当前配置|默认/);
-    }
-    expect(formulaCard).toHaveTextContent('上限 100 分');
-
-    expect(screen.getByTestId('rule-engine-explainer-level-caps')).toBeInTheDocument();
-    expect(LEVEL_CAP_RULES).toHaveLength(2);
-    expect(screen.getByText('只命中「国家」柱')).toBeInTheDocument();
-    expect(screen.getByText('最高 P4')).toBeInTheDocument();
-    expect(screen.getByText('未命中主体精确匹配')).toBeInTheDocument();
-    expect(screen.getByText('最高 P2')).toBeInTheDocument();
-  });
-
-  it('分值/阈值文案与前后端共享默认常量一致（防止文案漂移）', () => {
-    render(<RuleEngineExplainers mode="observation" />);
-
-    const severityText = screen.getByTestId('rule-engine-explainer-severity-scores').textContent ?? '';
-    for (const value of Object.values(DEFAULT_SEVERITY_SCORES)) {
-      expect(severityText).toContain(String(value));
-    }
-
-    const associationText = screen.getByTestId('rule-engine-explainer-association-scores').textContent ?? '';
-    for (const value of Object.values(DEFAULT_ASSOCIATION_SCORES)) {
-      expect(associationText).toContain(String(value));
-    }
-
-    const thresholdText = screen.getByTestId('rule-engine-explainer-level-thresholds').textContent ?? '';
-    expect(thresholdText).toContain('85 / 65 / 40');
-  });
-
-  it('匹配柱说明覆盖 currency「结算币种」；关联类型说明含「结算币种 15」（todo 19 标签补齐）', () => {
-    render(<RuleEngineExplainers mode="observation" />);
-
-    // 匹配柱：后端 MatchColumn 已含 currency，说明文案不能漏掉这根经济/金融维度的柱
-    const matchColumns = screen.getByTestId('rule-engine-explainer-match-columns').textContent ?? '';
-    expect(matchColumns).toContain('结算币种');
-
-    // 关联类型：DEFAULT_ASSOCIATION_SCORES 已含 currency=15，文案必须如实标注该默认值
-    const association = screen.getByTestId('rule-engine-explainer-association-scores').textContent ?? '';
-    expect(association).toContain('结算币种 15');
   });
 
   it('信号过滤文案包含四个要点，viewer 观察态只读可读', async () => {
@@ -220,7 +244,7 @@ describe('规则引擎配置项语义说明层（todo 10）', () => {
     for (const entry of RULE_ENGINE_EXPLAINERS) {
       expect(screen.getByTestId(`rule-engine-explainer-${entry.id}`)).toBeInTheDocument();
     }
-    expect(screen.getByText('总分公式')).toBeInTheDocument();
+    expect(screen.getByText('定档公式')).toBeInTheDocument();
   });
 
   it('viewer 从 RuleEngineView 切到全局 Tab 后真实只读路径可读说明层（无 role 门控）', async () => {
@@ -256,19 +280,17 @@ describe('规则引擎配置项语义说明层（todo 10）', () => {
     // 保证本用例验证的是可见面板而非 jsdom 对 hidden 的容忍。
     fireEvent.click(screen.getByRole('button', {name: '全局规则'}));
     expect(screen.getByTestId('rule-engine-tabpanel-global')).not.toHaveAttribute('hidden');
-    expect(screen.getByTestId('rule-engine-tabpanel-global')).not.toHaveAttribute('hidden');
 
     const section = await screen.findByTestId('rule-engine-explainers');
     expect(section).toHaveAttribute('data-mode', 'observation');
     // align-T 迁移：embedded 模式去掉自身顶部标题「规则语义说明」，标题改由全局层分节卡
-    // summary 承担。断言改为「分节卡存在 + summary 标题正确 + 分节 body 内含说明层内容」，
-    // 语义等价于原「说明层区块内可读到标题」，且标题与内容的归属关系仍然成立。
+    // summary 承担。断言改为「分节卡存在 + summary 标题正确 + 分节 body 内含说明层内容」。
     const sectionCard = section.closest('details') as HTMLElement;
     expect(sectionCard).not.toBeNull();
     expect(sectionCard.querySelector('summary') as HTMLElement).toHaveTextContent('规则语义说明');
     expect(screen.getByTestId('rule-engine-global-layer')).toContainElement(section);
 
-    // 六个必需模块与总分公式/封顶规则在 viewer 真实壳路径全部可读
+    // 六个 v2 模块与定档公式/五档上限在 viewer 真实壳路径全部可读
     for (const {id, title} of REQUIRED_EXPLAINERS) {
       const card = within(section).getByTestId(`rule-engine-explainer-${id}`);
       expect(within(card).getByText(title)).toBeInTheDocument();
@@ -277,6 +299,8 @@ describe('规则引擎配置项语义说明层（todo 10）', () => {
     }
     expect(within(section).getByTestId('rule-engine-explainer-total-score')).toBeInTheDocument();
     expect(within(section).getByTestId('rule-engine-explainer-level-caps')).toBeInTheDocument();
+    expect(within(section).getByText('定档公式')).toBeInTheDocument();
+    expect(within(section).getAllByTestId(/^rule-engine-explainer-ceiling-/)).toHaveLength(5);
 
     // viewer 无法进入配置态：切换按钮禁用，点击后说明层仍可读且不残留写控件
     const toggle = screen.getByTestId('rule-engine-mode-toggle');

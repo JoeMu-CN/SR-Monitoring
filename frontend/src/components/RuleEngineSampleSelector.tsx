@@ -47,7 +47,6 @@ export const RuleEngineSampleSelector: React.FC<RuleEngineSampleSelectorProps> =
   const usesBuiltinSample = samples.length === 0;
   const builtinEventLabel =
     options.event_types.find((option) => option.value === builtinSample.eventType)?.label ?? builtinSample.eventType;
-  const selectedSample = samples.find((sample) => sample.id === selectedSampleId) ?? null;
 
   return (
     <div data-testid="rule-engine-sample-selector" className="min-w-0">
@@ -59,7 +58,7 @@ export const RuleEngineSampleSelector: React.FC<RuleEngineSampleSelectorProps> =
       </div>
 
       {samples.length === 0 ? (
-        <div className="mt-1.5 space-y-1.5">
+        <div className="mt-1.5">
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="样例事件选择">
             <button
               type="button"
@@ -73,7 +72,7 @@ export const RuleEngineSampleSelector: React.FC<RuleEngineSampleSelectorProps> =
             </button>
           </div>
           {usesBuiltinSample ? (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
               当前无可选的真实样例事件，已用内置样例事件演示（非真实数据）：事件类型「{builtinEventLabel}」· 严重程度
               「{SEVERITY_LABELS[builtinSample.severity] ?? builtinSample.severity}」· 来源可信度
               {builtinSample.credibility}。产生真实提醒后可在此切换。
@@ -81,42 +80,31 @@ export const RuleEngineSampleSelector: React.FC<RuleEngineSampleSelectorProps> =
           ) : null}
         </div>
       ) : (
-        <div className="mt-1.5 space-y-1.5">
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="样例事件选择">
+        <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="样例事件选择">
+          <button
+            type="button"
+            data-testid="rule-matrix-sample-latest"
+            aria-pressed={selectedSampleId === null}
+            onClick={() => onSelectSample(null)}
+            className={`${CHIP_BASE} ${selectedSampleId === null ? CHIP_ACTIVE : CHIP_IDLE}`}
+          >
+            最近一条
+          </button>
+          {samples.map((sample) => (
             <button
+              key={sample.id}
               type="button"
-              data-testid="rule-matrix-sample-latest"
-              aria-pressed={selectedSampleId === null}
-              onClick={() => onSelectSample(null)}
-              className={`${CHIP_BASE} ${selectedSampleId === null ? CHIP_ACTIVE : CHIP_IDLE}`}
+              data-testid={`rule-matrix-sample-${sample.id}`}
+              aria-pressed={selectedSampleId === sample.id}
+              onClick={() => onSelectSample(sample.id)}
+              title={formatSampleTime(sample.updated_at)}
+              className={`${CHIP_BASE} ${selectedSampleId === sample.id ? CHIP_ACTIVE : CHIP_IDLE}`}
             >
-              最近一条
+              {/* 公司名过长时只让它自己出省略号：等级用 shrink-0 固定不被吞掉 */}
+              <span className="min-w-0 truncate">{sample.supplier_name}</span>
+              <span className="shrink-0">· {sample.level}</span>
             </button>
-            {samples.map((sample) => (
-              <button
-                key={sample.id}
-                type="button"
-                data-testid={`rule-matrix-sample-${sample.id}`}
-                aria-pressed={selectedSampleId === sample.id}
-                onClick={() => onSelectSample(sample.id)}
-                title={formatSampleTime(sample.updated_at)}
-                className={`${CHIP_BASE} ${selectedSampleId === sample.id ? CHIP_ACTIVE : CHIP_IDLE}`}
-              >
-                {/* 公司名过长时只让它自己出省略号：等级用 shrink-0 固定不被吞掉 */}
-                <span className="min-w-0 truncate">{sample.supplier_name}</span>
-                <span className="shrink-0">· {sample.level}</span>
-              </button>
-            ))}
-          </div>
-          {selectedSample ? (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              已选样例：{selectedSample.supplier_name} · {selectedSample.level}
-            </p>
-          ) : (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              当前展示该维度最近一条提醒的轨迹；选择其它样例会按该提醒重新加载。
-            </p>
-          )}
+          ))}
         </div>
       )}
     </div>

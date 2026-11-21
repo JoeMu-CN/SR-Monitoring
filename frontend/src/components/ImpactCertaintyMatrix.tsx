@@ -36,13 +36,21 @@ export const IMPACT_LEVEL: Record<ImpactKey, string> = {
 
 const LEVEL_RANK: Record<string, number> = {P1: 1, P2: 2, P3: 3, P4: 4};
 
-const DEFAULT_CEILINGS: Record<CertaintyKey, string> = {
+export const DEFAULT_CEILINGS: Record<CertaintyKey, string> = {
   entity_exact: 'P1',
   site_district: 'P2',
   site_region: 'P3',
   product_industry: 'P3',
   macro: 'P4',
 };
+
+/** 某确定性档位的上限：维度配置优先，缺省回落默认表，未知键回落 P4（与后端一致） */
+export function resolveCeiling(
+  certainty: string,
+  ceilings?: Record<string, string> | null,
+): string {
+  return ceilings?.[certainty] ?? DEFAULT_CEILINGS[certainty as CertaintyKey] ?? 'P4';
+}
 
 const LEVEL_CLASS: Record<string, string> = {
   P1: 'bg-red-500/10 text-red-600 dark:text-red-400',
@@ -94,34 +102,34 @@ export const ImpactCertaintyMatrix: React.FC<ImpactCertaintyMatrixProps> = ({
   return (
     <section
       data-testid="impact-certainty-matrix"
-      className="space-y-2 rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm dark:border-slate-700/60 dark:bg-slate-800/60"
+      className="rounded-xl border border-slate-200/80 bg-white/80 p-3 shadow-sm dark:border-slate-700/60 dark:bg-slate-800/60"
     >
-      <h2 className="font-bold text-[15px] text-[#101d28] dark:text-white">
+      <h2 className="mb-2 text-[13.5px] font-bold text-[#101d28] dark:text-white">
         影响强度 × 关联确定性
       </h2>
       <div className="overflow-x-auto">
         <div
-          className="grid min-w-[620px] gap-[3px]"
-          style={{gridTemplateColumns: '72px repeat(5, minmax(96px, 1fr))'}}
+          className="mx-auto grid min-w-[560px] max-w-[640px] gap-1"
+          style={{gridTemplateColumns: '56px repeat(5, minmax(0, 1fr))'}}
         >
           <div aria-hidden="true" />
           {CERTAINTY_ORDER.map((certainty) => (
             <div
               key={certainty}
-              className="border-b border-slate-200/80 px-1 pb-1.5 text-center dark:border-slate-700/60"
+              className="border-b border-slate-200/80 px-0.5 pb-1 text-center dark:border-slate-700/60"
             >
-              <b className="block text-[11px] font-bold text-[#101d28] dark:text-white">
+              <b className="block truncate text-[11px] font-bold text-[#101d28] dark:text-white">
                 {CERTAINTY_LABELS[certainty]}
               </b>
-              <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+              <span className="block text-[10px] leading-tight text-slate-500 dark:text-slate-400">
                 上限 {ceilings[certainty]}
               </span>
             </div>
           ))}
           {IMPACT_ORDER.map((impact) => (
             <React.Fragment key={impact}>
-              <div className="flex flex-col justify-center pr-1 text-right">
-                <b className="text-[11px] font-bold text-[#101d28] dark:text-white">
+              <div className="flex items-center justify-end pr-1.5">
+                <b className="truncate text-[10.5px] font-bold text-[#101d28] dark:text-white">
                   {impact}
                 </b>
               </div>
@@ -132,6 +140,7 @@ export const ImpactCertaintyMatrix: React.FC<ImpactCertaintyMatrixProps> = ({
                 const cellPoints = points.filter(
                   (point) => point.impact === impact && point.certainty === certainty,
                 );
+                const firstPoint = cellPoints[0];
                 return (
                   <button
                     key={`${impact}-${certainty}`}
@@ -147,25 +156,27 @@ export const ImpactCertaintyMatrix: React.FC<ImpactCertaintyMatrixProps> = ({
                         ceiling: ceilings[certainty],
                       })
                     }
-                    className={`flex min-h-[52px] cursor-pointer flex-col justify-center rounded-lg border px-1.5 py-1.5 text-left transition hover:border-slate-300 dark:hover:border-slate-600 ${
+                    className={`relative flex h-[60px] cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border px-1 text-center transition hover:border-slate-300 dark:hover:border-slate-600 ${
                       LEVEL_CLASS[level]
                     } ${
                       isSelected
-                        ? 'border-[#007aff] ring-2 ring-[#007aff]/60'
+                        ? 'border-[#007aff] ring-2 ring-[#007aff]/50'
                         : 'border-transparent'
                     }`}
                   >
-                    <span className="text-[12.5px] font-extrabold leading-none">
+                    <span className="text-[17px] font-black leading-none">
                       {level}
                     </span>
-                    {cellPoints.map((point) => (
-                      <span
-                        key={point.id}
-                        className="mt-1 truncate text-[10px] text-slate-500 dark:text-slate-400"
-                      >
-                        {point.label}
+                    {firstPoint && (
+                      <span className="block max-w-full truncate text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-300">
+                        {firstPoint.label}
                       </span>
-                    ))}
+                    )}
+                    {cellPoints.length > 1 && (
+                      <span className="absolute right-1 top-1 font-mono text-[9px] font-bold text-slate-500 dark:text-slate-400">
+                        +{cellPoints.length - 1}
+                      </span>
+                    )}
                   </button>
                 );
               })}

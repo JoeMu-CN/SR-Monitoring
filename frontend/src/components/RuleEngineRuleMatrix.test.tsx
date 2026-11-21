@@ -9,7 +9,7 @@ import {RuleEngineSampleSelector} from './RuleEngineSampleSelector';
 
 afterEach(cleanup);
 
-// —— 夹具：9 个事件类型（后端 _EVENT_TYPE_LABELS 的完整集合）——
+// —— 夹具：9 个事件类型（覆盖后端 _EVENT_TYPE_LABELS 的常用子集）——
 const EVENT_TYPES: RuleEngineOptions['event_types'] = [
   {value: 'weather', label: '天气'},
   {value: 'geological', label: '地质灾害'},
@@ -44,8 +44,8 @@ const baseDimension = (overrides: Partial<MonitoringDimension>): MonitoringDimen
   icon: 'landscape',
   enabled: true,
   ruleId: 'natural-v1',
+  // v1 分值字段仍随类型存在，但 v2 总表不得再读取它们
   severityScores: {critical: 35, high: 28, medium: 20, low: 10},
-  // 关联分值夹具覆盖 6 组中的 4 组；alias/site_text 刻意低于组内主键，用于证明「组内取最高计入」
   associationScores: {registry_no: 30, legal_name: 25, alias: 18, site_distance: 20, site_text: 16, product: 12},
   thresholds: {p1: 85, p2: 65, p3: 40},
   matchColumns: ['entity', 'location', 'product'],
@@ -56,6 +56,14 @@ const baseDimension = (overrides: Partial<MonitoringDimension>): MonitoringDimen
     {code: 'nmc-weather', name: '中央气象台', status: 'connected', linked: true, enabled: true, adapterStatus: 'builtin', lastCollectedAt: null, validSignalCount: 12},
     {code: 'usgs', name: 'USGS', status: 'planned', linked: false, enabled: null, adapterStatus: null, lastCollectedAt: null, validSignalCount: null},
   ],
+  impactPolicies: [
+    {mechanism: '气象灾害', band: 'critical', factor: '台风红色预警'},
+    {mechanism: '气象灾害', band: 'high', factor: '暴雨橙色预警'},
+    {mechanism: '地质灾害', band: 'high', factor: '滑坡 / 泥石流'},
+    {mechanism: '物流中断', band: 'medium', factor: '港口封航'},
+  ],
+  impactMechanisms: {'气象灾害': 2, '物流中断': 0},
+  certaintyCeilings: {entity_exact: 'P1', site_region: 'P3'},
   ...overrides,
 });
 
@@ -72,9 +80,15 @@ const geopoliticalDimension = () =>
     dataSources: [
       {code: 'ofac-sdn', name: 'OFAC SDN', status: 'connected', linked: true, enabled: true, adapterStatus: 'builtin', lastCollectedAt: null, validSignalCount: 3},
     ],
+    impactPolicies: [
+      {mechanism: '贸易摩擦', band: 'critical', factor: '全面制裁 / 禁运'},
+      {mechanism: '贸易摩擦', band: 'high', factor: '出口管制 / 关税'},
+      {mechanism: '地缘冲突', band: 'high', factor: '武装冲突'},
+    ],
+    impactMechanisms: {'贸易摩擦': 1},
   });
 
-/** 第三个维度：已停用，声明了 corporate/judicial/compliance/other，但不得接管任何行。 */
+/** 第三个维度：已停用，声明了 corporate/judicial/compliance/other，但不得接管任何事件类型。 */
 const disabledPolicyDimension = () =>
   baseDimension({
     id: 'policy',
@@ -84,6 +98,11 @@ const disabledPolicyDimension = () =>
     eventTypes: ['corporate', 'judicial', 'compliance', 'other'],
     matchColumns: ['entity', 'country', 'industry'],
     dataSources: [],
+    impactPolicies: [
+      {mechanism: '监管政策', band: 'medium', factor: '行业监管新规'},
+      {mechanism: '准入限制', band: 'critical', factor: '许可证吊销'},
+    ],
+    impactMechanisms: {},
   });
 
 const samples: DimensionTraceSampleRead[] = [
@@ -92,8 +111,7 @@ const samples: DimensionTraceSampleRead[] = [
 ];
 
 const defaultProps = (overrides: Partial<RuleEngineRuleMatrixProps> = {}): RuleEngineRuleMatrixProps => ({
-  dimensions: [naturalDimension(), geopoliticalDimension(),
-  ],
+  dimensions: [naturalDimension(), geopoliticalDimension()],
   options: options(),
   optionsError: '',
   samples: [],
@@ -106,10 +124,14 @@ const renderMatrix = (overrides: Partial<RuleEngineRuleMatrixProps> = {}) => {
   return render(<RuleEngineRuleMatrix {...props} />);
 };
 
+/** 主表（规则总表）与事件类型归属小表都以 <table> 渲染，主表恒在第一位。 */
+const rulesTable = (): HTMLElement => screen.getAllByRole('table')[0];
+const eventTypeTable = (): HTMLElement => screen.getAllByRole('table')[1];
+
 const row = (eventType: string) => screen.getByTestId(`rule-matrix-row-${eventType}`);
 
 /**
- * 数据行 testid 精确匹配：排除同前缀的 `rule-matrix-row-toggle`（展开按钮）与
+ * 事件类型数据行 testid 精确匹配：排除同前缀的 `rule-matrix-row-toggle`（展开按钮）与
  * `rule-matrix-row-detail`（行内详情容器，折叠态仍在 DOM），避免前缀碰撞。
  */
 const DATA_ROW_TESTID = /^rule-matrix-row-(?!toggle$|detail$).+$/;
@@ -122,11 +144,108 @@ const rowDetail = (eventType: string): HTMLElement => {
   return element;
 };
 
-describe('规则矩阵表：行=事件类型，列=接管维度与规则口径', () => {
-  it('给定 9 个事件类型与两个启用维度：默认只渲染 5 个接管行，4 个无接管折叠进汇总行', () => {
+describe('规则总表：按维度列出全部影响机制（v2 双轴口径）', () => {
+  it('主表行 = 维度 × 机制 × 档位，维度与机制按 rowspan 合并，命中按机制只出现一次', () => {
     renderMatrix();
 
-    // 数据行 testid 精确匹配（排除 toggle/detail 同前缀）；无接管类型默认折叠，不渲染数据行
+    // 7 条机制规则（自然环境 4 + 地缘政治 3），维度与命中汇总都在标题行
+    expect(screen.getAllByTestId('rule-matrix-rule-row')).toHaveLength(7);
+    expect(screen.getByTestId('rule-matrix-summary')).toHaveTextContent('7 条机制规则 · 2 个维度');
+
+    // 表头：维度 / 机制 / 档位 / 因子 / 命中
+    const headers = within(rulesTable()).getAllByRole('columnheader').map((item) => item.textContent);
+    expect(headers).toEqual(['维度', '机制', '档位', '因子', '命中']);
+
+    // 维度列：显示维度名 + 该维度规则条数，rowspan 覆盖该维度全部行
+    const naturalHeader = screen.getByTestId('rule-matrix-dimension-natural');
+    expect(naturalHeader).toHaveAttribute('rowspan', '4');
+    expect(within(naturalHeader).getByText('自然环境')).toBeInTheDocument();
+    expect(within(naturalHeader).getByText('4 条')).toBeInTheDocument();
+    const geopoliticalHeader = screen.getByTestId('rule-matrix-dimension-geopolitical');
+    expect(geopoliticalHeader).toHaveAttribute('rowspan', '3');
+    expect(within(geopoliticalHeader).getByText('地缘政治与安全')).toBeInTheDocument();
+    expect(within(geopoliticalHeader).getByText('3 条')).toBeInTheDocument();
+
+    // 生效状态徽标：启用维度用信息蓝
+    expect(screen.getByTestId('rule-matrix-dimension-state-natural')).toHaveTextContent('启用');
+    expect(screen.getByTestId('rule-matrix-dimension-state-geopolitical')).toHaveTextContent('启用');
+
+    // 机制列：同一机制只出现一次（rowspan 覆盖它的多条档位行）
+    expect(screen.getAllByText('气象灾害')).toHaveLength(1);
+    expect(within(rulesTable()).getByText('气象灾害')).toHaveAttribute('rowspan', '2');
+
+    // 命中数：来自 impactMechanisms，按机制只出现一次；未命中显示 0
+    const weatherHits = screen.getByTestId('rule-matrix-hit-natural-气象灾害');
+    expect(weatherHits).toHaveTextContent('2');
+    expect(weatherHits).toHaveAttribute('rowspan', '2');
+    expect(screen.getByTestId('rule-matrix-hit-natural-地质灾害')).toHaveTextContent('0');
+    expect(screen.getByTestId('rule-matrix-hit-natural-物流中断')).toHaveTextContent('0');
+    expect(screen.getByTestId('rule-matrix-hit-geopolitical-贸易摩擦')).toHaveTextContent('1');
+
+    // 档位与因子逐条展开
+    expect(within(rulesTable()).getAllByText('critical')).toHaveLength(2);
+    expect(within(rulesTable()).getAllByText('high')).toHaveLength(4);
+    expect(within(rulesTable()).getByText('台风红色预警')).toBeInTheDocument();
+    expect(within(rulesTable()).getByText('港口封航')).toBeInTheDocument();
+  });
+
+  it('不再使用 v1 的 severityScores / associationScores / p1_min 字段', () => {
+    renderMatrix();
+
+    for (const removed of ['分值摘要', '严重程度分值', '关联类型分值', '分级阈值', '相关强制规则']) {
+      expect(screen.queryByRole('columnheader', {name: removed})).not.toBeInTheDocument();
+    }
+    expect(screen.queryByTestId('rule-matrix-score-summary')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rule-matrix-severity-scores')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rule-matrix-association-scores')).not.toBeInTheDocument();
+    expect(screen.queryByText('严重 35·28·20·10')).not.toBeInTheDocument();
+    expect(screen.queryByText('关联最高 30')).not.toBeInTheDocument();
+    expect(screen.queryByText('≥85')).not.toBeInTheDocument();
+  });
+
+  it('启用/停用维度都按各自声明出规则行：第三个维度追加 2 行、不合并进前两个维度', () => {
+    renderMatrix({
+      dimensions: [naturalDimension(), geopoliticalDimension(), disabledPolicyDimension()],
+    });
+
+    expect(screen.getAllByTestId('rule-matrix-rule-row')).toHaveLength(9);
+    expect(screen.getByTestId('rule-matrix-summary')).toHaveTextContent('9 条机制规则 · 3 个维度');
+    const policyHeader = screen.getByTestId('rule-matrix-dimension-policy');
+    expect(policyHeader).toHaveAttribute('rowspan', '2');
+    expect(within(policyHeader).getByText('政策法规')).toBeInTheDocument();
+    expect(screen.getByTestId('rule-matrix-hit-policy-监管政策')).toHaveTextContent('0');
+
+    // 已停用维度仍列全量规则，但必须带中性灰徽标，不能让读者以为它在生效
+    const policyState = screen.getByTestId('rule-matrix-dimension-state-policy');
+    expect(policyState).toHaveTextContent('已停用');
+    expect(policyState.className).toContain('bg-slate-100');
+    expect(policyState.className).not.toContain('red');
+    expect(screen.getByTestId('rule-matrix-dimension-state-natural')).toHaveTextContent('启用');
+  });
+
+  it('没有维度声明影响机制时给出空态，而不是伪造规则行', () => {
+    renderMatrix({
+      dimensions: [baseDimension({impactPolicies: [], impactMechanisms: {}})],
+    });
+
+    expect(screen.queryAllByTestId('rule-matrix-rule-row')).toHaveLength(0);
+    expect(screen.getByTestId('rule-matrix-summary')).toHaveTextContent('0 条机制规则 · 0 个维度');
+    expect(within(rulesTable()).getByText('当前没有维度声明影响机制规则。')).toBeInTheDocument();
+  });
+});
+
+describe('事件类型归属小表（主表下方）', () => {
+  it('默认只渲染 5 个接管行，4 个无接管折叠进汇总行', () => {
+    renderMatrix();
+
+    expect(within(eventTypeTable()).getAllByRole('columnheader').map((item) => item.textContent)).toEqual([
+      '事件类型',
+      '接管维度',
+      '信源可用性',
+      '展开',
+    ]);
+    expect(screen.getByTestId('rule-matrix-event-type-summary')).toHaveTextContent('9 个事件类型 · 5 个已接管');
+
     expect(dataRows()).toHaveLength(5);
     for (const eventType of ['corporate', 'judicial', 'compliance', 'other']) {
       expect(screen.queryByTestId(`rule-matrix-row-${eventType}`)).not.toBeInTheDocument();
@@ -137,12 +256,8 @@ describe('规则矩阵表：行=事件类型，列=接管维度与规则口径',
       '另有 4 个事件类型当前无启用维度接管：企业经营、司法、合规、其他',
     );
 
-    // 有启用维度接管的事件类型显示维度名
     expect(within(row('weather')).getByText('自然环境')).toBeInTheDocument();
-    expect(within(row('geological')).getByText('自然环境')).toBeInTheDocument();
-    expect(within(row('logistics')).getByText('自然环境')).toBeInTheDocument();
     expect(within(row('geopolitical')).getByText('地缘政治与安全')).toBeInTheDocument();
-    expect(within(row('trade_policy')).getByText('地缘政治与安全')).toBeInTheDocument();
 
     // 展开汇总行后，无接管事件类型渲染数据行并明确标注
     fireEvent.click(within(unownedSummary).getByRole('button'));
@@ -151,13 +266,9 @@ describe('规则矩阵表：行=事件类型，列=接管维度与规则口径',
       expect(within(row(eventType)).getByText('当前无启用维度接管')).toBeInTheDocument();
     }
     expect(dataRows()).toHaveLength(9);
-
-    expect(screen.getByTestId('rule-matrix-summary')).toHaveTextContent(
-      /共 9 个事件类型：5 个由启用维度接管，\s*4 个当前无接管/,
-    );
   });
 
-  it('已停用维度不接管事件类型：展开汇总行后显示无接管且各规则列以「—」占位', () => {
+  it('已停用维度不接管事件类型：信源列以「—」占位', () => {
     renderMatrix({
       dimensions: [naturalDimension(), geopoliticalDimension(), disabledPolicyDimension()],
     });
@@ -169,11 +280,10 @@ describe('规则矩阵表：行=事件类型，列=接管维度与规则口径',
 
     expect(within(row('compliance')).getByText('当前无启用维度接管')).toBeInTheDocument();
     expect(within(row('compliance')).queryByText('政策法规')).not.toBeInTheDocument();
-    // 数据行内：分值摘要/信源可用性 两列以「—」占位（无接管则来源未知）
-    expect(within(row('compliance')).getAllByText('—')).toHaveLength(2);
-    // 行内详情（默认折叠）内：匹配柱/严重程度分值/关联类型分值/分级阈值 均以「—」占位，强制规则为「无」
+    expect(within(row('compliance')).getAllByText('—')).toHaveLength(1);
+    // 行内详情：启用匹配柱以「—」占位，强制规则为「无」
     const complianceDetail = rowDetail('compliance');
-    expect(within(complianceDetail).getAllByText('—')).toHaveLength(4);
+    expect(within(complianceDetail).getAllByText('—')).toHaveLength(1);
     expect(within(complianceDetail).getByText('无')).toBeInTheDocument();
   });
 
@@ -192,33 +302,14 @@ describe('规则矩阵表：行=事件类型，列=接管维度与规则口径',
       ],
     });
     expect(within(row('weather')).getByText('无已接入信源')).toBeInTheDocument();
-    // align-T 迁移：表层文案由「声明 1 个，均未接入」改为「0/1 已接入」+ 灰点状态。
-    // 「0/1 已接入」等价承载「声明 1 个、均未接入」的事实（接入数 0 / 声明数 1），
-    // 状态语义由上一行的「无已接入信源」承担；数据口径（summarizeSources）未变。
     expect(within(row('weather')).getByText('0/1 已接入')).toBeInTheDocument();
   });
 
-  it('列覆盖分值摘要/信源可用性，其余口径在可展开的行内详情中', () => {
+  it('行内详情只保留 v2 仍有效的口径：启用匹配柱与相关强制规则', () => {
     renderMatrix();
 
-    // 表头为 5 列新结构
-    for (const header of ['事件类型', '接管维度', '分值摘要', '信源可用性', '展开']) {
-      expect(screen.getByRole('columnheader', {name: header})).toBeInTheDocument();
-    }
-    // 已移出表头的旧列不得再充当列头
-    for (const removed of ['启用匹配柱', '严重程度分值', '关联类型分值', '分级阈值', '相关强制规则']) {
-      expect(screen.queryByRole('columnheader', {name: removed})).not.toBeInTheDocument();
-    }
-
     const weatherRow = row('weather');
-    // 分值摘要列：严重程度四项与关联类型最高分的真实分值来自维度配置
-    const scoreSummary = within(weatherRow).getByTestId('rule-matrix-score-summary');
-    expect(scoreSummary).toHaveTextContent('严重 35·28·20·10');
-    expect(scoreSummary).toHaveTextContent('关联最高 30');
-    // 信源可用性列仍在表层单元格：新形态为「N/M 已接入」（mono 主文案）+ 圆点状态。
-    // align-T 迁移：具体有效信号数（12）已不在表层与行内详情中渲染，等价信息由
-    // 「有信号」状态点承载（validSignalCount>0 → 品牌色圆点），故以状态语义断言替代，
-    // 并核对圆点确为「信号存在」的品牌色形态而非灰点。
+    // 信源可用性：主文案 mono「N/M 已接入」+ 状态点
     expect(within(weatherRow).getByText('1/2 已接入')).toBeInTheDocument();
     const weatherSignalState = within(weatherRow).getByText('有信号');
     expect(weatherSignalState.querySelector('span[aria-hidden="true"]')).toHaveClass('bg-[#007aff]');
@@ -228,28 +319,16 @@ describe('规则矩阵表：行=事件类型，列=接管维度与规则口径',
     fireEvent.click(within(weatherRow).getByTestId('rule-matrix-row-toggle'));
     expect(rowDetail('weather')).toBeVisible();
 
-    // 展开后从详情内断言被移除列的完整口径
     const weatherDetail = within(rowDetail('weather'));
+    expect(weatherDetail.getByText('启用匹配柱')).toBeInTheDocument();
     expect(weatherDetail.getByText('主体、地点、产品')).toBeInTheDocument();
-    const severityCell = weatherDetail.getByTestId('rule-matrix-severity-scores');
-    for (const pair of ['严重 35', '高 28', '中 20', '低 10']) {
-      expect(severityCell).toHaveTextContent(pair);
-    }
-    // 关联分值按原型收敛为 6 项分组（组内取最高计入）：法人全称/别名取 25、地点取 20，
-    // 未配置的行业/国家以「—」占位
-    expect(weatherDetail.getByText('关联分值（6 项，取最高计入）')).toBeInTheDocument();
-    const associationCell = weatherDetail.getByTestId('rule-matrix-association-scores');
-    for (const pair of ['注册号 30', '法人全称 / 别名 25', '地点 20', '产品 12', '行业 —', '国家 —']) {
-      expect(associationCell).toHaveTextContent(pair);
-    }
-    // 6 项目录恰好 6 个子项；被合并的旧独立标签不再作为单项出现
-    expect(associationCell.querySelectorAll(':scope > span')).toHaveLength(6);
-    expect(associationCell).not.toHaveTextContent('地点距离');
-    expect(associationCell).not.toHaveTextContent('地点文本');
-    expect(weatherDetail.getByText('≥85')).toBeInTheDocument();
-    expect(weatherDetail.getByText('≥65')).toBeInTheDocument();
-    expect(weatherDetail.getByText('≥40')).toBeInTheDocument();
+    expect(weatherDetail.getByText('相关强制规则')).toBeInTheDocument();
     expect(weatherDetail.getByText('无')).toBeInTheDocument();
+    // 分值与阈值细节已随 v2 移除
+    expect(weatherDetail.queryByTestId('rule-matrix-severity-scores')).toBeNull();
+    expect(weatherDetail.queryByTestId('rule-matrix-association-scores')).toBeNull();
+    expect(weatherDetail.queryByText('分级阈值')).toBeNull();
+    expect(weatherDetail.queryByText('分值明细')).toBeNull();
 
     // 地缘政治行的行内详情承载相关强制规则
     const geopoliticalRow = row('geopolitical');
@@ -261,7 +340,7 @@ describe('规则矩阵表：行=事件类型，列=接管维度与规则口径',
     expect(within(geopoliticalRow).getByText('1/1 已接入')).toBeInTheDocument();
   });
 
-  it('行来自接口选项（数据驱动，不是静态伪数据）：选项变少时行数随之变化', () => {
+  it('事件类型行来自接口选项；规则总表仍来自维度声明（两者数据源独立）', () => {
     renderMatrix({
       options: {
         match_columns: ['entity'],
@@ -273,13 +352,14 @@ describe('规则矩阵表：行=事件类型，列=接管维度与规则口径',
       },
     });
 
-    // 数据行 testid 精确匹配（排除 toggle/detail 同前缀）；两个选项都由启用维度接管
     expect(dataRows()).toHaveLength(2);
     expect(screen.getByTestId('rule-matrix-row-weather')).toBeInTheDocument();
     expect(screen.getByTestId('rule-matrix-row-trade_policy')).toBeInTheDocument();
     expect(screen.queryByTestId('rule-matrix-row-geopolitical')).not.toBeInTheDocument();
-    // 两个选项均有接管维度，不渲染无接管汇总行
     expect(screen.queryByTestId('rule-matrix-unowned-summary')).not.toBeInTheDocument();
+    expect(screen.getByTestId('rule-matrix-event-type-summary')).toHaveTextContent('2 个事件类型 · 2 个已接管');
+    // 事件类型选项变少不影响按维度声明的规则总表
+    expect(screen.getAllByTestId('rule-matrix-rule-row')).toHaveLength(7);
   });
 });
 
@@ -339,7 +419,6 @@ describe('样例驱动矩阵高亮（选择器 #17 已迁至证据卡，此处�
     expect(row('geopolitical')).toHaveAttribute('data-active', 'true');
     expect(within(row('geopolitical')).getByText('当前样例')).toBeInTheDocument();
     expect(row('weather')).toHaveAttribute('data-active', 'false');
-    expect(screen.getByText(/已选样例：北岭实业 · P1/)).toBeInTheDocument();
 
     // 切回第一条：高亮回到天气行
     fireEvent.click(screen.getByTestId('rule-matrix-sample-11'));
@@ -398,14 +477,22 @@ describe('窄屏滚动与失败降级', () => {
 
     const scroll = screen.getByTestId('rule-engine-rule-matrix-scroll');
     expect(scroll.className).toContain('overflow-x-auto');
-    // 滚动容器内部不得再有滚动容器
+    // 滚动容器内部不得再有滚动容器，两张表共用同一个滚动区
     expect(scroll.querySelectorAll('.overflow-x-auto')).toHaveLength(0);
-    // 整个矩阵区块只有这一个横向滚动容器
     expect(screen.getByTestId('rule-engine-rule-matrix').querySelectorAll('.overflow-x-auto')).toHaveLength(1);
-    // 表格自适应铺满、不设强制最小宽度（min-w-* 已移除），横向滚动只由唯一容器兜底
-    const table = screen.getByRole('table');
-    expect(table.className).toContain('w-full');
-    expect(table.className).not.toContain('min-w-');
+
+    // 两张表都固定布局并明确列宽，避免「命中」被挤到最右、左侧列挤成一团
+    for (const table of screen.getAllByRole('table')) {
+      expect(table.className).toContain('w-full');
+      expect(table.className).toContain('table-fixed');
+      expect(table.className).not.toContain('min-w-');
+    }
+    const ruleColumns = Array.from(rulesTable().querySelectorAll('colgroup > col'));
+    expect(ruleColumns).toHaveLength(5);
+    expect((ruleColumns[0] as HTMLElement).style.width).toBe('18%');
+    expect((ruleColumns[4] as HTMLElement).style.width).toBe('9%');
+    const eventColumns = Array.from(eventTypeTable().querySelectorAll('colgroup > col'));
+    expect(eventColumns).toHaveLength(4);
   });
 
   it('选项接口失败时降级为可访问错误提示（role=alert），不渲染表格也不崩溃', () => {
@@ -416,7 +503,7 @@ describe('窄屏滚动与失败降级', () => {
     });
 
     const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('规则矩阵表加载失败');
+    expect(alert).toHaveTextContent('规则总表加载失败');
     expect(alert).toHaveTextContent('HTTP 503');
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     expect(screen.getByTestId('rule-engine-rule-matrix')).toBeInTheDocument();

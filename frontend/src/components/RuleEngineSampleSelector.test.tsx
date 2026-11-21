@@ -51,18 +51,16 @@ describe('样例事件选择器（#17：证据卡内）', () => {
     expect(screen.getByTestId('rule-matrix-sample-latest')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('rule-matrix-sample-11')).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByTestId('rule-matrix-sample-12')).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByText(/当前展示该维度最近一条提醒的轨迹/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('rule-matrix-sample-12'));
     expect(onSelectSample).toHaveBeenCalledWith(12);
   });
 
-  it('选中某条样例：该按钮 aria-pressed=true，并展示已选摘要', () => {
+  it('选中某条样例：该按钮 aria-pressed=true', () => {
     renderSelector({selectedSampleId: 12});
 
     expect(screen.getByTestId('rule-matrix-sample-12')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('rule-matrix-sample-latest')).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByText('已选样例：北岭实业 · P1')).toBeInTheDocument();
   });
 
   it('无真实样例：使用内置样例事件兜底并显式标注非真实数据，点击回传 null', () => {

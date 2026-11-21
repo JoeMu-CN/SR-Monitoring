@@ -3,10 +3,9 @@ import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {api, ApiError, GlobalScoringPatchPayload, SandboxResult} from '../api';
 import {MonitoringDimension} from '../types';
 import {SignalFilterSection} from './SignalFilterSection';
-import {ImpactCertaintyMatrix} from './ImpactCertaintyMatrix';
+import {ImpactCertaintyMatrix, resolveCeiling, resolveLevel} from './ImpactCertaintyMatrix';
 import {ImpactMatrixDetail} from './ImpactMatrixDetail';
 import type {ImpactMatrixSelection} from './ImpactMatrixDetail';
-import {ImpactScoreFlow} from './ImpactScoreFlow';
 import {ImpactMechanismTable} from './ImpactMechanismTable';
 import {RuleEngineDimensionSources} from './RuleEngineDimensionSources';
 import {RuleEngineMatchColumns} from './RuleEngineMatchColumns';
@@ -277,16 +276,30 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
     const certainty =
       typeof traceDetail.certainty === 'string' ? traceDetail.certainty : null;
     if (!impact || !certainty) return [];
-    const score = typeof traceDetail.impact === 'number' ? traceDetail.impact : null;
     const mechanism =
       typeof traceDetail.impact_mechanism === 'string'
         ? traceDetail.impact_mechanism
         : '';
-    const label = [mechanism, score]
-      .filter((value) => value !== null && value !== '')
-      .join(' ');
-    return [{id: 'trace', impact, certainty, label: label || '当前轨迹'}];
+    // 格内只放一个短标签：机制名即可定位命中来源，分数与长文案留给右栏判定卡。
+    return [{id: 'trace', impact, certainty, label: mechanism || '当前轨迹'}];
   }, [traceDetail]);
+
+  /**
+   * hero 的「当前判定」永远有值：用户点选优先；否则落在当前轨迹所在格；轨迹也不可用时
+   * 回落到矩阵中部（medium × site_region），保证右栏不会因未选中而整块留白。
+   */
+  const heroSelection = useMemo<ImpactMatrixSelection>(() => {
+    if (matrixSelection) return matrixSelection;
+    const impact =
+      typeof traceDetail?.impact_level === 'string' ? traceDetail.impact_level : 'medium';
+    const certainty =
+      typeof traceDetail?.certainty === 'string' ? traceDetail.certainty : 'site_region';
+    const ceiling =
+      typeof traceDetail?.certainty_ceiling === 'string'
+        ? traceDetail.certainty_ceiling
+        : resolveCeiling(certainty, selectedDim.certaintyCeilings);
+    return {impact, certainty, level: resolveLevel(impact, ceiling), ceiling};
+  }, [matrixSelection, traceDetail, selectedDim]);
 
   // 切换维度时清空矩阵选中格，避免详情卡残留上一维度的坐标。
   useEffect(() => {
@@ -559,6 +572,16 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
               </span>
               {effectiveMode === 'observation' ? '进入配置模式' : '返回观察模式'}
             </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange(activeTab === 'global' ? 'dimension' : 'global')}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12px] font-bold text-[#424751] hover:border-[#004782] hover:text-[#004782] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-300 dark:hover:text-blue-300"
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                {activeTab === 'global' ? 'arrow_back' : 'account_tree'}
+              </span>
+              {activeTab === 'global' ? '返回维度视图' : '全局规则'}
+            </button>
             <span className="text-slate-500 dark:text-slate-400">当前权限：{isAdmin ? '规则管理' : '只读'}</span>
           </div>
         </div>
@@ -623,7 +646,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
               className="space-y-6 min-w-0"
             >
               {effectiveMode === 'observation' ? (
-                <div data-testid="rule-engine-observation" data-mode={effectiveMode} className="space-y-4">
+                <div data-testid="rule-engine-observation" data-mode={effectiveMode} className="space-y-3">
                   {data.globalConfigError && (
                     <div role="alert" className="text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 dark:text-red-300 dark:bg-red-950/30 dark:border-red-900">
                       全局配置加载失败：{data.globalConfigError}
@@ -646,22 +669,26 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                     </div>
                   </div>
 
-                  <ImpactCertaintyMatrix
-                    impactScores={selectedDim.impactScores}
-                    certaintyCeilings={selectedDim.certaintyCeilings}
-                    points={matrixPoints}
-                    selected={matrixSelection}
-                    onSelect={(cell) => setMatrixSelection(cell)}
-                  />
-
-                  <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[1.2fr_.8fr]">
-                    <ImpactMatrixDetail selection={matrixSelection} traceDetail={traceDetail} />
-                    <ImpactScoreFlow detail={traceDetail} />
+                  {/* hero：左侧矩阵、右侧当前判定 + 横向评分链路。右栏始终有内容
+                      （未点选时落在当前轨迹格），两栏等高，不再出现空的右列。 */}
+                  <div className="grid grid-cols-1 items-stretch gap-3 xl:grid-cols-[minmax(0,600px)_minmax(0,1fr)]">
+                    <ImpactCertaintyMatrix
+                      impactScores={selectedDim.impactScores}
+                      certaintyCeilings={selectedDim.certaintyCeilings}
+                      points={matrixPoints}
+                      selected={heroSelection}
+                      onSelect={(cell) => setMatrixSelection(cell)}
+                    />
+                    <ImpactMatrixDetail selection={heroSelection} traceDetail={traceDetail} />
                   </div>
 
-                  <ImpactMechanismTable counts={selectedDim.impactMechanisms} />
+                  <ImpactMechanismTable
+                    policies={selectedDim.impactPolicies}
+                    counts={selectedDim.impactMechanisms}
+                    totalAlerts={selectedDim.source?.active_alerts ?? 0}
+                  />
 
-                  <details className="rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm dark:border-slate-700/60 dark:bg-slate-800/60">
+                  <details className="rounded-xl border border-slate-200/80 bg-white/80 p-3 shadow-sm dark:border-slate-700/60 dark:bg-slate-800/60">
                     <summary className="cursor-pointer text-[12.5px] font-bold text-[#101d28] dark:text-white">
                       证据：信源与运行轨迹
                     </summary>
@@ -1012,7 +1039,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
               {/* 全局 Tab 说明段（原型 scheme-b-two-tabs.html:814-816）：进入即交代本 Tab 聚合的
                   四块公有内容及「全页只呈现一份」的口径，避免与维度视图的私有内容混淆 */}
               <p className="mb-4 max-w-[900px] text-[12.5px] leading-relaxed text-slate-500 dark:text-slate-400">
-                「全局规则」集中展示对所有维度生效的公有内容：规则语义说明、信号过滤、全局强制规则与规则矩阵表。此处内容与维度选择无关，全页只呈现一份。
+                「全局规则」集中展示对所有维度生效的公有内容：规则语义说明、信号过滤、维度例外规则与按维度分组的规则总表。此处内容与维度选择无关，全页只呈现一份。
               </p>
 
               {/* 配置态提示条（原型 :818-820）：仅在配置模式显示；告知本页可编辑项与保存入口的所在位置 */}
@@ -1022,9 +1049,9 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                 </div>
               )}
 
-              {/* 全局层：四件（规则语义说明 → 信号过滤规则 → 全局强制规则 → 规则矩阵表，顺序依据已批准原型）
+              {/* 全局层：规则语义说明 → 信号过滤规则 → 维度例外规则 → 规则总表与事件类型归属
                   物理移出维度内容区并只此一处挂载，原因：
-                  1) 它们本就与具体维度无关（全局配置/过滤规则/矩阵表是全维度共用），留在维度区会暗示「每个维度各自配置」，
+                  1) 它们本就与具体维度无关（全局配置/过滤规则/总表是全维度共用），留在维度区会暗示「每个维度各自配置」，
                      造成语义歧义；2) 每个挂载实例都会各自发起全局配置/信号过滤请求，按维度或按 Tab 复制副本会重复请求；
                   3) 容器位于维度面板的 motion key（`${selectedDim.id}-${effectiveMode}`）之外，
                      切维度/切模式不会重挂，子组件状态不重置；全页每个 testid 恰好一次。 */}
@@ -1065,16 +1092,6 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                   activeEventType={data.trace?.event?.event_type ?? null}
                 />
               </section>
-            </div>
-
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => handleTabChange(activeTab === 'global' ? 'dimension' : 'global')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12px] font-bold text-[#424751] hover:border-[#004782] hover:text-[#004782] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
-              >
-                {activeTab === 'global' ? '返回维度视图' : '全局规则'}
-              </button>
             </div>
         </div>
       </div>

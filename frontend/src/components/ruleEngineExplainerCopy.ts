@@ -1,14 +1,14 @@
 /**
- * 规则引擎配置项语义说明文案（todo 10 单一事实来源）。
+ * 规则引擎配置项语义说明文案（todo 10 单一事实来源，v2 双轴口径）。
  *
  * 说明层组件 `RuleEngineExplainers.tsx` 与信号过滤区块 `SignalFilterSection.tsx`
  * 都从这里取文案，便于维护与测试；文案必须与后端语义保持一致，对应关系：
  * - 匹配柱语义：`backend/app/risks/engine/config.py`（entity/location/product/country/industry/currency）
  * - 事件类型互斥：`backend/app/risks/workbench_router.py`（占用冲突校验）
- * - 总分公式与两条封顶：`backend/app/risks/scoring.py`
- *   （compute_score / compute_level / apply_level_cap / apply_forced_rules）
+ * - 影响强度与关联确定性上限：`backend/app/risks/scoring.py`
+ *   （impact_level / certainty_ceiling 取更宽松者定级，强制规则为上限唯一例外）
+ * - 维度影响机制表：各维度 `impact_policy`（`backend/app/risks/engine/dimensions/*.py`）
  * - 信号过滤优先级：`backend/app/signals/relevance.py`（assess_signal_relevance）
- * - 默认分值/阈值以 `ScoringSettings` 与前端 `RuleEngineContext` 共享常量为准。
  */
 
 /** 单个配置项说明：一句定义 + 一个例子 + 当前值含义。 */
@@ -25,7 +25,10 @@ export interface RuleEngineExplainerEntry {
   current: string;
 }
 
-/** 六个配置项说明模块（匹配柱 / 事件类型 / 严重程度 / 关联类型 / 分级阈值 / 信号过滤）。 */
+/**
+ * 六个配置项说明模块（匹配柱 / 事件类型 / 影响强度 / 关联确定性 / 维度例外 / 信号过滤）。
+ * v2 不再有严重程度分值、关联类型分值与分级阈值三项。
+ */
 export const RULE_ENGINE_EXPLAINERS: readonly RuleEngineExplainerEntry[] = [
   {
     id: 'match-columns',
@@ -42,25 +45,25 @@ export const RULE_ENGINE_EXPLAINERS: readonly RuleEngineExplainerEntry[] = [
     current: '当前接管关系以各维度声明的事件类型为准；与其它维度冲突时保存会被拒绝。',
   },
   {
-    id: 'severity-scores',
-    title: '严重程度分值',
-    definition: '事件自身严重程度带来的基础分，是总分中占比最大的一项。',
-    example: '严重 35 分 > 高 28 分 > 中 20 分 > 低 10 分。',
-    current: '当前默认 35 / 28 / 20 / 10，可调范围 0–35。',
+    id: 'impact-band',
+    title: '影响强度',
+    definition: '事件本身能造成多大的供应影响，由信源结构化事实推导，分四档。',
+    example: '失信 / 被执行 → critical；开庭 / 法院公告 → high；法人变更 → medium；其他变更 → low。',
+    current: '当前档位序列 critical → high → medium → low；具体机制与因子见该维度影响机制表。',
   },
   {
-    id: 'association-scores',
-    title: '关联类型分值',
-    definition: '供应商与事件关联方式的强度分；同一供应商命中多种关联时取其中最高分计入。',
-    example: '注册号精确匹配 30 分，高于产品关键词匹配 12 分。',
-    current: '当前默认：注册号 30、法人全称/别名 25、地点 20、产品 12、行业 12、国家 8、结算币种 15；可调范围 0–30。',
+    id: 'certainty',
+    title: '关联确定性',
+    definition: '事件与供应商的关联有多确定，决定等级上限。',
+    example: '注册号 / 法人全称命中 = 主体精确（上限 P1）；只命中产品关键词 = 产品 / 行业（上限 P3）。',
+    current: '当前默认：主体 P1、区县 P2、省市 P3、产品行业 P3、国家币种 P4，可在配置态调整。',
   },
   {
-    id: 'level-thresholds',
-    title: '分级阈值',
-    definition: '将总分换算为 P1–P4 的分数线；低于 P3 线为 P4。',
-    example: '总分 ≥ 85 → P1，65–84 → P2，40–64 → P3，低于 40 → P4。',
-    current: '当前默认 85 / 65 / 40，必须满足 P1 > P2 > P3，否则保存会被拒绝。',
+    id: 'dimension-exceptions',
+    title: '维度例外',
+    definition: '关联确定性是硬上限；只有维度声明的例外规则能对特定组合突破上限。',
+    example: '制裁命中供应商主体 → P1；贸易管制命中供应商产品 / 行业 → P1。',
+    current: '例外只在维度层声明，全局层不接受强制规则。',
   },
   {
     id: 'signal-filter',
@@ -72,23 +75,23 @@ export const RULE_ENGINE_EXPLAINERS: readonly RuleEngineExplainerEntry[] = [
 ];
 
 /**
- * 总分公式说明（对应 scoring.compute_score：各分项相加，上限 100）。
- * 括号内数字是后端 `ScoringSettings` 的默认值（可经全局层/环境变量覆盖），
- * 文案必须保留「按当前配置」的前缀，避免把默认值写成不可调的固定值。
+ * 定档公式说明（v2 双轴：影响档位 × 关联确定性上限，取更宽松者）。
+ * 保留 `TOTAL_SCORE_FORMULA` 导出名，避免调用方与测试大范围改动；内容已是 v2 口径，
+ * 不再有严重程度/关联强度/来源可信度/时效性/产品相关性的加法总分。
  */
 export const TOTAL_SCORE_FORMULA = {
-  id: 'total-score',
-  title: '总分公式',
-  formula: '总分 = 严重程度 + 关联强度 + 来源可信度 + 时效性 + 产品相关性，上限 100 分。',
+  id: 'level-formula',
+  title: '定档公式',
+  formula: '等级 = 取更宽松者（影响档位，关联确定性上限）。',
   parts: [
-    '来源可信度 = round(来源可信度 × 权重)，权重按当前配置，默认 0.2',
-    '时效性 = 按当前配置计算（默认：有发布时间 10 分；无发布时间 5 分）',
-    '产品相关性 = 按当前配置计算（默认：命中供应产品 5 分；否则 0 分）',
+    '影响档位：critical → P1、high → P2、medium → P3、low → P4',
+    '关联确定性上限：主体 P1、区县 P2、省市 P3、产品行业 P3、国家币种 P4',
+    '强制规则命中时直接按规则等级定级，不再套用上式',
   ],
-  note: '强制规则命中时直接记满分 100 并按规则等级定级，不再套用上式。',
+  note: '上限只会把等级压低，不会抬高；例如 high × 省市 = P3。',
 } as const;
 
-/** 单条封顶规则说明（对应 scoring.apply_level_cap 的两个分支）。 */
+/** 单条确定性上限说明（对应 scoring 的 certainty_ceiling）。 */
 export interface LevelCapRuleCopy {
   id: string;
   title: string;
@@ -96,24 +99,42 @@ export interface LevelCapRuleCopy {
   explanation: string;
 }
 
-/** 两条封顶规则：只命中国家柱 → 最高 P4；未命中主体精确匹配 → 最高 P2。 */
+/** 五档关联确定性上限：主体精确 P1、区县 P2、省市 P3、产品/行业 P3、国家/币种 P4。 */
 export const LEVEL_CAP_RULES: readonly LevelCapRuleCopy[] = [
   {
-    id: 'country-only-max-p4',
-    title: '只命中「国家」柱',
-    cap: '最高 P4',
-    explanation: '仅有国家/区域这一条关联证据时（关联类型恰为 country），即使总分很高也只输出 P4。',
+    id: 'entity-exact',
+    title: '主体精确',
+    cap: '上限 P1',
+    explanation: '注册号或法人全称直接命中供应商主体，关联证据最硬，不压低等级。',
   },
   {
-    id: 'weak-association-max-p2',
-    title: '未命中主体精确匹配',
-    cap: '最高 P2',
-    explanation: '没有注册号 / 法人全称 / 别名等主体精确匹配时，达到 P1 线也压为 P2；只封顶 P1，不影响 P3/P4。',
+    id: 'site-district',
+    title: '区县精确',
+    cap: '上限 P2',
+    explanation: '只定位到供应商所在区县，同一区县内仍可能有多个候选主体，最高到 P2。',
+  },
+  {
+    id: 'site-region',
+    title: '省市',
+    cap: '上限 P3',
+    explanation: '地点证据只到省市一级，覆盖范围明显大于单个供应商，最高到 P3。',
+  },
+  {
+    id: 'product-industry',
+    title: '产品 / 行业',
+    cap: '上限 P3',
+    explanation: '只命中供应产品关键词或所属行业，事件与具体供应商的对应关系需人工确认。',
+  },
+  {
+    id: 'macro',
+    title: '国家 / 币种',
+    cap: '上限 P4',
+    explanation: '只有国家 / 区域或结算币种这一层证据，影响面覆盖整个市场而非单个供应商。',
   },
 ];
 
-/** 封顶与强制规则的先后顺序说明（apply_level_cap 先于 apply_forced_rules）。 */
-export const LEVEL_CAP_NOTE = '封顶在强制规则之前生效：强制规则命中时仍按规则等级定级。';
+/** 强制规则与上限的先后关系说明（v2：强制规则是上限的唯一例外）。 */
+export const LEVEL_CAP_NOTE = '强制规则是上限的唯一例外：命中时直接按规则等级定级。';
 
 /**
  * 信号过滤区块说明文案（必须覆盖四个要点：

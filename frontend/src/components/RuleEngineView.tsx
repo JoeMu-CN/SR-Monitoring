@@ -12,7 +12,7 @@ import {RuleEngineDimensionSources} from './RuleEngineDimensionSources';
 import {RuleEngineMatchColumns} from './RuleEngineMatchColumns';
 import {RuleEngineEventTypes} from './RuleEngineEventTypes';
 import {DimensionExceptions} from './DimensionExceptions';
-import {validateDimensionDraft} from './RuleEngineScoringEditor';
+import {validateDimensionDraft} from './ruleEngineValidation';
 import {ImpactPolicyEditor} from './ImpactPolicyEditor';
 import {RuleEnginePipelineV2} from './RuleEnginePipelineV2';
 import {RuleEngineRuleMatrix} from './RuleEngineRuleMatrix';

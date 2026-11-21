@@ -714,11 +714,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
             <div
               data-testid="rule-engine-dimension-header"
               aria-label={`${selectedDim.name} 维度概览（只读）`}
-              className={
-                effectiveMode === 'observation'
-                  ? 'hidden'
-                  : 'mb-2 rounded-2xl border border-slate-200/80 bg-white/80 p-5 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60'
-              }
+              className="hidden"
             >
               {/* 左右分栏比例 1fr / 1.6fr（原型 dim-layout 同构）：右侧三块 stats 需要横向空间。
                   旧 1.2fr/1fr 在 1440 桌面只给 stats 约 490px，内层三卡各剩 155px，「启用匹配柱」
@@ -731,31 +727,6 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                     <span className="font-mono text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
                       维度 {dimensionIndex} / {dimensions.length}
                     </span>
-                    {/* 启停控件：观察态为只读徽标；配置态（admin）为可操作开关。
-                        开关原在左栏维度列表内，随维度选择器迁入头卡；onToggleDimension 与权限门控不变。 */}
-                    {effectiveMode === 'config' ? (
-                      <label className="relative inline-flex cursor-pointer items-center">
-                        <input
-                          type="checkbox"
-                          aria-label={`${selectedDim.name} 启用状态`}
-                          checked={selectedDim.enabled}
-                          onChange={() => { if (isAdmin) void onToggleDimension(selectedDim.id); }}
-                          disabled={!isAdmin}
-                          className="sr-only peer"
-                        />
-                        <div className="w-9 h-5 bg-slate-200 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#004782]"></div>
-                      </label>
-                    ) : (
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          selectedDim.enabled
-                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
-                            : 'bg-slate-200 text-[#424751] dark:bg-slate-800 dark:text-slate-300'
-                        }`}
-                      >
-                        {selectedDim.enabled ? '已启用' : '已停用'}
-                      </span>
-                    )}
                   </div>
                   <h2 className="mt-1.5 text-[22px] font-bold leading-tight tracking-tight text-[#101d28] dark:text-white">
                     {selectedDim.name}
@@ -919,8 +890,8 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                 </div>
               ) : (
                 <div data-testid="rule-engine-config" data-mode={effectiveMode} className="space-y-6">
-                  {/* ①② 与观察态同一布局：≥1280px 两列（1.05fr / 1fr，items-start），窄屏回落单列 */}
-                  <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] xl:gap-4">
+                  {/* 配置态收敛为单列：配置卡 → 证据卡 → 沙箱，与观察态同一纵向节奏 */}
+                  <div className="space-y-6">
                   {/* ① 配置（维度级）锚点：包裹整张维度规则配置卡（头部 + 匹配柱/事件类型 + 评分编辑器 + configError + 提醒失效）。
                       data-dimension 是机械可校验的归属标记——切维度后必须同步为新的 selectedDim.id，
                       让「这段内容属于哪个维度」不依赖页面文案判断。 */}
@@ -942,13 +913,26 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                       {/* config-panel-head：一行标题（原型 scheme-b-two-tabs.html:698-701）。
                           规则 ID 是页面既有信息，保留在同一行右侧的 mono 位；原卡头的
                           取消/保存按钮已按原型 :742-747 移到卡底 config-actions。 */}
-                      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
                         <h2 className="font-bold text-[18px] text-[#101d28] dark:text-white">
                           维度级配置 · {selectedDim.name}
                         </h2>
-                        <span className="text-[11px] font-mono text-slate-400 font-bold">
-                          ID: {selectedDim.ruleId}
-                        </span>
+                        <div className="flex items-center gap-3">
+                          <span className="text-[11px] font-mono text-slate-400 font-bold">
+                            ID: {selectedDim.ruleId}
+                          </span>
+                          <label className="relative inline-flex cursor-pointer items-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`${selectedDim.name} 启用状态`}
+                              checked={selectedDim.enabled}
+                              onChange={() => { if (isAdmin) void onToggleDimension(selectedDim.id); }}
+                              disabled={!isAdmin}
+                              className="sr-only peer"
+                            />
+                            <div className="w-9 h-5 bg-slate-200 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#004782]"></div>
+                          </label>
+                        </div>
                       </div>
 
                       {/* 组①「匹配柱」（原型四组之一）与一并保留的「事件类型」：复用的两个子组件自身
@@ -1049,10 +1033,10 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                     </div>
                   </div>
 
-                  {/* ② 证据（维度级）锚点：与观察态同一 evidenceCard（信源 → 样例 → 运行轨迹），
-                      两态结构与顺序绝不分叉；同一时刻只渲染这一支，DimensionSources 全页只出现一次。 */}
-                  {evidenceCard}
                   </div>
+
+                  {/* ② 证据（维度级）：配置卡之后单独成块，保留信源 → 样例 → 轨迹的顺序 */}
+                  {evidenceCard}
 
                   <AnimatePresence initial={false}>
                     {sandboxOpen && (

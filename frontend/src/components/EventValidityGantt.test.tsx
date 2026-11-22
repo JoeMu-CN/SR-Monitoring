@@ -8,8 +8,10 @@ import {
   dayColumnWidth,
   formatGanttRange,
   ganttLabelStep,
+  riskItemMembers,
   type GanttMember,
 } from './EventValidityGantt';
+import type {RiskItem} from '../types';
 
 /** 用本地自然日构造时间，避免断言受运行环境时区影响。 */
 const day = (month: number, date: number, hour = 0): Date => new Date(2026, month - 1, date, hour);
@@ -402,5 +404,32 @@ describe('formatGanttRange', () => {
     expect(formatGanttRange(start, null)).toMatch(/^自 /);
     expect(formatGanttRange(null, end)).toMatch(/^至 /);
     expect(formatGanttRange(null, null)).toBeNull();
+  });
+});
+
+describe('riskItemMembers 有效期起点', () => {
+  it('单事件卡使用 eventStartAt 作为起点，不再只画截止日一天', () => {
+    const item = {
+      id: '1',
+      companyName: '测试供应商',
+      level: 'P2',
+      levelName: '高风险',
+      riskType: '司法风险',
+      eventType: 'judicial',
+      summary: '核查摘要',
+      aiConfidence: 90,
+      updatedTime: '2026-11-17 21:45',
+      source: '天眼查',
+      status: 'valid',
+      eventStartAt: '2026-11-17T13:45:00Z',
+      validUntil: '2026-12-17T13:45:00Z',
+    } as RiskItem;
+
+    const members = riskItemMembers(item);
+
+    expect(members).toHaveLength(1);
+    expect(members[0].startAt).toBe('2026-11-17T13:45:00Z');
+    const layout = buildGanttLayout(members, new Date('2026-11-22T00:00:00Z'), 'full');
+    expect(layout.rows[0].days).toBe(31);
   });
 });

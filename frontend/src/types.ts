@@ -22,6 +22,7 @@ export interface RiskItem {
   // 有效期派生状态（来自提醒/事件/信号的有效期字段）
   validityState?: string | null; // active|expired|revoked|superseded|conflicted|legacy（历史兼容：pending_classification|irrelevant）
   processingState?: string | null; // pending_classification|analyzed|filtered|no_trigger|classification_failed
+  eventStartAt?: string | null; // 有效期起点（信号发布/采集时间优先）
   validUntil?: string | null; // 截止时间
   reviewDueAt?: string | null; // 复核时间
   validityReason?: {code: string; anchor_source: string; details: Record<string, unknown>};

@@ -244,6 +244,8 @@ export interface RiskAlertRead {
   /** 代表信号的处理状态；后端无法确定时为 null。 */
   processing_state?: ProcessingState | null;
   valid_until: string | null;
+  /** 提醒有效期起点：信号发布时间/采集时间优先，缺失时回退事件开始/创建时间。 */
+  valid_from?: string | null;
   review_due_at: string | null;
   validity_policy_version: string | null;
   validity_reason: ValidityReasonRead;
@@ -2091,6 +2093,7 @@ export function mapRiskAlert(alert: RiskAlertRead): RiskItem {
     status: alert.status === 'current' ? 'valid' : 'invalid', overallScore: alert.score,
     validityState: alert.validity_state ?? undefined,
     processingState: alert.processing_state ?? undefined,
+    eventStartAt: alert.valid_from ?? alert.published_at ?? alert.event_start_at,
     validUntil: alert.valid_until,
     reviewDueAt: alert.review_due_at,
     validityReason: alert.validity_reason,

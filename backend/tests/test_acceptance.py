@@ -11,6 +11,7 @@
 8. 风险详情可打开原始来源并查看评分明细
 """
 
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
 from fastapi.testclient import TestClient
@@ -66,8 +67,10 @@ class AcceptanceProvider:
             ],
             affected_activities=["production"],
             affected_products=[],
-            start_at="2026-08-18T08:00:00+08:00",
-            end_at="2026-08-19T08:00:00+08:00",
+            # 事实时间取相对当前时间：历史事件过滤按真实时钟分档，固定日期会
+            # 让天气事件被判为历史事件而不生成提醒。
+            start_at=(datetime.now(UTC) - timedelta(days=1)).isoformat(),
+            end_at=datetime.now(UTC).isoformat(),
             summary_zh="台风影响上海华辰生产活动",
             evidence_sentences=["受台风影响，上海华辰精密制造有限公司暂停生产。"],
             confidence=0.9,

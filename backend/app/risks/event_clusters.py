@@ -99,6 +99,8 @@ class EventSnapshot:
     source_title: str
     published_at: datetime | None
     alerts: tuple[AlertSnapshot, ...]
+    # 代表信号的采集（核查）时间；发布时间缺失时作为有效期起点。
+    collected_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -111,6 +113,7 @@ class _EventAccumulator:
     source_code: str
     source_title: str
     published_at: datetime | None
+    collected_at: datetime | None
     alerts: list[AlertSnapshot] = field(default_factory=list)
 
 
@@ -130,14 +133,18 @@ def _load_locations(
 
 def _load_latest_sources(
     session: Session, event_ids: Sequence[int]
-) -> dict[int, tuple[str, str, datetime | None]]:
-    """每个事件最新的信号来源：``published_at desc nullslast, id desc``。"""
+) -> dict[int, tuple[str, str, datetime | None, datetime | None]]:
+    """每个事件最新的信号来源：``published_at desc nullslast, id desc``。
+
+    同时返回 ``collected_at``：发布时间缺失时用它作为有效期起点。
+    """
     rows = session.execute(
         select(
             RiskEventSignal.event_id,
             DataSource.code,
             DataSource.name,
             RawSignal.published_at,
+            RawSignal.collected_at,
         )
         .join(RawSignal, RiskEventSignal.signal_id == RawSignal.id)
         .join(DataSource, RawSignal.source_id == DataSource.id)
@@ -148,9 +155,9 @@ def _load_latest_sources(
             RawSignal.id.desc(),
         )
     ).all()
-    latest: dict[int, tuple[str, str, datetime | None]] = {}
-    for event_id, code, name, published_at in rows:
-        latest.setdefault(event_id, (code, name, published_at))
+    latest: dict[int, tuple[str, str, datetime | None, datetime | None]] = {}
+    for event_id, code, name, published_at, collected_at in rows:
+        latest.setdefault(event_id, (code, name, published_at, collected_at))
     return latest
 
 
@@ -190,8 +197,9 @@ def load_event_snapshots(
     for event, alert, match, supplier in rows:
         accumulator = accumulators.get(event.id)
         if accumulator is None:
-            source_code, source_title, published_at = sources_by_event.get(
-                event.id, (FALLBACK_SOURCE_CODE, FALLBACK_SOURCE_TITLE, None)
+            source_code, source_title, published_at, collected_at = sources_by_event.get(
+                event.id,
+                (FALLBACK_SOURCE_CODE, FALLBACK_SOURCE_TITLE, None, None),
             )
             accumulator = _EventAccumulator(
                 event=event,
@@ -208,6 +216,7 @@ def load_event_snapshots(
                 source_code=source_code,
                 source_title=source_title,
                 published_at=published_at,
+                collected_at=collected_at,
             )
             accumulators[event.id] = accumulator
         accumulator.alerts.append(
@@ -237,6 +246,7 @@ def load_event_snapshots(
             source_title=accumulator.source_title,
             published_at=accumulator.published_at,
             alerts=tuple(accumulator.alerts),
+            collected_at=accumulator.collected_at,
         )
         for accumulator in accumulators.values()
     ]
@@ -445,7 +455,12 @@ def _build_member(event: EventSnapshot) -> RiskEventClusterMemberRead:
         source_code=event.source_code,
         source_title=event.source_title,
         published_at=event.published_at,
-        valid_from=event.start_at or event.published_at,
+        # 有效期起点统一口径：发布时间 → 采集时间 → 事件开始 → 事件入库。
+        # 天眼查核查事件的 start_at 是案件事实日期，不能直接当起点。
+        valid_from=event.published_at
+        or event.collected_at
+        or event.start_at
+        or event.created_at,
         expires_at=_earliest_expiry(basis),
         validity_state=event.validity_state,
         # 供应商清单与计数同源，保证两者永远一致。

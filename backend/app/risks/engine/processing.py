@@ -41,6 +41,7 @@ from app.risks.engine.profile_target import (
     resolve_profile_target,
 )
 from app.risks.engine.registry import RuntimeDimension, load_dimensions
+from app.risks.freshness import event_fact_time, event_max_age_days, is_event_stale
 from app.risks.models import RiskEventSignal, SupplierEventMatch
 from app.risks.schemas import RiskProcessResult
 from app.risks.scoring import (
@@ -281,6 +282,26 @@ def process_event(
         reason = resolve_dimension_reason(dimensions, result.event_type, source.code)
         analysis.review_reason = "；".join(
             item for item in (analysis.review_reason, reason) if item
+        )
+
+    # 历史事件过滤：事件与信号关联、有效期快照、分析记录全部保留可审计，
+    # 但不再创建供应商匹配与当前提醒，避免重新采集的旧闻变成新告警。
+    if is_event_stale(event, now_utc=now):
+        logger.info(
+            "历史事件跳过匹配与告警：event_id=%s event_type=%s fact_time=%s max_age_days=%s",
+            event.id,
+            event.event_type,
+            event_fact_time(event),
+            event_max_age_days(event.event_type),
+        )
+        expire_alerts(session, now_utc=now)
+        session.commit()
+        return RiskProcessResult(
+            signal_id=signal.id,
+            event_id=event.id,
+            event_created=event_created,
+            signal_linked=linked_id is not None,
+            alert_ids=[],
         )
 
     alert_ids: list[int] = []

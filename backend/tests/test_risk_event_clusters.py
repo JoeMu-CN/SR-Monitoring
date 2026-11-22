@@ -63,17 +63,19 @@ def _event(
     validity_state: str = "active",
     source_code: str = "cluster-src",
     published_at: datetime | None = None,
+    collected_at: datetime | None = None,
 ) -> RiskEvent:
     """创建带一条有效信号的事件；地点为空时该事件不参与聚类。"""
     source = _source(db_session, source_code)
     published = published_at or NOW
+    collected = collected_at or published
     signal = RawSignal(
         source_id=source.id,
         external_id=key,
         title=f"{key} 信号",
         content=f"{key} 内容",
-        published_at=published,
-        collected_at=published,
+        published_at=published_at,
+        collected_at=collected,
         fingerprint=f"fp-{key}",
         raw_data={},
         validity_profile="weather_alert",
@@ -824,7 +826,8 @@ class TestRiskAlertEventFields:
         assert merged["version_superseded"] is False
         assert merged["supplier_count"] == 1
         assert merged["validity_state"] == "active"
-        assert merged["valid_from"]
+        # 合并成员的有效期起点取信号发布时间，而不是事件 start_at。
+        assert _as_datetime(merged["valid_from"]) == NOW + timedelta(hours=1)
         assert merged["expires_at"]
 
     def test_expired_alert_rows_carry_expired_group_status(
@@ -1071,3 +1074,77 @@ class TestClusterMemberSuppliers:
 
         assert member.suppliers == []
         assert member.supplier_count == 0
+
+    def test_member_valid_from_prefers_signal_times_over_case_date(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        """成员有效期起点与提醒同一口径：published_at → collected_at → 事件时间。"""
+        case_date = NOW - timedelta(days=400)
+        collected = NOW - timedelta(days=2)
+        published = NOW - timedelta(days=1)
+        supplier = _supplier(db_session, "CLU-VF")
+        with_published = _event(
+            db_session,
+            "vf-published",
+            start_at=case_date,
+            published_at=published,
+            collected_at=collected,
+        )
+        without_published = _event(
+            db_session,
+            "vf-collected",
+            region="广东省",
+            city="深圳市",
+            start_at=case_date,
+            published_at=None,
+            collected_at=collected,
+        )
+        _alert(db_session, with_published, supplier, level="P2")
+        _alert(db_session, without_published, supplier, level="P3")
+        db_session.commit()
+
+        members = {
+            member["event_id"]: member
+            for cluster in _clusters(client)["items"]
+            for member in cluster["members"]
+        }
+        # 有发布时间时用发布时间，不能被 400 天前的案件事实日期拉长。
+        assert _as_datetime(members[with_published.id]["valid_from"]) == published
+        # 天眼查类事件没有发布时间，回退采集（核查）时间而不是 start_at。
+        assert _as_datetime(members[without_published.id]["valid_from"]) == collected
+
+    def test_member_valid_from_falls_back_to_start_at_or_created_at(self) -> None:
+        """无信号时间时：先回退事件 start_at，再回退事件 created_at。"""
+        start_at = NOW - timedelta(days=30)
+
+        with_start = EventSnapshot(
+            event_id=2,
+            event_type="judicial",
+            summary="有事实日期的事件",
+            validity_state="active",
+            start_at=start_at,
+            created_at=NOW,
+            window=None,
+            region_keys=frozenset(),
+            source_code="",
+            source_title="",
+            published_at=None,
+            alerts=(),
+        )
+        without_start = EventSnapshot(
+            event_id=3,
+            event_type="judicial",
+            summary="无事实日期的事件",
+            validity_state="active",
+            start_at=None,
+            created_at=NOW,
+            window=None,
+            region_keys=frozenset(),
+            source_code="",
+            source_title="",
+            published_at=None,
+            alerts=(),
+        )
+
+        assert _build_member(with_start).valid_from == start_at
+        assert _build_member(without_start).valid_from == NOW

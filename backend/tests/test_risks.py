@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 from pytest import MonkeyPatch
@@ -18,6 +18,7 @@ from app.risks.models import (
     RiskEventSignal,
     SupplierEventMatch,
 )
+from app.risks.router import _resolve_valid_from
 from app.signals.models import RawSignal
 
 
@@ -27,11 +28,10 @@ class StaticProvider:
 
     def __init__(self, result: SignalAnalysisResult | None = None) -> None:
         self.calls = 0
-        self.result = result
-
-    async def analyze_signal(self, _value: object) -> SignalAnalysisResult:
-        self.calls += 1
-        return self.result or SignalAnalysisResult(
+        # 事件事实时间取相对当前时间：新鲜度过滤按真实时钟分档，固定历史日期会
+        # 让天气等短阈值事件被判为历史事件而不再生成提醒。
+        now = datetime.now(UTC)
+        self.result = result or SignalAnalysisResult(
             event_type="weather",
             event_subtype="weather_alert",
             suggested_severity="high",
@@ -39,12 +39,16 @@ class StaticProvider:
             locations=[{"name": "上海市", "country_code": "CN", "city": "上海市"}],
             affected_activities=["production", "logistics"],
             affected_products=[],
-            start_at="2026-08-11T08:00:00+08:00",
-            end_at="2026-08-12T08:00:00+08:00",
+            start_at=(now - timedelta(days=1)).isoformat(),
+            end_at=now.isoformat(),
             summary_zh="台风影响上海地区生产和物流",
             evidence_sentences=["受台风影响，上海地区部分生产和物流活动暂停。"],
             confidence=0.9,
         )
+
+    async def analyze_signal(self, _value: object) -> SignalAnalysisResult:
+        self.calls += 1
+        return self.result
 
 
 def create_supplier(client: TestClient) -> None:
@@ -170,11 +174,86 @@ def test_complete_risk_pipeline_merges_and_scores_idempotently(
     assert alert["group_source_count"] == 1
     assert alert["merged_count"] == 1
     assert alert["merged_events"] == []
+    # 有效期起点取最新信号的发布时间（D5-SIGNAL-002 为 09:00+08:00）。
+    assert datetime.fromisoformat(alert["valid_from"]).astimezone(UTC) == datetime(
+        2026, 8, 11, 1, tzinfo=UTC
+    )
     # 组级增量字段：单条提醒自成一组，状态看实时判活。
     assert alert["group_status"] == "active"
     assert alert["group_event_count"] == 1
     assert alert["group_source_count"] == 1
     assert alert["group_expires_min"] == alert["group_expires_max"]
+
+
+def test_alert_valid_from_falls_back_to_collected_at_for_check_events(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """天眼查类核查事件没有 published_at：有效期起点取采集时间，而不是案件事实日期。"""
+    now = datetime.now(UTC)
+    provider = StaticProvider(
+        SignalAnalysisResult(
+            event_type="judicial",
+            event_subtype="judicial_case",
+            suggested_severity="high",
+            organizations=[{"name": "测试供应商有限公司", "aliases": []}],
+            locations=[{"name": "上海市", "country_code": "CN", "city": "上海市"}],
+            start_at=(now - timedelta(days=30)).isoformat(),
+            summary_zh="测试供应商有限公司新增司法案件",
+            evidence_sentences=["测试供应商有限公司新增一条司法案件记录。"],
+            confidence=0.9,
+        )
+    )
+    monkeypatch.setattr(ai_service, "get_ai_provider", lambda _settings: provider)
+    create_supplier(client)
+    document = {
+        "version": "1.0",
+        "signals": [
+            {
+                "external_id": "TYC-CHECK-001",
+                "title": "天眼查核查：司法案件",
+                "content": "测试供应商有限公司新增司法案件。",
+                "url": "https://example.com/tyc/001",
+            }
+        ],
+    }
+    imported = client.post(
+        "/api/v1/signals/import",
+        files={
+            "file": (
+                "signals.json",
+                json.dumps(document, ensure_ascii=False).encode(),
+                "application/json",
+            )
+        },
+    )
+    assert imported.status_code == 200, imported.text
+    signal = db_session.scalar(select(RawSignal).order_by(RawSignal.id))
+    assert signal is not None
+    assert signal.published_at is None
+    processed = client.post(f"/api/v1/signals/{signal.id}/process")
+    assert processed.status_code == 200, processed.text
+
+    alert = client.get("/api/v1/risk-alerts").json()["items"][0]
+    # start_at 是 30 天前的案件事实日期（仍在司法类 365 天阈值内），
+    # valid_from 必须落在采集（核查）时间上。
+    assert alert["event_start_at"] is not None
+    assert datetime.fromisoformat(alert["event_start_at"]).astimezone(
+        UTC
+    ) < signal.collected_at.astimezone(UTC)
+    assert datetime.fromisoformat(alert["valid_from"]).astimezone(
+        UTC
+    ) == signal.collected_at.astimezone(UTC)
+
+
+def test_valid_from_falls_back_to_event_start_then_created_at() -> None:
+    """无信号时间时：先回退事件 start_at，再回退事件 created_at。"""
+    start_at = datetime(2026, 1, 2, tzinfo=UTC)
+    created_at = datetime(2026, 1, 3, tzinfo=UTC)
+
+    assert _resolve_valid_from(None, None, start_at, created_at) == start_at
+    assert _resolve_valid_from(None, None, None, created_at) == created_at
 
 
 def test_expired_list_includes_realtime_expired_alert_with_current_status(
@@ -941,3 +1020,80 @@ def test_event_detail_contains_signals_entities_locations(
 
     missing = client.get("/api/v1/events/999999")
     assert missing.status_code == 404
+
+
+def test_stale_judicial_event_keeps_event_and_signal_but_creates_no_alert(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """历史司法事件（事实时间 400 天前）：事件与信号证据保留，不生成匹配与提醒。"""
+    now = datetime.now(UTC)
+    provider = StaticProvider(
+        SignalAnalysisResult(
+            event_type="judicial",
+            event_subtype="judicial_case",
+            suggested_severity="high",
+            organizations=[{"name": "测试供应商有限公司", "aliases": []}],
+            locations=[{"name": "上海市", "country_code": "CN", "city": "上海市"}],
+            start_at=(now - timedelta(days=400)).isoformat(),
+            end_at=(now - timedelta(days=399)).isoformat(),
+            summary_zh="测试供应商有限公司历史司法案件",
+            evidence_sentences=["测试供应商有限公司存在一条历史司法案件记录。"],
+            confidence=0.9,
+        )
+    )
+    monkeypatch.setattr(ai_service, "get_ai_provider", lambda _settings: provider)
+    create_supplier(client)
+    import_signals(client)
+    signal_id = db_session.scalar(select(RawSignal.id).order_by(RawSignal.id))
+    assert signal_id is not None
+
+    response = client.post(f"/api/v1/signals/{signal_id}/process")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["alert_ids"] == []
+    assert payload["event_created"] is True
+    assert payload["signal_linked"] is True
+    # 事件、信号关联与分析记录都保留，只是没有供应商匹配与提醒。
+    assert db_session.scalar(select(func.count()).select_from(RiskEvent)) == 1
+    assert db_session.scalar(select(func.count()).select_from(RiskEventSignal)) == 1
+    assert db_session.scalar(select(func.count()).select_from(AIAnalysisRecord)) == 1
+    assert db_session.scalar(select(func.count()).select_from(SupplierEventMatch)) == 0
+    assert db_session.scalar(select(func.count()).select_from(RiskAlert)) == 0
+
+
+def test_recent_weather_event_still_creates_alert(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """3 天前的天气事件仍在 7 天阈值内，正常生成匹配与提醒。"""
+    now = datetime.now(UTC)
+    provider = StaticProvider(
+        SignalAnalysisResult(
+            event_type="weather",
+            event_subtype="weather_alert",
+            suggested_severity="high",
+            organizations=[{"name": "测试供应商有限公司", "aliases": []}],
+            locations=[{"name": "上海市", "country_code": "CN", "city": "上海市"}],
+            start_at=(now - timedelta(days=4)).isoformat(),
+            end_at=(now - timedelta(days=3)).isoformat(),
+            summary_zh="台风影响上海地区生产和物流",
+            evidence_sentences=["受台风影响，上海地区部分生产和物流活动暂停。"],
+            confidence=0.9,
+        )
+    )
+    monkeypatch.setattr(ai_service, "get_ai_provider", lambda _settings: provider)
+    create_supplier(client)
+    import_signals(client)
+    signal_id = db_session.scalar(select(RawSignal.id).order_by(RawSignal.id))
+    assert signal_id is not None
+
+    response = client.post(f"/api/v1/signals/{signal_id}/process")
+
+    assert response.status_code == 200
+    assert len(response.json()["alert_ids"]) == 1
+    assert db_session.scalar(select(func.count()).select_from(SupplierEventMatch)) == 1
+    assert db_session.scalar(select(func.count()).select_from(RiskAlert)) == 1

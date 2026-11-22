@@ -84,6 +84,20 @@ def _combine_states(states: Sequence[str]) -> str:
     return "partially_expired"
 
 
+def _resolve_valid_from(
+    published_at: datetime | None,
+    collected_at: datetime | None,
+    start_at: datetime | None,
+    created_at: datetime | None,
+) -> datetime | None:
+    """有效期起点的唯一口径：发布时间 → 采集时间 → 事件开始 → 事件入库。
+
+    发布时间最贴近风险提醒的开始；天眼查等核查事件没有发布时间时用采集（核查）
+    时间，避免把案件事实日期 ``start_at`` 当成起点而把有效期拉长数百天。
+    """
+    return published_at or collected_at or start_at or created_at
+
+
 def _build_alert_reads(
     session: Session,
     rows: Sequence[Any],
@@ -135,13 +149,15 @@ def _build_alert_reads(
         if alert.id in live_ids:
             live_ids_by_match.setdefault(match.id, set()).add(alert.id)
 
-    def _source_of(event: RiskEvent) -> tuple[str, str | None, datetime | None]:
+    def _source_of(
+        event: RiskEvent,
+    ) -> tuple[str, str | None, datetime | None, datetime | None]:
         # event 仍可能存在但 risk_event_signals 已被 CASCADE 清空（历史信号删除），
         # 此时用安全默认值兜底，避免 500 拖垮整个列表。
         signal = signals_by_event.get(event.id)
         if signal is None:
-            return "信号源已失效", None, None
-        return signal.title, signal.url, signal.published_at
+            return "信号源已失效", None, None, None
+        return signal.title, signal.url, signal.published_at, signal.collected_at
 
     def _merged_events(alert_id: int) -> list[MergedEventRead]:
         group = (groups or {}).get(alert_id, [])
@@ -149,7 +165,7 @@ def _build_alert_reads(
         for member_alert, member_match, member_event, _supplier in group:
             if member_alert.id == alert_id:
                 continue
-            title, url, published = _source_of(member_event)
+            title, url, published, collected = _source_of(member_event)
             live = member_alert.id in live_ids
             # 同一 event×supplier 已有更新版本 current 提醒时，旧版本标记为被取代。
             superseded = (not live) and any(
@@ -170,7 +186,12 @@ def _build_alert_reads(
                     source_title=title,
                     source_url=url,
                     published_at=published,
-                    valid_from=member_event.start_at or published,
+                    valid_from=_resolve_valid_from(
+                        published,
+                        collected,
+                        member_event.start_at,
+                        member_event.created_at,
+                    ),
                     expires_at=member_alert.expires_at,
                     validity_state=member_event.validity_state,
                     status="current" if live else "expired",
@@ -181,7 +202,7 @@ def _build_alert_reads(
 
     items: list[RiskAlertRead] = []
     for alert, match, event, supplier in rows:
-        source_title, source_url, published_at = _source_of(event)
+        source_title, source_url, published_at, collected_at = _source_of(event)
         merged = _merged_events(alert.id)
         group_rows = (groups or {}).get(alert.id) or [(alert, match, event, supplier)]
         group_states = [_alert_state(row[0], live_ids) for row in group_rows]
@@ -213,6 +234,9 @@ def _build_alert_reads(
                 source_title=source_title,
                 source_url=source_url,
                 published_at=published_at,
+                valid_from=_resolve_valid_from(
+                    published_at, collected_at, event.start_at, event.created_at
+                ),
                 expires_at=alert.expires_at,
                 expiry_kind=alert.expiry_kind,
                 validity_state=event.validity_state,

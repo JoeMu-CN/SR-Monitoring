@@ -29,7 +29,8 @@ class MergedEventRead(BaseModel):
     source_url: str | None = None
     published_at: datetime | None = None
     # 增量字段：供有效期展示与失效原因解释；旧数据缺失时保持 None/False/1。
-    # valid_from 优先事件 start_at，回退来源发布时间。
+    # valid_from 统一口径：来源 published_at → 来源 collected_at → 事件 start_at
+    # → 事件 created_at（见 router._resolve_valid_from）。
     valid_from: datetime | None = None
     # 该成员对应提醒的截止时间（当前有效提醒的 expires_at）。
     expires_at: datetime | None = None
@@ -62,6 +63,10 @@ class RiskAlertRead(BaseModel):
     source_title: str
     source_url: str | None
     published_at: datetime | None
+    # 有效期起点统一口径：信号 published_at → 信号 collected_at → 事件 start_at
+    # → 事件 created_at。天眼查核查事件的 start_at 是案件事实日期，
+    # 不能直接当有效期起点。
+    valid_from: datetime | None = None
     expires_at: datetime | None
     expiry_kind: str
     # 事件生命周期状态；生命周期未定时为 null，前端不得渲染成 "undefined"。
@@ -140,7 +145,7 @@ class RiskEventClusterMemberRead(BaseModel):
     source_code: str
     source_title: str
     published_at: datetime | None = None
-    # 事件开始时间优先，缺失时回退来源发布时间。
+    # 有效期起点统一口径：published_at → collected_at → 事件 start_at → created_at。
     valid_from: datetime | None = None
     # 该事件当前有效提醒的最早截止时间；没有当前有效提醒时回退全部提醒。
     expires_at: datetime | None = None

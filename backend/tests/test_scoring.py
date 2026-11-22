@@ -389,8 +389,9 @@ class StaticProvider:
             locations=[{"name": "上海市", "country_code": "CN", "city": "上海市"}],
             affected_activities=["production", "logistics"],
             affected_products=[],
-            start_at="2026-08-11T08:00:00+08:00",
-            end_at="2026-08-12T08:00:00+08:00",
+            # 事实时间取相对当前时间，避免被历史事件过滤判为旧闻。
+            start_at=(datetime.now(UTC) - timedelta(days=1)).isoformat(),
+            end_at=datetime.now(UTC).isoformat(),
             summary_zh="台风影响上海地区生产和物流",
             evidence_sentences=["受台风影响，上海地区部分生产和物流活动暂停。"],
             confidence=0.9,

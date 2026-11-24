@@ -144,6 +144,14 @@ def test_announcement_prompt_routes_by_content_kind() -> None:
     )
 
 
+def test_prompt_when_judicial_hearing_disclosed_then_requires_latest_fact_date() -> None:
+    """司法事件事实日期取最晚相关日期：披露开庭/审结日期时必须写入 end_at。"""
+    for prompt in (system_prompt(), supplier_profile_system_prompt()):
+        assert "end_at 用开庭、审结或判决日期中可获得的最晚日期" in prompt
+        assert "必须把它写入 end_at" in prompt
+        assert "不得只保留公告日期" in prompt
+
+
 def test_analysis_content_kind_only_marks_adapter_announcements() -> None:
     """只有适配器显式标记 content_kind 的信号走公告提示词分支。"""
     marked = RawSignal(
@@ -443,6 +451,23 @@ def test_signal_analysis_api_uses_fake_without_network(
     assert response.json()["result"]["summary_zh"] == "港口临时管制"
     records = client.get("/api/v1/ai-analysis-records", params={"signal_id": signal.id})
     assert records.json()["total"] == 1
+
+
+def test_analysis_persists_summary_zh_to_signal_ai_summary(
+    client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
+) -> None:
+    """成功分析后 summary_zh 回写采集记录，列表可直接展示自然语言摘要。"""
+    monkeypatch.setenv("AI_PROVIDER", "fake")
+    import_signal(client)
+    signal = db_session.scalar(select(RawSignal))
+    assert signal is not None
+
+    response = client.post(f"/api/v1/signals/{signal.id}/analyze")
+
+    assert response.status_code == 200
+    db_session.refresh(signal)
+    assert response.json()["result"]["summary_zh"] == "港口临时管制"
+    assert signal.ai_summary == "港口临时管制"
 
 
 def test_low_confidence_analysis_is_marked_for_review(

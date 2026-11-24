@@ -420,6 +420,10 @@ class RawSignal(Base):
     # 必须显式提供（见 app.signals.identity.compute_dedup_key）。
     dedup_key: Mapped[str] = mapped_column(Text)
     raw_data: Mapped[dict[str, object]] = mapped_column(JSONB)
+    # AI 分析产出的中文自然语言摘要（``SignalAnalysisResult.summary_zh`` 回写）。
+    # 采集记录列表/详情优先展示它；旧信号或分析失败为 NULL，读取侧回退
+    # raw_data/content 的确定性派生摘要。
+    ai_summary: Mapped[str | None] = mapped_column(Text)
     validity_profile: Mapped[str | None] = mapped_column(Text)
     # 只表达生命周期；未定（待分类/确定性过滤）时为 NULL。列上不设默认值：给默认值
     # 会让「未定」在直插路径上被静默改写成某个生命周期取值。

@@ -299,8 +299,8 @@ class SourceSignalRead(BaseModel):
     lifecycle_action: LifecycleAction
     validity_policy_version: str | None
     validity_reason: ValidityReasonRead
-    # 列表受控摘要：报告信号确定性派生重点摘要，其余回落 content 截断；
-    # 由路由显式注入，空值由派生层给稳定占位。
+    # 列表/详情受控摘要：优先 AI 分析产出的自然语言摘要（ai_summary），
+    # 缺失时回退报告重点摘要或 content 截断；空值由派生层给稳定占位。
     summary: str = ""
 
 

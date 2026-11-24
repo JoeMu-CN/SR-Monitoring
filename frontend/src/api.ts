@@ -758,6 +758,18 @@ export interface TycRiskReport {
   readonly generated_at: string;
   readonly period_key: string;
   readonly dimensions: readonly TycDimensionFinding[];
+  readonly overview?: {
+    readonly risk_stats: readonly {
+      readonly scope: string;
+      readonly risk_type: string;
+      readonly risk_level: TycRiskLevel;
+      readonly count: number;
+    }[];
+    readonly related_subjects: readonly {
+      readonly name: string;
+      readonly risk_types: readonly string[];
+    }[];
+  } | null;
 }
 
 export interface SourceSignalDetailRead extends SourceSignalRead {

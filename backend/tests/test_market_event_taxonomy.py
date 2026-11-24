@@ -274,8 +274,8 @@ def test_prompt_when_market_taxonomy_is_released_then_covers_new_values() -> Non
     # Given
     prompt = system_prompt()
 
-    # Then：提示词版本已升到 v9（人员变化事实进入画像上下文）
-    assert PROMPT_VERSION == "signal-analysis-v9"
+    # Then：提示词版本已升到 v10（司法事件 end_at 取最晚开庭/审结日期）
+    assert PROMPT_VERSION == "signal-analysis-v10"
     # 规则正文（硬编码文本）显式给出新映射
     assert "commodity_price_move" in prompt
     assert "industry_market_move" in prompt

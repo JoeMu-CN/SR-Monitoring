@@ -114,7 +114,9 @@ from app.signals.sources import (
 )
 from app.signals.tyc_report_views import (
     MAX_RAW_DATA_BYTES,
+    SUMMARY_MAX_CHARS,
     build_detail_content,
+    clip_text,
     derive_summary,
     extract_report,
     raw_data_json_bytes,
@@ -425,10 +427,21 @@ def list_sources_admin(
     ]
 
 
+#: 详情摘要上限（字符）：详情可展示比列表更完整的 AI 摘要；写入侧已按 1000 截断，
+#: 这里只对派生摘要与历史异常值做兜底。
+DETAIL_SUMMARY_MAX_CHARS = 1000
+
+
+def _signal_summary(signal: RawSignal, *, limit: int) -> str:
+    """摘要优先用 AI 自然语言摘要，缺失时回退 raw_data/content 派生摘要。"""
+    summary = signal.ai_summary or derive_summary(signal.raw_data, signal.content)
+    return clip_text(summary, limit)
+
+
 def _signal_list_read(signal: RawSignal) -> SourceSignalRead:
-    """列表视图：受控 `summary` 由 raw_data/content 确定性派生，不暴露 raw_data。"""
+    """列表视图：AI 摘要优先并按列表长度截断，不暴露 raw_data。"""
     return SourceSignalRead.model_validate(signal).model_copy(
-        update={"summary": derive_summary(signal.raw_data, signal.content)}
+        update={"summary": _signal_summary(signal, limit=SUMMARY_MAX_CHARS)}
     )
 
 
@@ -438,7 +451,7 @@ def _signal_detail_read(signal: RawSignal) -> SourceSignalDetailRead:
     report = None if truncated else extract_report(signal.raw_data)
     return SourceSignalDetailRead.model_validate(signal).model_copy(
         update={
-            "summary": derive_summary(signal.raw_data, signal.content),
+            "summary": _signal_summary(signal, limit=DETAIL_SUMMARY_MAX_CHARS),
             "content": build_detail_content(signal.content, truncated=truncated),
             "report": report,
             "report_truncated": truncated,

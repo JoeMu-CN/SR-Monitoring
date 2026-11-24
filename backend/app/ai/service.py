@@ -17,6 +17,9 @@ from app.config import get_ai_settings
 from app.signals.models import RawSignal
 from app.signals.validity import ProcessingState
 
+#: 回写采集记录的 AI 摘要最大字符数：正常模型输出远小于此值，超长仅作防御性截断。
+AI_SUMMARY_MAX_CHARS = 1000
+
 
 def usable_analysis_result() -> ColumnElement[bool]:
     """``result`` 是否携带可复用的真实分析结果（SQL 非 NULL 且不是 JSON null）。
@@ -142,6 +145,11 @@ async def analyze_raw_signal(session: Session, signal: RawSignal) -> AIAnalysisR
         review_reasons.append("未识别出兼容的风险细类")
     stored_record.needs_review = bool(review_reasons)
     stored_record.review_reason = "；".join(review_reasons) or None
+    # 自然语言摘要回写到信号：采集记录列表/详情优先展示 AI 摘要，
+    # 与风险事件使用同一份 summary_zh；旧信号保持 NULL 由读取侧回退。
+    stored_signal = session.get(RawSignal, signal.id)
+    if stored_signal is not None:
+        stored_signal.ai_summary = result.summary_zh[:AI_SUMMARY_MAX_CHARS]
     session.commit()
     session.refresh(stored_record)
     return stored_record

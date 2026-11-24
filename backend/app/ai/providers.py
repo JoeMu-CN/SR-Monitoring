@@ -15,7 +15,7 @@ from app.research.reporting import (
     ResearchReportGenerationInput,
 )
 
-PROMPT_VERSION = "signal-analysis-v9"
+PROMPT_VERSION = "signal-analysis-v10"
 
 
 class AIProviderError(RuntimeError):
@@ -338,6 +338,9 @@ _BASE_PROMPT_RULES = (
     "locations 中应尽量分别填写 country_code、region、city、district；"
     "district 仅在原文明确支持区、县、旗或同级行政区时填写，不得根据城市名称猜测。"
     "start_at 与 end_at 必须使用带时区的 ISO 8601 格式（如 2026-07-15T10:08:00Z 或带偏移）。"
+    "judicial 诉讼类事件：start_at 用公告、立案等较早日期，end_at 用开庭、审结或判决日期中"
+    "可获得的最晚日期；原文披露「某年某月某日开庭」时必须把它写入 end_at（带时区 ISO 8601），"
+    "不得只保留公告日期而丢掉较晚的开庭/审结日期。"
 )
 
 # 仅天眼查画像上下文追加：直接写核心风险事实，不罗列案号、不描述核查流程，

@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from enum import StrEnum
@@ -26,15 +26,30 @@ from typing import Annotated, Literal, NamedTuple
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 _BEIJING = timezone(timedelta(hours=8))
-_MAX_SUMMARY_CHARS = 200
+_MAX_SUMMARY_CHARS = 1000
 # 维度级摘要上限：风险总览是汇总维度，既要保留核心风险项，也要保留周边风险提示与
-# 关联主体信息；通用 200 字上限会把靠后的关联主体截掉，故放宽到 600。其余维度仍
+# 关联主体信息；通用 1000 字上限仍可能把靠后的关联主体截掉，故放宽到 1200。其余维度
 # 沿用通用上限，避免摘要整体膨胀。
-_SUMMARY_LIMIT_BY_KEY: dict[str, int] = {"get_risk_overview": 600}
-_MAX_EVIDENCE_ITEMS = 5
-_MAX_ITEM_CHARS = 40
+_SUMMARY_LIMIT_BY_KEY: dict[str, int] = {"get_risk_overview": 1200}
+_MAX_EVIDENCE_ITEMS = 10
+_MAX_ITEM_CHARS = 120
 # 并列人员/股东变更做集合差时最多比较的条目数；超出时只记「项目+日期」。
 _MAX_CHANGE_DIFF_ITEMS = 5
+# 人员名单摘要：新增/退出与相同名单都只列前 3 人，其余以「等 N 人」概括。
+_MAX_CHANGE_PEOPLE = 3
+# 原文变更：超过该长度视为长文本（经营范围等），摘要保留变更后开头约 500 字。
+_MAX_CHANGE_RAW_CHARS = 40
+_MAX_CHANGE_RAW_SUMMARY_CHARS = 500
+# 人员片段行：「姓名：应信奎，证件号码：**********，职位：董事」。
+# 只取姓名与职位，证件号码整段丢弃，不进入摘要/证据。
+_PERSON_NAME_RE = re.compile(r"姓名\s*[：:]\s*(?P<name>[^，,；;、\s]+)")
+_PERSON_TITLE_RE = re.compile(r"(?:职位|职务)\s*[：:]\s*(?P<title>[^，,；;、]+)")
+# 原文里直接写入人员信息时的标记：出现即按人员解析，不再把长原文原样展示。
+_PERSON_NAME_MARKER_RE = re.compile(r"姓名\s*[：:]")
+# 证件号码字段（含已脱敏的 * 串）与残留星号：任何摘要/证据都不得出现。
+_ID_FIELD_RE = re.compile(r"证件号码?\s*[：:]\s*[^，,；;\s]*[，,；;]?")
+# 人员分节里的过程性说明，不是人员数据。
+_PERSON_META_RE = re.compile(r"解析状态|解析说明|未解析片段|原文完整性|解析版本")
 _SHELL_TOOL = "get_shell_company_check"
 # 变更记录维度：摘要要给出具体变更事实而不是「共有 N 条」，故单列工具名做专门处理。
 _CHANGE_TOOL = "get_change_records"
@@ -43,6 +58,11 @@ _REGISTRATION_TOOL = "get_company_registration_info"
 # 分节式变更记录标题：「#### 第 1 条 · 2026-07-14 · 负责人变更（…）」。
 _CHANGE_SECTION_RE = re.compile(r"^#{2,6}\s*第\s*\d+\s*条\s*[·・]\s*(?P<rest>.+)$")
 _CHANGE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# 变更记录之间用换行分块（一条记录一行）；记录内部的「新增…；退出…」仍用「；」，
+# 由前端在同一个块内拆子项。其他维度的摘要分隔不受影响。
+_CHANGE_RECORD_SEPARATOR = "\n"
+# 变更前/后值里的空占位：上游用 ``.``/``-`` 表示无值，不能渲染成「→ .」。
+_EMPTY_CHANGE_VALUES: frozenset[str] = frozenset({".", "-", "．", "—", "·"})
 # 人员相关变更标记：摘要与证据优先展示关键人员变化，其余变更（章程、地址等）排在其后。
 _PERSON_CHANGE_MARKERS: tuple[str, ...] = (
     "负责人",
@@ -62,6 +82,20 @@ _REGISTRATION_FIELDS: tuple[str, ...] = (
     "登记状态",
     "注册地址",
 )
+# 案件类维度：只报「共有 N 条」或一句案由没有意义，摘要逐案给出案号、案由、法院、
+# 日期与当事人。案号保留上游原文，供前端跨维度（开庭公告/法院公告/司法解析）归并
+# 同一案件。
+_CASE_TOOL_KEYS: frozenset[str] = frozenset(
+    {"get_hearing_notice", "get_court_notice", "get_judicial_case"}
+)
+# 单案字段优先级：超长时从低优先级字段开始裁剪。案号是归并键，优先级最高且永不截断。
+_CASE_NO_PRIORITY = 5
+_CASE_COURT_PRIORITY = 4
+_CASE_DATE_PRIORITY = 3
+_CASE_PARTY_PRIORITY = 2
+_CASE_CAUSE_PRIORITY = 1
+# 法院公告正文是整段文书：摘要只保留开头约 80 字，后续内容以「…」标示。
+_COURT_CONTENT_MAX_CHARS = 80
 
 # 展示脱敏：手机号 / 座机 / 证件号（18 位或 15 位）；前后数字边界避免误伤长编号。
 _SENSITIVE_PATTERNS = (
@@ -74,6 +108,8 @@ _SHELL_TAG_RE = re.compile(r"(?:hasShellTags|shellTagsCount)\s*\|\s*(\d+)")
 _WHITESPACE_RE = re.compile(r"\s+")
 _BULLET_SPLIT_RE = re.compile(r"\s*·\s*|：")
 _NUMERIC_RE = re.compile(r"[\d\-./]+")
+# Markdown 表格分隔行：``|---|:---:|``（结构化解析与通用事实解析共用同一判定）。
+_TABLE_SEPARATOR_RE = re.compile(r":?-{2,}:?")
 # 上游「标识明细」类表：表头出现这些词就整表跳过。
 # 这类表按 JSON 路径逐键回放原值（如 items[0].uuid），不是业务事实。
 _TECHNICAL_TABLE_MARKERS: tuple[str, ...] = ("来源路径", "原键", "原值（JSON）")
@@ -152,6 +188,52 @@ class DimensionFinding(BaseModel):
     raw_ref: _NonBlankText | None = None
 
 
+TycRiskScope = Literal["自身风险", "周边风险", "历史风险"]
+
+# 上游风险总览按大类分节：``### 自身风险{企业自身相关风险信息}``，大括号里是说明文字，
+# 只有大括号前的标题才是展示用的 scope。
+_RISK_SCOPE_BY_TITLE: dict[str, TycRiskScope] = {
+    "自身风险": "自身风险",
+    "周边风险": "周边风险",
+    "历史风险": "历史风险",
+}
+# 风险统计表与风险示例表的列名（按包含关系匹配，忽略大小写）。
+_STAT_TYPE_COLUMNS = ("风险类型",)
+_STAT_LEVEL_COLUMNS = ("风险等级",)
+_STAT_COUNT_COLUMNS = ("风险数量",)
+_SUBJECT_COLUMNS = ("companyName",)
+_DIGITS_RE = re.compile(r"\d+")
+
+
+class TycRiskStat(BaseModel):
+    """风险总览「风险统计」表的一行：大类、风险类型、等级与数量。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope: TycRiskScope
+    risk_type: _NonBlankText
+    risk_level: str | None = None
+    count: int = Field(ge=0)
+
+
+class TycRelatedSubject(BaseModel):
+    """风险示例表里的关联主体：名称与其涉及的风险类型（按出现顺序去重）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: _NonBlankText
+    risk_types: list[_NonBlankText]
+
+
+class TycOverview(BaseModel):
+    """风险总览的结构化视图：替代前端对摘要文本的猜测。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    risk_stats: list[TycRiskStat]
+    related_subjects: list[TycRelatedSubject]
+
+
 class TycRiskReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -163,6 +245,9 @@ class TycRiskReport(BaseModel):
     generated_at: AwareDatetime
     period_key: str = Field(pattern=r"^tyc:.+:\d{4}-W\d{2}$")
     dimensions: list[DimensionFinding]
+    # 风险总览的结构化版本（仅来自 get_risk_overview 的 raw）；旧报告没有该字段，
+    # 解析失败或上游未给出分节结构时为 None，前端据此回退到文本摘要。
+    overview: TycOverview | None = None
 
 
 def build_risk_report(
@@ -176,6 +261,7 @@ def build_risk_report(
     if not isinstance(raw_dimensions, Mapping):
         raise ValueError("results.dimensions 必须是工具名到结果的映射")
     findings: list[DimensionFinding] = []
+    overview: TycOverview | None = None
     for key, spec in _DIMENSION_SPECS.items():
         entry = raw_dimensions.get(key)
         if entry is None:
@@ -183,6 +269,9 @@ def build_risk_report(
         if not isinstance(entry, Mapping):
             raise ValueError(f"维度 {key} 的结果必须是映射")
         findings.append(_build_finding(key, spec, entry))
+        if key == _OVERVIEW_TOOL_KEY:
+            # 结构化总览只做附加字段：解析失败不影响报告本体，也不改写摘要文本。
+            overview = _parse_overview_entry(entry)
     moment = generated_at if generated_at is not None else datetime.now(UTC)
     code = supplier_code.strip()
     return TycRiskReport(
@@ -193,6 +282,7 @@ def build_risk_report(
         generated_at=moment,
         period_key=_period_key(code, moment),
         dimensions=findings,
+        overview=overview,
     )
 
 
@@ -203,8 +293,13 @@ _RISK_LEVEL_ORDER: dict[RiskLevel | None, int] = {
     RiskLevel.MEDIUM: 2,
     RiskLevel.LOW: 3,
 }
-# 案号（含全角/半角圆括号与方括号）：摘要里只保留案件性质与状态，不堆案号。
-_CASE_NO_RE = re.compile(r"[（(〔]\s*\d{4}\s*[）)〕][\u4e00-\u9fa5A-Za-z0-9]{0,24}号")
+# 案号（含全角/半角圆括号与方括号，可能带「浙甬海曙劳人仲案」这类前缀）：600 字的
+# 列表摘要只保留案件性质与状态，案号由逐维度摘要承载，避免同一条案号在预览里重复占位。
+_CASE_NO_RE = re.compile(
+    r"[\u4e00-\u9fa5]{0,12}?[（(〔]\s*\d{4}\s*[）)〕][\u4e00-\u9fa5A-Za-z0-9]{0,24}号"
+)
+# 案号被剥掉后残留的悬空分隔：「； · 案由」→「；案由」，不吞掉字段之间的「 · 」。
+_DANGLING_DOT_RE = re.compile(r"(^|[；;、])\s*·\s*")
 _SEPARATOR_RUN_RE = re.compile(r"[、；，,]{2,}")
 # 风险总览是汇总维度：固定排在具体维度之后，避免其等级较高时抢占具体风险事实。
 _OVERVIEW_TOOL_KEY = "get_risk_overview"
@@ -254,7 +349,7 @@ def render_key_summary(report: TycRiskReport) -> str:
     命中维度按风险等级排序并在名称后标注等级；风险总览作为汇总维度固定排在具体
     维度之后，使「司法解析/开庭公告」等具体事实不被总览的过程性文字抢占；历史变更
     记录是主体身份与经营要素变化的底账，再固定排到具体风险维度之前，使其在摘要里
-    最先被读到。摘要去除案号堆砌、压缩重复分隔符，并剥离「已返回…」
+    最先被读到。预览行压缩重复的案号与分隔符，并剥离「已返回…」
     等过程性说明；必要口径提示保留在维度事实之后，同句里的真实事实
     原样保留。命中维度剥离后没有事实时给如实提示，不谎称无风险；无命中时单列未取得
     结果的维度数量，空/失败维度不算作已排除风险。
@@ -326,11 +421,16 @@ def _has_real_fact(text: str) -> bool:
 
 
 def _strip_case_numbers(summary: str) -> str:
-    """去除摘要中的案号并压缩重复分隔符，留下案件性质、金额、状态等要点。"""
+    """列表摘要里压缩案号与重复分隔符，留下案件性质、主体、金额、状态等要点。
+
+    逐维度摘要保留完整案号（前端按其归并同一案件）；600 字的「重点命中」是预览行，
+    同一案号在多个维度重复出现会挤掉后续维度，故此处只做压缩，不改变维度摘要本身。
+    """
     text = _CASE_NO_RE.sub("", summary)
     text = _SEPARATOR_RUN_RE.sub("、", text)
+    text = _DANGLING_DOT_RE.sub(lambda match: match.group(1), text)
     text = _WHITESPACE_RE.sub(" ", text)
-    return text.strip(" 、；，,:：。")
+    return text.strip(" 、；，,:：。·")
 
 
 def _build_finding(
@@ -349,11 +449,13 @@ def _build_finding(
         registration_items = (
             _registration_items(facts) if key == _REGISTRATION_TOOL else []
         )
+        case_rows = _case_rows(key, raw) if key in _CASE_TOOL_KEYS else []
         if (
             facts.abstract
             or facts.groups
             or change_items
             or registration_items
+            or case_rows
             or not _EMPTY_MARKERS.search(raw)
         ):
             hit = spec.risk_relevant
@@ -377,10 +479,16 @@ def _build_finding(
                 # 基础工商登记只报关键字段（参保人数/人员规模/法定代表人等），
                 # 不罗列全部工商字段。
                 summary = _join_registration_items(registration_items) or summary
+            elif case_rows:
+                # 案件类维度逐案给出「案号 · 案由 · 法院 · 日期 · 当事人」，
+                # 只报条数说明不了任何具体事实。
+                summary = _compose_case_rows(case_rows, limit) or summary
             if change_items:
                 evidence = change_items
             elif registration_items:
                 evidence = registration_items
+            elif case_rows:
+                evidence = _case_row_texts(case_rows)
             else:
                 evidence = [item for _, items in facts.groups for item in items]
             return DimensionFinding(
@@ -681,6 +789,128 @@ def _overview_item_text(item: str) -> str:
     return head or item.strip()
 
 
+def _parse_overview_entry(entry: Mapping[object, object]) -> TycOverview | None:
+    """``get_risk_overview`` 维度结果 → 结构化总览。
+
+    没有 raw、raw 已为空、解析异常，或 raw 里没有可识别的分节结构时返回 ``None``；
+    这些情况都只让 ``overview`` 缺省，报告本体照常可解析。
+    """
+    raw = entry.get("raw")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        overview = _parse_risk_overview(raw)
+    except (TypeError, ValueError):
+        return None
+    if not overview.risk_stats and not overview.related_subjects:
+        return None
+    return overview
+
+
+def _parse_risk_overview(raw: str) -> TycOverview:
+    """解析风险总览原始 Markdown 的三类分节，产出结构化统计与关联主体。
+
+    上游结构（已抓取确认）::
+
+        ### 自身风险{企业自身相关风险信息}
+        #### 风险统计
+        | 风险类型 | 风险等级 | 风险数量 | 详情获取方式 |
+        #### 开庭公告：风险提示 / 风险示例
+        | riskId | type | title | desc | riskCount | sourcePath |
+        ### 周边风险{关联方及投资持股企业的风险信息}
+        #### 开庭公告：风险示例
+        | companyId | companyName | … | relation | riskId | … |
+        ### 历史风险{企业过往风险信息，状态以记录为准}
+        #### 风险统计
+        | 历史开庭公告 | 警示 | 3 | … |
+
+    只带出业务名称与统计：技术列（companyId/riskId/type/sourcePath）、关系值
+    （relation）与详情获取方式一律不进入结构化结果。``####`` 标题冒号前的类型
+    （如「开庭公告」）作为示例表的风险类型；识别不到时整表跳过。
+    """
+    stats: list[TycRiskStat] = []
+    subject_types: dict[str, list[str]] = {}
+    scope: TycRiskScope | None = None
+    subsection = ""
+    header: list[str] | None = None
+    for line in raw[:20_000].splitlines():  # 与摘要解析相同的扫描窗口
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+            if header is None:
+                header = cells
+                continue
+            if all(_TABLE_SEPARATOR_RE.fullmatch(cell) for cell in cells):
+                continue
+            if scope is None:
+                continue
+            stat = _risk_stat_row(scope, header, cells)
+            if stat is not None:
+                stats.append(stat)
+                continue
+            _collect_related_subject(subsection, header, cells, subject_types)
+            continue
+        header = None
+        if stripped.startswith("####"):
+            subsection = stripped.lstrip("#").strip()
+            continue
+        if stripped.startswith("###"):
+            subsection = ""
+            title = re.split(r"[{｛]", stripped.lstrip("#").strip(), maxsplit=1)[0]
+            scope = _RISK_SCOPE_BY_TITLE.get(title.strip())
+    return TycOverview(
+        risk_stats=stats,
+        related_subjects=[
+            TycRelatedSubject(name=name, risk_types=risk_types)
+            for name, risk_types in subject_types.items()
+        ],
+    )
+
+
+def _risk_stat_row(
+    scope: TycRiskScope, header: list[str], cells: list[str]
+) -> TycRiskStat | None:
+    """「风险统计」表行 → 结构化统计；不是该表或数量非整数时返回 None。"""
+    type_index = _match_column(header, _STAT_TYPE_COLUMNS)
+    count_index = _match_column(header, _STAT_COUNT_COLUMNS)
+    if type_index is None or count_index is None:
+        return None
+    risk_type = _cell_value(cells, type_index)
+    count_text = _cell_value(cells, count_index)
+    if risk_type is None or count_text is None or not _DIGITS_RE.fullmatch(count_text):
+        return None
+    return TycRiskStat(
+        scope=scope,
+        risk_type=risk_type,
+        risk_level=_cell_value(cells, _match_column(header, _STAT_LEVEL_COLUMNS)),
+        count=int(count_text),
+    )
+
+
+def _collect_related_subject(
+    subsection: str,
+    header: list[str],
+    cells: list[str],
+    buckets: dict[str, list[str]],
+) -> None:
+    """「风险示例」表行 → 按 ``companyName`` 聚合风险类型（名称与类型均去重）。"""
+    name_index = _match_column(header, _SUBJECT_COLUMNS)
+    if name_index is None:
+        return
+    parts = re.split(r"[：:]", subsection, maxsplit=1)
+    if len(parts) < 2:
+        return
+    risk_type = parts[0].strip()
+    if not risk_type:
+        return
+    name = _cell_value(cells, name_index)
+    if name is None:
+        return
+    risk_types = buckets.setdefault(name, [])
+    if risk_type not in risk_types:
+        risk_types.append(risk_type)
+
+
 def _abstract_count(abstract: str | None) -> int | None:
     """从「该查询实体共有 N 条…」提取条数；没有该措辞时返回 None。"""
     if not abstract:
@@ -695,26 +925,33 @@ def _change_summary(facts: _Facts) -> str:
     条数只说明查到了多少记录，不说明主体发生了什么变化；AI 与运营需要的是
     「项目：变更前 → 变更后（变更日期）」这样的可直接引用的事实。
     """
-    items = [item for _, group in facts.groups for item in group]
+    items = [
+        _sanitize_person_text(item)
+        for _, group in facts.groups
+        for item in group
+    ]
+    items = [item for item in items if item]
     if not items:
         return ""
-    return _clip(mask_sensitive("；".join(items)), _MAX_SUMMARY_CHARS)
+    return _clip(mask_sensitive(_CHANGE_RECORD_SEPARATOR.join(items)), _MAX_SUMMARY_CHARS)
 
 
 def _join_change_items(items: list[str]) -> str:
     if not items:
         return ""
-    return _clip(mask_sensitive("；".join(items)), _MAX_SUMMARY_CHARS)
+    return _clip(mask_sensitive(_CHANGE_RECORD_SEPARATOR.join(items)), _MAX_SUMMARY_CHARS)
 
 
 @dataclass(frozen=True, slots=True)
 class _ChangeRecord:
-    """分节式变更记录的一条：变更日期、事项与变更前/后原文。"""
+    """分节式变更记录的一条：变更日期、事项、前/后原文与人员名单。"""
 
     date: str
     project: str
     before: str | None
     after: str | None
+    before_people: tuple[str, ...] = ()
+    after_people: tuple[str, ...] = ()
 
 
 def _parse_change_records(raw: str) -> list[_ChangeRecord]:
@@ -722,15 +959,21 @@ def _parse_change_records(raw: str) -> list[_ChangeRecord]:
 
     上游真实形态：每条记录一个「#### 第 N 条 · 日期 · 项目」标题，节内以
     ``##### 变更前原文`` / ``##### 变更后原文`` 下的 ```text 代码块给出前/后值；
-    人员类记录还可能有 ``##### 变更前人员`` / ``##### 变更后人员`` 下的
-    「未解析片段」代码块。原文缺失时回退到人员片段，避免关键人员变更整条丢失。
+    人员类记录还可能有 ``##### 变更前人员`` / ``##### 变更后人员`` 下的**多个**
+    「未解析片段」代码块（每位人员一个），内容形如
+    ``姓名：应信奎，证件号码：**********，职位：董事``。
+
+    人员分节下的小标题之后可能连续出现多个代码块，故按「当前分节」累计，不能
+    只取第一个；原文仍优先于人员片段，仅当原文缺失或与事实无关时才回退人员。
     """
     records: list[_ChangeRecord] = []
-    values: dict[str, str] = {}
+    raw_values: dict[str, list[str]] = {}
+    people_blocks: dict[str, list[list[str]]] = {}
     date = ""
     project = ""
-    field: str | None = None
+    section: str | None = None
     fence: list[str] | None = None
+    fence_owner: str | None = None
 
     def flush() -> None:
         if not project:
@@ -739,11 +982,14 @@ def _parse_change_records(raw: str) -> list[_ChangeRecord]:
             _ChangeRecord(
                 date=date,
                 project=project,
-                before=values.get("before_raw") or values.get("before_person"),
-                after=values.get("after_raw") or values.get("after_person"),
+                before=_first_block_text(raw_values.get("before_raw")),
+                after=_first_block_text(raw_values.get("after_raw")),
+                before_people=_people_from_blocks(people_blocks.get("before_person")),
+                after_people=_people_from_blocks(people_blocks.get("after_person")),
             )
         )
-        values.clear()
+        raw_values.clear()
+        people_blocks.clear()
 
     for line in raw.splitlines():
         stripped = line.strip()
@@ -751,29 +997,125 @@ def _parse_change_records(raw: str) -> list[_ChangeRecord]:
         if heading:
             flush()
             date, project = _split_change_heading(heading.group("rest"))
-            field = None
+            section = None
             fence = None
             continue
         if not project:
             continue
         if stripped.startswith("#"):
-            field = _change_field_of(stripped)
+            section = _change_field_of(stripped)
+            fence = None
             continue
         if stripped.startswith("```"):
             if fence is None:
                 fence = []
+                fence_owner = section
             else:
-                # 多行人员原文用空格压缩成单行，避免换行进入摘要与证据。
-                value = _WHITESPACE_RE.sub(" ", " ".join(fence)).strip()
-                if field is not None and value and field not in values:
-                    values[field] = value
+                # 多行原文用空格压缩成单行，避免换行进入摘要与证据。
+                block = [item.strip() for item in fence if item.strip()]
+                if fence_owner in ("before_raw", "after_raw"):
+                    text = _WHITESPACE_RE.sub(" ", " ".join(block)).strip()
+                    if text:
+                        raw_values.setdefault(fence_owner, []).append(text)
+                elif fence_owner in ("before_person", "after_person"):
+                    people_blocks.setdefault(fence_owner, []).append(block)
                 fence = None
-                field = None
+                fence_owner = None
             continue
         if fence is not None:
             fence.append(stripped)
     flush()
     return records
+
+
+def _first_block_text(blocks: list[str] | None) -> str | None:
+    """原文分节可能有多个代码块：取第一个非空块，缺失时返回 None。"""
+    for block in blocks or []:
+        if block.strip():
+            return block.strip()
+    return None
+
+
+def _people_from_blocks(blocks: list[list[str]] | None) -> tuple[str, ...]:
+    """人员分节的全部代码块 → 按出现顺序去重的人员条目（证件号码丢弃）。"""
+    people: list[str] = []
+    for block in blocks or []:
+        for line in block:
+            for person in _parse_people_line(line):
+                entry = mask_sensitive(person)
+                if entry and entry not in people:
+                    people.append(entry)
+    return tuple(people)
+
+
+def _parse_people_line(line: str) -> list[str]:
+    """人员片段的一行 → ``姓名（职位）``；兼容旧格式的空格分隔人员令牌。
+
+    真实行形如 ``姓名：应信奎，证件号码：**********，职位：董事``：只保留姓名与
+    职位，证件号码整段丢弃。没有「姓名：」的旧格式（``李涛（董事） 黄震宇（董事）``）
+    按空格拆成人员令牌，保持既有解析能力。
+    """
+    text = _WHITESPACE_RE.sub(" ", line).strip()
+    if not text or _PERSON_META_RE.search(text):
+        return []
+    entries: list[str] = []
+    for segment in re.split(r"[；;]", text):
+        segment = segment.strip()
+        if not segment:
+            continue
+        name = _PERSON_NAME_RE.search(segment)
+        if name is not None:
+            person = name.group("name").strip(" 　*")
+            title = _PERSON_TITLE_RE.search(segment)
+            title_text = (
+                title.group("title").strip(" 　，,。；;*") if title else ""
+            )
+            entry = f"{person}（{title_text}）" if title_text else person
+            if entry not in entries:
+                entries.append(entry)
+            continue
+        if "证件号码" in segment or "证件号" in segment:
+            continue
+        for token in segment.split():
+            cleaned = token.strip(" 　，,；;、")
+            if (
+                cleaned
+                and not _is_technical_path(cleaned)
+                and cleaned not in entries
+            ):
+                entries.append(cleaned)
+    return entries
+
+
+def _people_from_embedded_text(text: str | None) -> tuple[str, ...]:
+    """原文代码块里直接写入的人员 → 人员条目；没有「姓名：」时返回空。
+
+    该结构的原文可能一行一位人员（``姓名：X，证件号码：…，职位：Y``），也可能
+    被压缩成一行，故按每个「姓名：」切段后复用行解析，证件号码整段丢弃。
+    """
+    if not text or not _PERSON_NAME_MARKER_RE.search(text):
+        return ()
+    starts = [match.start() for match in _PERSON_NAME_MARKER_RE.finditer(text)]
+    people: list[str] = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(text)
+        for person in _parse_people_line(text[start:end]):
+            entry = mask_sensitive(person)
+            if entry and entry not in people:
+                people.append(entry)
+    return tuple(people)
+
+
+def _sanitize_person_text(text: str) -> str:
+    """兜底清洗：去掉证件号码字段、``姓名：``/``职位：``标签与所有 ``*`` 星号。"""
+    cleaned = _ID_FIELD_RE.sub("，", text)
+    if _PERSON_NAME_MARKER_RE.search(cleaned):
+        cleaned = re.sub(r"姓\s*名\s*[：:]", "", cleaned)
+        cleaned = re.sub(r"(?:职位|职务)\s*[：:]", "", cleaned)
+    cleaned = cleaned.replace("*", "")
+    cleaned = _WHITESPACE_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"[，,]{2,}", "，", cleaned)
+    return cleaned.strip(" ，,；;、")
 
 
 def _change_field_of(heading: str) -> str | None:
@@ -805,11 +1147,88 @@ def _is_person_change(project: str) -> bool:
 
 
 def _change_record_text(record: _ChangeRecord) -> str:
-    """单条记录 → ``日期 项目：前值 → 后值``；项目说明括号不进入摘要标签。"""
+    """单条记录 → ``日期 项目：变更事实``；项目说明括号不进入摘要标签。
+
+    前/后值缺失或只是空占位（``.``/``-``）时没有可对照的变更事实，只保留
+    ``日期 事项``，不输出「→」与空值。
+    """
     project = _change_project_label(record.project)
-    pair = _change_pair_text(record.before, record.after)
+    pair = _sanitize_person_text(_change_pair_text(record))
     text = f"{project}：{pair}" if pair else project
     return f"{record.date} {text}" if record.date else text
+
+
+def _change_value(text: str | None) -> str | None:
+    """变更前/后值归一：空白、``.``、``-``、或仅剩脱敏星号（如 ``****.*``）一律视为无值。"""
+    if text is None:
+        return None
+    value = text.strip()
+    if not value or value in _EMPTY_CHANGE_VALUES:
+        return None
+    if set(value) <= {"*", ".", "-", "．", "—", "·"}:
+        return None
+    return value
+
+
+def _change_pair_text(record: _ChangeRecord) -> str:
+    """记录的前后差异 → 可读事实：原文人员 > 人员名单 > 长原文 > 短原文。
+
+    人员信息可能直接写在「变更前原文/变更后原文」里（每行
+    ``姓名：X，证件号码：…，职位：Y``）。这种记录必须按人员解析，既给出
+    「新增/退出」或名单，也避免脱敏证件号（``**********``）被当作长原文展示。
+
+    人员分节（每位人员一个「未解析片段」代码块）仍是优先于长原文的回退：长期真实
+    数据里，原文可能只是「详见章程修正案。」这类没有差异的说明，而经营范围等长原文
+    则优先于人员片段，避免用人员改写经营范围事实。
+    """
+    embedded_before = _people_from_embedded_text(record.before)
+    embedded_after = _people_from_embedded_text(record.after)
+    if embedded_before or embedded_after:
+        embedded_pair = _people_pair_text(embedded_before, embedded_after)
+        if embedded_pair:
+            return embedded_pair
+    people_pair = _people_pair_text(record.before_people, record.after_people)
+    if _is_long_change_raw(record.before) or _is_long_change_raw(record.after):
+        raw_pair = _raw_change_pair_text(record.before, record.after)
+        if raw_pair:
+            return raw_pair
+    return people_pair or _raw_change_pair_text(record.before, record.after)
+
+
+def _people_pair_text(
+    before: tuple[str, ...], after: tuple[str, ...]
+) -> str:
+    """人员名单前后对比：单人给「旧 → 新」，名单变化给新增/退出，相同时给名单。"""
+    if not before and not after:
+        return ""
+    if set(before) == set(after):
+        return _people_brief(after)
+    if len(before) == 1 and len(after) == 1:
+        return f"{before[0]} → {after[0]}"
+    added = [person for person in after if person not in before]
+    removed = [person for person in before if person not in after]
+    parts: list[str] = []
+    if added:
+        parts.append(f"新增 {_people_brief(added)}")
+    if removed:
+        parts.append(f"退出 {_people_brief(removed)}")
+    return "；".join(parts)
+
+
+def _people_brief(people: Sequence[str]) -> str:
+    """名单摘要：前 3 人用「、」连接，更多人时追加「等 N 人」。"""
+    shown = "、".join(people[:_MAX_CHANGE_PEOPLE])
+    if len(people) > _MAX_CHANGE_PEOPLE:
+        return f"{shown}等 {len(people)} 人"
+    return shown
+
+
+def _is_long_change_raw(text: str | None) -> bool:
+    """原文是否为长文本（经营范围等）；短单值/名单仍走精确对照。"""
+    if not text:
+        return False
+    return len(text) > _MAX_CHANGE_RAW_CHARS
+
 
 
 def _change_project_label(project: str) -> str:
@@ -835,6 +1254,260 @@ def _join_registration_items(items: list[str]) -> str:
     return _clip("；".join(items), _MAX_SUMMARY_CHARS)
 
 
+# 案件类维度：逐行组合字段。每行按展示顺序给出已命名的字段，``priority`` 决定超长时
+# 裁剪的先后（数值越小越先被丢弃），使案号、法院、日期优先于案由与当事人留存。
+class _CaseField(NamedTuple):
+    text: str
+    priority: int
+
+
+class _TableRow(NamedTuple):
+    header: tuple[str, ...]
+    cells: tuple[str, ...]
+
+
+# 人员/主体字段的真实形态：「名称=宁波鸿腾精密制造股份有限公司；ID=3274244162」，
+# 摘要只保留名称；「ID=…」整段丢弃，技术 ID 不进入用户可见文本。
+_PARTY_NAME_RE = re.compile(r"名称\s*=\s*([^；;]+)")
+_PARTY_ID_RE = re.compile(r"(?:^|[；;])\s*id\s*=\s*[^；;]*", re.IGNORECASE)
+_PARTY_SEPARATOR_RE = re.compile(r"[,，、]")
+
+
+def _iter_table_rows(raw: str) -> Iterator[_TableRow]:
+    """逐行产出 Markdown 表格数据行；跳过表头、分隔行与标识明细类技术表。"""
+    header: tuple[str, ...] = ()
+    in_table = False
+    skip_table = False
+    for line in raw[:20_000].splitlines():  # 与 _parse_facts 相同的扫描窗口
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            in_table = False
+            continue
+        cells = tuple(cell.strip() for cell in stripped.strip("|").split("|"))
+        if not in_table:
+            in_table, header = True, cells
+            skip_table = _is_technical_table(list(cells))
+            continue
+        if skip_table or all(re.fullmatch(r":?-{2,}:?", cell) for cell in cells):
+            continue
+        yield _TableRow(header, cells)
+
+
+def _case_rows(key: str, raw: str) -> list[list[_CaseField]]:
+    """案件类维度 → 每个案件一组的字段列表（保持上游行序）。"""
+    rows: list[list[_CaseField]] = []
+    for row in _iter_table_rows(raw):
+        if key == "get_hearing_notice":
+            fields = _hearing_notice_fields(row)
+        elif key == "get_court_notice":
+            fields = _court_notice_fields(row)
+        else:
+            fields = _judicial_case_fields(row)
+        if fields:
+            rows.append(fields)
+    return rows
+
+
+def _hearing_notice_fields(row: _TableRow) -> list[_CaseField]:
+    """开庭公告行 → ``案号 · 案由 · 法院（法庭） · 日期 · 原告 vs 被告``。"""
+    header, cells = row
+    plaintiffs = _party_names(_cell_value(cells, _match_column(header, ("原告",))))
+    defendants = _party_names(_cell_value(cells, _match_column(header, ("被告",))))
+    party_text = _party_pair_text(plaintiffs, defendants)
+    if not party_text:
+        parties = _party_names(_cell_value(cells, _match_column(header, ("当事人",))))
+        party_text = f"当事人 {'、'.join(parties[:3])}" if parties else ""
+    return _prune_case_fields(
+        [
+            _case_no_field(header, cells),
+            _case_cause_field(header, cells),
+            _CaseField(
+                _court_text(
+                    _cell_value(cells, _match_column(header, ("法院",))),
+                    _cell_value(cells, _match_column(header, ("法庭",))),
+                ),
+                _CASE_COURT_PRIORITY,
+            ),
+            _CaseField(
+                _cell_text(
+                    cells,
+                    _match_column(header, ("开始日期", "开庭日期", "日期", "时间")),
+                )
+                or "",
+                _CASE_DATE_PRIORITY,
+            ),
+            _CaseField(party_text, _CASE_PARTY_PRIORITY),
+        ]
+    )
+
+
+def _court_notice_fields(row: _TableRow) -> list[_CaseField]:
+    """法院公告行 → ``案号 · 日期 · 公告正文摘要 · 当事人``（正文截断到约 80 字）。"""
+    header, cells = row
+    content = _cell_value(cells, _match_column(header, ("内容",)))
+    if content is not None:
+        content = _clip(content, _COURT_CONTENT_MAX_CHARS)
+    else:
+        # 正文缺失时用案由兜底，不把整条公告退化成只剩案号与日期。
+        content = _cell_text(cells, _match_column(header, ("案由",)))
+    parties: list[str] = []
+    for column in ("当事人1", "当事人2", "关联主体列表"):
+        for name in _party_names(_cell_value(cells, _match_column(header, (column,)))):
+            if name not in parties:
+                parties.append(name)
+    return _prune_case_fields(
+        [
+            _case_no_field(header, cells),
+            _CaseField(
+                _cell_text(
+                    cells,
+                    _match_column(header, ("发布日期", "公告日期", "日期", "时间")),
+                )
+                or "",
+                _CASE_DATE_PRIORITY,
+            ),
+            _CaseField(content or "", _CASE_CAUSE_PRIORITY),
+            _CaseField(
+                f"当事人 {'、'.join(parties[:3])}" if parties else "",
+                _CASE_PARTY_PRIORITY,
+            ),
+        ]
+    )
+
+
+def _judicial_case_fields(row: _TableRow) -> list[_CaseField]:
+    """司法解析行 → ``案号 · 案由（或案件标题） · 案件身份 · 审理时间``。"""
+    header, cells = row
+    cause = _cell_text(cells, _match_column(header, ("案由",))) or _cell_text(
+        cells, _match_column(header, ("案件标题", "标题", "名称"))
+    )
+    return _prune_case_fields(
+        [
+            _case_no_field(header, cells),
+            _CaseField(cause or "", _CASE_CAUSE_PRIORITY),
+            _CaseField(
+                _cell_text(cells, _match_column(header, ("案件身份", "身份"))) or "",
+                _CASE_PARTY_PRIORITY,
+            ),
+            _CaseField(
+                _cell_text(cells, _match_column(header, ("审理时间", "日期", "时间")))
+                or "",
+                _CASE_DATE_PRIORITY,
+            ),
+        ]
+    )
+
+
+def _case_no_field(header: tuple[str, ...], cells: tuple[str, ...]) -> _CaseField:
+    """案号原样保留（不按条目上限截断），作为前端按案件归并的键。"""
+    value = _cell_value(cells, _match_column(header, ("案号",)))
+    return _CaseField(value or "", _CASE_NO_PRIORITY)
+
+
+def _case_cause_field(header: tuple[str, ...], cells: tuple[str, ...]) -> _CaseField:
+    value = _cell_text(cells, _match_column(header, ("案由",)))
+    return _CaseField(value or "", _CASE_CAUSE_PRIORITY)
+
+
+def _court_text(court: str | None, room: str | None) -> str:
+    """法院与法庭拼成可读开庭地点：``昆山市人民法院千灯法庭``；法庭已含法院名时不重复。"""
+    if court and room and room not in court:
+        return f"{court}{room}"
+    return court or room or ""
+
+
+def _party_names(text: str | None) -> list[str]:
+    """人员/主体字段 → 纯名称列表；``名称=…；ID=…`` 只保留名称，重复名称去重。"""
+    if not text:
+        return []
+    names: list[str] = []
+    for segment in _PARTY_SEPARATOR_RE.split(text):
+        match = _PARTY_NAME_RE.search(segment)
+        raw = match.group(1) if match else _PARTY_ID_RE.sub("", segment)
+        name = raw.strip(" ；;、,")
+        if name and not _is_technical_path(name) and name not in names:
+            names.append(_bounded_item(name))
+    return names
+
+
+def _party_pair_text(plaintiffs: list[str], defendants: list[str]) -> str:
+    """诉讼双方 → ``原告 X vs 被告 Y``；只有一方时省略另一端。"""
+    left = "、".join(plaintiffs[:2])
+    right = "、".join(defendants[:2])
+    parts: list[str] = []
+    if left:
+        parts.append(f"原告 {left}")
+    if right:
+        parts.append(f"被告 {right}")
+    return " vs ".join(parts)
+
+
+def _prune_case_fields(fields: list[_CaseField]) -> list[_CaseField]:
+    """去掉空字段；整行为空时返回空列表，调用方据此跳过该行。"""
+    return [field for field in fields if field.text]
+
+
+def _compose_case_rows(rows: list[list[_CaseField]], limit: int) -> str:
+    """一行一案，用「；」连接、字段用「 · 」分隔；超长时按优先级裁剪字段。
+
+    每轮丢弃「优先级最低且文本最长」的一个字段，这样短案件的案由不会被长案件挤掉；
+    案号优先级最高（``_CASE_NO_PRIORITY``），永远不会被丢弃。
+    """
+    fields = [[field for field in row if field.text] for row in rows]
+    fields = [row for row in fields if row]
+    if not fields:
+        return ""
+    text = _join_case_rows(fields)
+    while len(text) > limit:
+        candidates = [
+            (field.priority, -len(field.text), row_index, field_index)
+            for row_index, row in enumerate(fields)
+            for field_index, field in enumerate(row)
+            if field.priority < _CASE_NO_PRIORITY
+        ]
+        if not candidates:
+            break
+        _, _, row_index, field_index = min(candidates)
+        del fields[row_index][field_index]
+        text = _join_case_rows(fields)
+    if len(text) <= limit:
+        return text
+    return _fit_case_numbers(fields, limit)
+
+
+def _join_case_rows(rows: list[list[_CaseField]]) -> str:
+    return "；".join(
+        " · ".join(field.text for field in row) for row in rows if row
+    )
+
+
+def _fit_case_numbers(rows: list[list[_CaseField]], limit: int) -> str:
+    """只剩案号仍超长：整条保留放得下的案号，不截断任何案号原文。"""
+    kept: list[str] = []
+    for row in rows:
+        text = " · ".join(field.text for field in row)
+        if len("；".join([*kept, text])) > limit:
+            break
+        kept.append(text)
+    if not kept:
+        first = next(
+            (
+                field.text
+                for field in rows[0]
+                if field.priority == _CASE_NO_PRIORITY
+            ),
+            "",
+        )
+        return _clip(first, limit)
+    text = "；".join(kept)
+    return text if len(kept) == len(rows) else _clip(f"{text}…", limit)
+
+
+def _case_row_texts(rows: list[list[_CaseField]]) -> list[str]:
+    """每条案件一行的事实文本，作为证据引用；与摘要使用同一字段组合。"""
+    return [" · ".join(field.text for field in row) for row in rows if row]
+
+
 def _split_change_heading(rest: str) -> tuple[str, str]:
     """标题载荷 → （日期，项目）；缺失日期时保持未知，不拿记录创建日期补齐。"""
     parts = [part.strip() for part in re.split(r"[·・]", rest, maxsplit=1)]
@@ -843,10 +1516,19 @@ def _split_change_heading(rest: str) -> tuple[str, str]:
     return "", rest.strip()
 
 
-def _change_pair_text(before: str | None, after: str | None) -> str:
-    """变更前/后原文 → 可读对照；只做确定性的等值比较，不推断先后含义。"""
+def _raw_change_pair_text(before: str | None, after: str | None) -> str:
+    """变更前/后原文 → 可读对照；只做确定性的等值比较，不推断先后含义。
+
+    长文本（经营范围等）只保留变更后开头约 70 字并标注省略，避免整段文书挤掉
+    其他变更事实；短值/名单仍按集合差给出「新增/退出」。任一侧为空值或空占位
+    （``.``/``-``）时没有可对照的差异，返回空串，由调用方只保留「日期 事项」。
+    """
+    before = _change_value(before)
+    after = _change_value(after)
     if not before or not after or before == after:
         return ""
+    if _is_long_change_raw(before) or _is_long_change_raw(after):
+        return _long_change_raw_text(after or before)
     if _single_change_value(before) and _single_change_value(after):
         return f"{before} → {after}"
     before_items = before.split()
@@ -861,6 +1543,13 @@ def _change_pair_text(before: str | None, after: str | None) -> str:
     if removed:
         parts.append("退出 " + "、".join(removed))
     return "；".join(parts)
+
+
+def _long_change_raw_text(text: str) -> str:
+    """长原文摘要：变更后内容开头约 70 字 + 「…」，保留可读的经营范围前缀。"""
+    compact = _WHITESPACE_RE.sub(" ", text).strip()
+    return _clip(compact, _MAX_CHANGE_RAW_SUMMARY_CHARS + 1)
+
 
 
 def _single_change_value(text: str) -> bool:
@@ -908,7 +1597,7 @@ _CHANGE_AFTER_COLUMNS = ("变更后",)
 _CHANGE_DATE_COLUMNS = ("变更日期", "变更时间", "日期")
 
 
-def _match_column(header: list[str], wanted: tuple[str, ...]) -> int | None:
+def _match_column(header: Sequence[str], wanted: tuple[str, ...]) -> int | None:
     """按列名包含关系取首个命中列的位置；``wanted`` 按优先级排列，忽略大小写。"""
     lowered = [column.lower() for column in header]
     for name in wanted:
@@ -1019,30 +1708,39 @@ def _change_record_cell(header: list[str], cells: list[str]) -> str | None:
 
     表头未命中变更项目列时返回 None，调用方回退通用列选取，因此只影响变更记录类
     表格；缺少前值/后值/日期列时自动省略对应片段，不臆造内容。``项目`` 里的括号
-    说明文字（如「负责人变更（法定代表人、负责人等变更）」）原样保留。
+    说明文字（如「负责人变更（法定代表人、负责人等变更）」）原样保留。前/后值只是
+    空占位（``.``/``-``）时不输出「→」，只保留「项目（日期）」。
     """
     item_index = _match_column(header, _CHANGE_ITEM_COLUMNS)
     if item_index is None:
         return None
     item = _cell_text(cells, item_index)
-    before = _cell_text(cells, _match_column(header, _CHANGE_BEFORE_COLUMNS))
-    after = _cell_text(cells, _match_column(header, _CHANGE_AFTER_COLUMNS))
+    before = _change_value(_cell_text(cells, _match_column(header, _CHANGE_BEFORE_COLUMNS)))
+    after = _change_value(_cell_text(cells, _match_column(header, _CHANGE_AFTER_COLUMNS)))
     date = _cell_text(cells, _match_column(header, _CHANGE_DATE_COLUMNS))
-    changed = f"{before} → {after}" if before and after else (before or after)
+    changed = f"{before} → {after}" if before and after else ""
     text = f"{item}：{changed}" if item and changed else (changed or item or "")
     if not text:
         return None
     return f"{text}（{date}）" if date else text
 
 
-def _cell_text(cells: list[str], index: int | None) -> str | None:
-    """取单元格文本：保留日期与数值形态（``2026-07-14`` 不是纯数字序号），只剔除空值与 ``-``。"""
+def _cell_value(cells: tuple[str, ...] | list[str], index: int | None) -> str | None:
+    """单元格原文值：脱敏与空白压缩后保留完整文本，供案号、法院、公告正文等字段使用。"""
     if index is None or index >= len(cells):
         return None
     value = mask_sensitive(_WHITESPACE_RE.sub(" ", cells[index]).strip())
     if not value or value == "-" or _is_technical_path(value):
         return None
-    return _bounded_item(value)
+    return value
+
+
+def _cell_text(
+    cells: tuple[str, ...] | list[str], index: int | None
+) -> str | None:
+    """取单元格文本：保留日期与数值形态（``2026-07-14`` 不是纯数字序号），只剔除空值与 ``-``。"""
+    value = _cell_value(cells, index)
+    return _bounded_item(value) if value is not None else None
 
 
 def _label_cell(header: list[str], cells: list[str]) -> str | None:
@@ -1079,7 +1777,7 @@ def _append_unique(items: list[str], value: str) -> None:
 def _append_fact(items: list[str], value: str) -> None:
     """追加已组合的事实：沿用去重与条目数上限，但不再按单元格上限二次截断。
 
-    各片段已由 ``_cell_text`` 按 ``_MAX_ITEM_CHARS`` 有界；组合串若再按 40 字截断，
+    各片段已由 ``_cell_text`` 按 ``_MAX_ITEM_CHARS`` 有界；组合串若再按 120 字截断，
     会把「法院」与日期整段切掉，恰好丢掉最有价值的部分。技术路径在这里统一拦截，
     确保所有证据入湖路径都不会漏出上游 JSON 键。
     """

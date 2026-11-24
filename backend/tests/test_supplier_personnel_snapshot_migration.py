@@ -105,7 +105,7 @@ def test_upgrade_creates_table_and_downgrade_drops_it(
         engine.dispose()
 
 
-def test_alembic_heads_is_unique_0072(migration_database: str) -> None:
+def test_alembic_heads_is_unique_0074(migration_database: str) -> None:
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "heads"],
         cwd=BACKEND_ROOT,
@@ -117,4 +117,4 @@ def test_alembic_heads_is_unique_0072(migration_database: str) -> None:
     heads = [line for line in result.stdout.splitlines() if line.strip()]
 
     assert len(heads) == 1
-    assert heads[0].startswith("0072")
+    assert heads[0].startswith("0074")

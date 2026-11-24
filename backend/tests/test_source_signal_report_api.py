@@ -272,6 +272,56 @@ def test_list_summary_non_report_signal_keeps_content_verbatim(
     assert response.json()["items"][0]["summary"] == content
 
 
+def test_list_summary_prefers_ai_summary_and_clips_to_list_limit(
+    client: TestClient, db_session: Session
+) -> None:
+    """AI 摘要存在时列表优先展示它，并按列表 240 字符上限截断。"""
+    source = _source(db_session, "ai-summary-list-source", None)
+    ai_summary = "AI 摘要：" + ("细节" * 200)
+    signal = _signal(
+        db_session, source, 1, content="机械正文摘要", raw_data=_report_raw()
+    )
+    signal.ai_summary = ai_summary
+    db_session.commit()
+
+    response = client.get(f"/api/v1/sources/{source.id}/signals?scope=all")
+
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert item["summary"].startswith("AI 摘要：")
+    assert item["summary"] != "机械正文摘要"
+    assert len(item["summary"]) <= SUMMARY_MAX
+    assert item["summary"].endswith("…")
+    assert "raw_data" not in item
+    assert "raw_data" not in response.text
+
+
+def test_list_and_detail_summary_fall_back_when_ai_summary_missing(
+    client: TestClient, db_session: Session
+) -> None:
+    """旧信号 ai_summary 为 NULL：列表/详情仍回退确定性派生摘要。"""
+    source = _source(db_session, "no-ai-summary-source", None)
+    report = _report()
+    signal = _signal(
+        db_session,
+        source,
+        1,
+        content=render_key_summary(report),
+        raw_data=report.model_dump(mode="json"),
+    )
+    assert signal.ai_summary is None
+    db_session.commit()
+
+    listed = client.get(f"/api/v1/sources/{source.id}/signals?scope=all")
+    detail = client.get(f"/api/v1/sources/{source.id}/signals/{signal.id}")
+
+    assert listed.status_code == detail.status_code == 200
+    item = listed.json()["items"][0]
+    assert item["summary"].startswith("重点命中")
+    assert len(item["summary"]) <= SUMMARY_MAX
+    assert detail.json()["summary"] == item["summary"]
+
+
 def test_list_does_not_leak_raw_data(
     client: TestClient, db_session: Session
 ) -> None:
@@ -320,6 +370,45 @@ def test_detail_returns_tyc_report_and_long_content(
     assert len(body["report"]["dimensions"]) == 2
     assert body["report_truncated"] is False
     assert "raw_data" not in body
+
+
+def test_detail_summary_prefers_ai_summary_beyond_list_limit(
+    client: TestClient, db_session: Session
+) -> None:
+    """详情优先 AI 摘要，且不被列表 240 字符上限截断。"""
+    source = _source(db_session, "ai-summary-detail-source", None)
+    ai_summary = "AI 详情摘要：" + ("要点" * 200)
+    signal = _signal(
+        db_session, source, 1, content="机械正文摘要", raw_data=_report_raw()
+    )
+    signal.ai_summary = ai_summary
+    db_session.commit()
+
+    listed = client.get(f"/api/v1/sources/{source.id}/signals?scope=all")
+    detail = client.get(f"/api/v1/sources/{source.id}/signals/{signal.id}")
+
+    assert listed.status_code == detail.status_code == 200
+    assert len(listed.json()["items"][0]["summary"]) <= SUMMARY_MAX
+    assert detail.json()["summary"] == ai_summary
+    assert len(ai_summary) > SUMMARY_MAX
+
+
+def test_detail_summary_caps_ai_summary_at_1000(
+    client: TestClient, db_session: Session
+) -> None:
+    """历史异常超长 AI 摘要：详情兜底截到 1000 字符。"""
+    source = _source(db_session, "ai-summary-long-source", None)
+    ai_summary = "AI 超长摘要：" + ("要" * 1200)
+    signal = _signal(db_session, source, 1, raw_data=_report_raw())
+    signal.ai_summary = ai_summary
+    db_session.commit()
+
+    response = client.get(f"/api/v1/sources/{source.id}/signals/{signal.id}")
+
+    assert response.status_code == 200
+    summary = response.json()["summary"]
+    assert len(summary) == 1000
+    assert summary == ai_summary[:999].rstrip() + "…"
 
 
 @pytest.mark.parametrize("role", FORMAL_ROLES)

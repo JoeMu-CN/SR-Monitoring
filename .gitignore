@@ -28,6 +28,7 @@ backups/
 .playwright-mcp/
 .omo/
 .workbuddy/
+.codex/
 .openchamber/
 backend/uv.lock
 backend/app/static/

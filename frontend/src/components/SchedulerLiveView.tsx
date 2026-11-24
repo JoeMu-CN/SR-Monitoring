@@ -10,6 +10,7 @@ import {SchedulerLogDrawer} from './SchedulerLogDrawer';
 import {StaleNotice} from './SchedulerLivePanels';
 import {formatDateTime} from './SchedulerActivityPanels';
 import {buildSchedulerFlowModel, formatShortDateTime} from './schedulerFlowModel';
+import './schedulerTheme.css';
 import './SchedulerLiveView.css';
 
 /**

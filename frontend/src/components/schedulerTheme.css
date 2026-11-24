@@ -1,0 +1,264 @@
+/* 调度器实况（外壳、任务网络、KPI 详情、日志抽屉）共享的主题变量。
+   默认给浅色取值；html.dark 下切回深色读数。
+   只放颜色与阴影，不放尺寸，避免影响布局。 */
+
+:root {
+  /* 表面 */
+  --sch-canvas: #f4f7fb;
+  --sch-panel: #ffffff;
+  --sch-panel-head: #f8fafc;
+  --sch-panel-hover: #eef4fb;
+  --sch-panel-active: #e8f0fa;
+  --sch-board: #edf2f8;
+  --sch-board-hover: #f8fafc;
+  --sch-board-selected: #eef4fb;
+  --sch-board-muted: #fbfcfe;
+  --sch-board-chip: #f8fafc;
+  --sch-terminal: #f7f9fc;
+  --sch-terminal-panel: #ffffff;
+  --sch-row-hover: #f1f5f9;
+  --sch-running-soft: #eaf3ff;
+  --sch-running-soft-hover: #dceafc;
+
+  /* 描边与滚动条 */
+  --sch-line: #cbd5e1;
+  --sch-board-line: #d6e0ea;
+  --sch-dialog: #ffffff;
+  --sch-drawer-bar: #ffffff;
+  --sch-line-strong: #94a3b8;
+  --sch-line-input: #cbd5e1;
+  --sch-line-soft: #dbe4ee;
+  --sch-line-hover: #94a3b8;
+  --sch-line-close: #cbd5e1;
+  --sch-line-head: #cbd5e1;
+  --sch-line-track: #94a3b8;
+  --sch-line-hub: #64748b;
+  --sch-line-unregistered: #cbd5e1;
+  --sch-line-unreg-track: #94a3b8;
+  --sch-scroll-thumb: #94a3b8;
+
+  /* 文字 */
+  --sch-fg: #1e293b;
+  --sch-fg-strong: #0f172a;
+  --sch-fg-2: #334155;
+  --sch-fg-3: #475569;
+  --sch-fg-muted: #526173;
+  --sch-fg-label: #475569;
+  --sch-fg-quiet: #526173;
+  --sch-fg-faint: #526173;
+  --sch-fg-value: #334155;
+  --sch-fg-badge: #475569;
+  --sch-fg-dim: #5b6b7e;
+  --sch-fg-dimmer: #64748b;
+  --sch-fg-logger: #475569;
+  --sch-fg-emphasis: #1e293b;
+  --sch-fg-placeholder: #64748b;
+  --sch-fg-out: #475569;
+  --sch-fg-data: #0066cc;
+
+  /* 列名：浅色下同色相加深，保持“哪一列”的线索 */
+  --sch-fg-collect: #345c80;
+  --sch-fg-collect-2: #2b4d6e;
+  --sch-fg-signal: #6b5586;
+  --sch-fg-signal-2: #59456f;
+  --sch-fg-process: #7a5a3e;
+  --sch-fg-process-2: #684a2f;
+  --sch-fg-hub-warm: #7a5a2e;
+
+  /* 状态色 */
+  --sch-running: #0066cc;
+  --sch-running-rgb: 0 102 204;
+  --sch-error: #d70015;
+  --sch-error-rgb: 215 0 21;
+  --sch-error-text: #b00012;
+  --sch-error-text-2: #b00012;
+  --sch-warn: #c2410c;
+  --sch-warn-rgb: 194 65 12;
+  --sch-warn-text: #9a3412;
+  --sch-fg-warn-sub: #7a5a2e;
+  --sch-ok: #15803d;
+  --sch-flash: rgba(0, 102, 204, 0.55);
+  --sch-flash-warn: rgba(154, 52, 18, 0.8);
+  --sch-refresh-sheen: rgba(0, 102, 204, 0.45);
+
+  /* 卡片所属列的光色（rgb 三元组，供 rgb(var(--…)) 使用） */
+  --sch-collect-rgb: 37 99 235;
+  --sch-signal-rgb: 109 40 217;
+  --sch-process-rgb: 194 65 12;
+  --sch-graphite-rgb: 71 85 105;
+  --sch-aux-cleanup-rgb: 109 40 217;
+  --sch-aux-aging-rgb: 194 65 12;
+  --sch-aux-monthly-rgb: 37 99 235;
+  --sch-auxchip-rgb: 37 99 235;
+  --sch-notify-rgb: 194 65 12;
+  --sch-expire-rgb: 37 99 235;
+  --sch-intel-rgb: 109 40 217;
+
+  /* 纯色节点：整块底色 + 实线边框，不使用渐变或阴影 */
+  --sch-node-collect-bg: #cfe3fb;
+  --sch-node-collect-border: #5b8fc4;
+  --sch-node-collect-hover: #c1d9f6;
+  --sch-node-hub-bg: #e6d8f7;
+  --sch-node-hub-border: #9b79c4;
+  --sch-node-hub-hover: #ddccf2;
+  --sch-node-process-bg: #ffe0c7;
+  --sch-node-process-border: #c78651;
+  --sch-node-process-hover: #ffd5b8;
+  --sch-node-muted-bg: #e4eaf2;
+  --sch-node-muted-border: #93a6ba;
+
+  /* 网络底板与卡片装饰 */
+  --sch-grid: rgba(148, 163, 184, 0.18);
+  --sch-vignette: rgba(148, 163, 184, 0.1);
+  --sch-tint-1: rgba(99, 102, 241, 0.05);
+  --sch-tint-2: rgba(99, 102, 241, 0.02);
+  --sch-tint-3: rgba(99, 102, 241, 0.06);
+  --sch-tint-4: rgba(99, 102, 241, 0.03);
+  --sch-tint-5: rgba(99, 102, 241, 0.05);
+  --sch-card-line: #b9c7d6;
+  --sch-card-line-hover: #8fa3b8;
+  --sch-card-line-selected: #64748b;
+  --sch-card-ring: rgba(0, 102, 204, 0.35);
+  --sch-card-ring-soft: rgba(0, 102, 204, 0.2);
+  --sch-edge: #6f879f;
+  --sch-edge-active: #0066cc;
+  --sch-edge-done: #64748b;
+  --sch-edge-aux: #6f879f;
+  --sch-edge-warn: #b45309;
+  --sch-port-fill: #ffffff;
+  --sch-port-line: #6f879f;
+  --sch-scanline: rgba(0, 102, 204, 0.35);
+
+  /* 遮罩与投影 */
+  --sch-scrim: rgba(15, 23, 42, 0.3);
+  --sch-scrim-drawer: rgba(15, 23, 42, 0.28);
+  --sch-shadow-panel: 0 12px 28px rgba(15, 23, 42, 0.08);
+  --sch-shadow-dialog: 0 20px 44px rgba(15, 23, 42, 0.16);
+  --sch-shadow-drawer: -12px 0 40px rgba(15, 23, 42, 0.14);
+}
+
+.dark {
+  --sch-canvas: #0b131e;
+  --sch-panel: #0e1726;
+  --sch-panel-head: #0e1726;
+  --sch-panel-hover: #132136;
+  --sch-panel-active: #152337;
+  --sch-board: #060607;
+  --sch-board-hover: #09090c;
+  --sch-board-selected: #0b0b10;
+  --sch-board-muted: #08080b;
+  --sch-board-chip: #08090c;
+  --sch-terminal: #050a12;
+  --sch-terminal-panel: #070d16;
+  --sch-row-hover: #0a1420;
+  --sch-running-soft: #0e2134;
+  --sch-running-soft-hover: #12304a;
+
+  --sch-line: #3b5069;
+  --sch-board-line: rgba(148, 163, 184, 0.18);
+  --sch-dialog: #0b131e;
+  --sch-drawer-bar: #0b131e;
+  --sch-line-strong: #536b86;
+  --sch-line-input: #415871;
+  --sch-line-soft: #2f4359;
+  --sch-line-hover: #5f7b99;
+  --sch-line-close: #3b5069;
+  --sch-line-head: #2f4359;
+  --sch-line-track: #4a6681;
+  --sch-line-hub: #6385a5;
+  --sch-line-unregistered: #3b5069;
+  --sch-line-unreg-track: #4a6681;
+  --sch-scroll-thumb: #64748b;
+
+  --sch-fg: #e2e8f0;
+  --sch-fg-strong: #f8fafc;
+  --sch-fg-2: #cbd5e1;
+  --sch-fg-3: #b5c4d4;
+  --sch-fg-muted: #aec0d2;
+  --sch-fg-label: #b3c3d4;
+  --sch-fg-quiet: #a3b5c8;
+  --sch-fg-faint: #96a9bd;
+  --sch-fg-value: #d0dae5;
+  --sch-fg-badge: #c6d0da;
+  --sch-fg-dim: #8da2b7;
+  --sch-fg-dimmer: #7d93aa;
+  --sch-fg-logger: #96b0c9;
+  --sch-fg-emphasis: #e6edf5;
+  --sch-fg-placeholder: #8095ac;
+  --sch-fg-out: #c0ccd9;
+  --sch-fg-data: #7dd3fc;
+
+  --sch-fg-collect: #8fb5eb;
+  --sch-fg-collect-2: #7fa4dc;
+  --sch-fg-signal: #c4a9f7;
+  --sch-fg-signal-2: #b394e8;
+  --sch-fg-process: #f0b17f;
+  --sch-fg-process-2: #df9c63;
+  --sch-fg-hub-warm: #ffc266;
+
+  --sch-running: #38bdf8;
+  --sch-running-rgb: 56 189 248;
+  --sch-error: #ff453a;
+  --sch-error-rgb: 255 69 58;
+  --sch-error-text: #ff453a;
+  --sch-error-text-2: #ff6b62;
+  --sch-warn: #ff9500;
+  --sch-warn-rgb: 255 149 0;
+  --sch-warn-text: #ffb340;
+  --sch-fg-warn-sub: #c9a26f;
+  --sch-ok: #34c759;
+  --sch-flash: rgba(232, 240, 251, 0.78);
+  --sch-flash-warn: rgba(255, 214, 10, 0.85);
+  --sch-refresh-sheen: rgba(125, 211, 252, 0.6);
+
+  --sch-collect-rgb: 59 130 246;
+  --sch-signal-rgb: 168 85 247;
+  --sch-process-rgb: 249 115 22;
+  --sch-graphite-rgb: 148 163 184;
+  --sch-aux-cleanup-rgb: 168 85 247;
+  --sch-aux-aging-rgb: 249 115 22;
+  --sch-aux-monthly-rgb: 59 130 246;
+  --sch-auxchip-rgb: 96 165 250;
+  --sch-notify-rgb: 249 115 22;
+  --sch-expire-rgb: 59 130 246;
+  --sch-intel-rgb: 168 85 247;
+
+  --sch-node-collect-bg: #0f263b;
+  --sch-node-collect-border: #4f87b8;
+  --sch-node-collect-hover: #14314a;
+  --sch-node-hub-bg: #221631;
+  --sch-node-hub-border: #8e6ab8;
+  --sch-node-hub-hover: #2b1e3d;
+  --sch-node-process-bg: #2b170d;
+  --sch-node-process-border: #b8733c;
+  --sch-node-process-hover: #382013;
+  --sch-node-muted-bg: #121a25;
+  --sch-node-muted-border: #3b5069;
+
+  --sch-grid: rgba(148, 163, 184, 0.05);
+  --sch-vignette: rgba(2, 3, 6, 0.5);
+  --sch-tint-1: rgba(46, 16, 101, 0.16);
+  --sch-tint-2: rgba(46, 16, 101, 0.04);
+  --sch-tint-3: rgba(46, 16, 101, 0.22);
+  --sch-tint-4: rgba(30, 14, 62, 0.09);
+  --sch-tint-5: rgba(46, 16, 101, 0.2);
+  --sch-card-line: rgba(148, 163, 184, 0.28);
+  --sch-card-line-hover: rgba(148, 163, 184, 0.44);
+  --sch-card-line-selected: rgba(226, 232, 240, 0.68);
+  --sch-card-ring: rgba(226, 232, 240, 0.22);
+  --sch-card-ring-soft: rgba(226, 232, 240, 0.14);
+  --sch-edge: #7892aa;
+  --sch-edge-active: #67a9d4;
+  --sch-edge-done: #647d96;
+  --sch-edge-aux: #5b7590;
+  --sch-edge-warn: #b8774d;
+  --sch-port-fill: #0a1220;
+  --sch-port-line: #7892aa;
+  --sch-scanline: rgba(125, 211, 252, 0.3);
+
+  --sch-scrim: rgba(3, 8, 15, 0.68);
+  --sch-scrim-drawer: rgba(2, 6, 12, 0.66);
+  --sch-shadow-panel: 0 18px 40px rgba(0, 0, 0, 0.24);
+  --sch-shadow-dialog: 0 24px 60px rgba(0, 0, 0, 0.45);
+  --sch-shadow-drawer: -20px 0 50px rgba(0, 0, 0, 0.45);
+}

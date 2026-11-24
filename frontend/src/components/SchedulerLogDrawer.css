@@ -6,7 +6,7 @@
   z-index: 60;
   display: flex;
   justify-content: flex-end;
-  background: rgba(2, 6, 12, 0.66);
+  background: var(--sch-scrim-drawer);
   animation: slog-fade 0.14s ease-out;
 }
 
@@ -17,10 +17,10 @@
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  border-left: 1px solid #2b3b52;
-  background: #070d16;
-  box-shadow: -20px 0 50px rgba(0, 0, 0, 0.45);
-  color: #e2e8f0;
+  border-left: 1px solid var(--sch-line);
+  background: var(--sch-terminal-panel);
+  box-shadow: var(--sch-shadow-drawer);
+  color: var(--sch-fg);
   animation: slog-slide 0.18s ease-out;
 }
 
@@ -32,8 +32,8 @@
   flex: none;
   min-height: 54px;
   padding: 8px 12px 8px 14px;
-  border-bottom: 1px solid #2b3b52;
-  background: #0b131e;
+  border-bottom: 1px solid var(--sch-line);
+  background: var(--sch-drawer-bar);
 }
 
 .slog-title {
@@ -47,12 +47,12 @@
   width: 18px;
   height: 18px;
   flex: none;
-  color: #7dd3fc;
+  color: var(--sch-fg-data);
 }
 
 .slog-title h2 {
   margin: 0;
-  color: #f1f5f9;
+  color: var(--sch-fg-strong);
   font-size: 13px;
   font-weight: 800;
   line-height: 1.2;
@@ -61,7 +61,7 @@
 .slog-title p {
   margin: 2px 0 0;
   overflow: hidden;
-  color: #64748b;
+  color: var(--sch-fg-dim);
   font-size: 9px;
   line-height: 1.3;
   text-overflow: ellipsis;
@@ -80,9 +80,9 @@
   align-items: center;
   gap: 4px;
   padding: 2px 6px;
-  border: 1px solid #354863;
+  border: 1px solid var(--sch-line-input);
   border-radius: 999px;
-  color: #64748b;
+  color: var(--sch-fg-dim);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 8px;
   font-weight: 700;
@@ -97,24 +97,24 @@
 }
 
 .slog-status.is-live {
-  border-color: rgba(56, 189, 248, 0.32);
-  background: rgba(56, 189, 248, 0.07);
-  color: #38bdf8;
+  border-color: rgb(var(--sch-running-rgb) / 0.32);
+  background: rgb(var(--sch-running-rgb) / 0.07);
+  color: var(--sch-running);
 }
 
 .slog-status.is-offline {
-  border-color: rgba(148, 163, 184, 0.26);
-  color: #94a3b8;
+  border-color: var(--sch-line);
+  color: var(--sch-fg-3);
 }
 
 .slog-status.is-error {
-  border-color: rgba(255, 59, 48, 0.32);
-  background: rgba(255, 59, 48, 0.07);
-  color: #ff453a;
+  border-color: rgb(var(--sch-error-rgb) / 0.32);
+  background: rgb(var(--sch-error-rgb) / 0.07);
+  color: var(--sch-error-text);
 }
 
 .slog-updated {
-  color: #64748b;
+  color: var(--sch-fg-dim);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 8px;
   white-space: nowrap;
@@ -125,10 +125,10 @@
   place-items: center;
   width: 32px;
   height: 32px;
-  border: 1px solid #354863;
+  border: 1px solid var(--sch-line-input);
   border-radius: 8px;
   background: transparent;
-  color: #94a3b8;
+  color: var(--sch-fg-3);
   cursor: pointer;
 }
 
@@ -138,15 +138,15 @@
 }
 
 .slog-close:hover {
-  border-color: #3b4c66;
-  color: #f1f5f9;
+  border-color: var(--sch-line-hover);
+  color: var(--sch-fg-strong);
 }
 
 .slog-close:focus-visible,
 .slog-toolbar button:focus-visible,
 .slog-state button:focus-visible,
 .slog-return:focus-visible {
-  outline: 2px solid #007aff;
+  outline: 2px solid var(--sch-running);
   outline-offset: 2px;
 }
 
@@ -157,16 +157,16 @@
   flex-wrap: wrap;
   flex: none;
   padding: 8px 12px;
-  border-bottom: 1px solid #26364a;
-  background: #0b131e;
+  border-bottom: 1px solid var(--sch-line-soft);
+  background: var(--sch-drawer-bar);
 }
 
 .slog-filters {
   display: inline-flex;
   padding: 2px;
-  border: 1px solid #354863;
+  border: 1px solid var(--sch-line-input);
   border-radius: 8px;
-  background: #070d16;
+  background: var(--sch-terminal-panel);
 }
 
 .slog-filters button {
@@ -175,15 +175,15 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #64748b;
+  color: var(--sch-fg-dim);
   font-size: 9px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .slog-filters button[aria-pressed="true"] {
-  background: #152337;
-  color: #e2e8f0;
+  background: var(--sch-panel-active);
+  color: var(--sch-fg);
 }
 
 .slog-search {
@@ -194,16 +194,16 @@
   flex: 1;
   max-width: 300px;
   padding: 0 8px;
-  border: 1px solid #354863;
+  border: 1px solid var(--sch-line-input);
   border-radius: 8px;
-  background: #070d16;
+  background: var(--sch-terminal-panel);
 }
 
 .slog-search svg {
   width: 13px;
   height: 13px;
   flex: none;
-  color: #64748b;
+  color: var(--sch-fg-dim);
 }
 
 .slog-search input {
@@ -212,13 +212,13 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: #cbd5e1;
+  color: var(--sch-fg-2);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 9px;
 }
 
 .slog-search input::placeholder {
-  color: #475569;
+  color: var(--sch-scroll-thumb);
 }
 
 .slog-toolbar-actions {
@@ -234,10 +234,10 @@
   gap: 4px;
   min-height: 28px;
   padding: 3px 8px;
-  border: 1px solid #354863;
+  border: 1px solid var(--sch-line-input);
   border-radius: 7px;
   background: transparent;
-  color: #94a3b8;
+  color: var(--sch-fg-3);
   font-size: 9px;
   font-weight: 600;
   cursor: pointer;
@@ -249,8 +249,8 @@
 }
 
 .slog-toolbar-actions button:hover {
-  border-color: #3b4c66;
-  color: #e2e8f0;
+  border-color: var(--sch-line-hover);
+  color: var(--sch-fg);
 }
 
 .slog-toolbar-actions button:disabled {
@@ -259,16 +259,16 @@
 }
 
 .slog-follow.is-on {
-  border-color: rgba(56, 189, 248, 0.38);
-  background: rgba(56, 189, 248, 0.07);
-  color: #7dd3fc;
+  border-color: rgb(var(--sch-running-rgb) / 0.38);
+  background: rgb(var(--sch-running-rgb) / 0.07);
+  color: var(--sch-fg-data);
 }
 
 .slog-terminal-wrap {
   position: relative;
   flex: 1;
   min-height: 0;
-  background: #050a12;
+  background: var(--sch-terminal);
 }
 
 .slog-terminal {
@@ -280,7 +280,7 @@
   font-size: 10.5px;
   line-height: 1.55;
   scrollbar-width: thin;
-  scrollbar-color: #475569 transparent;
+  scrollbar-color: var(--sch-scroll-thumb) transparent;
   overscroll-behavior: contain;
 }
 
@@ -290,11 +290,11 @@
 
 .slog-terminal::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: #475569;
+  background: var(--sch-scroll-thumb);
 }
 
 .slog-terminal:focus-visible {
-  box-shadow: inset 0 0 0 1px rgba(0, 122, 255, 0.55);
+  box-shadow: inset 0 0 0 1px rgb(var(--sch-running-rgb) / 0.55);
 }
 
 .slog-line {
@@ -307,11 +307,11 @@
 }
 
 .slog-line:hover {
-  background: #0a1420;
+  background: var(--sch-row-hover);
 }
 
 .slog-time {
-  color: #52647c;
+  color: var(--sch-fg-dimmer);
   font-size: 9.5px;
   white-space: nowrap;
 }
@@ -326,7 +326,7 @@
 
 .slog-logger {
   overflow: hidden;
-  color: #6f8aa6;
+  color: var(--sch-fg-logger);
   font-size: 9.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -334,27 +334,27 @@
 
 .slog-message {
   min-width: 0;
-  color: #cbd5e1;
+  color: var(--sch-fg-2);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
 .slog-line.is-error .slog-level,
 .slog-line.is-error .slog-message {
-  color: #ff6b62;
+  color: var(--sch-error-text-2);
 }
 
 .slog-line.is-warn .slog-level {
-  color: #ffb340;
+  color: var(--sch-warn-text);
 }
 
 .slog-line.is-debug .slog-level,
 .slog-line.is-debug .slog-message {
-  color: #64748b;
+  color: var(--sch-fg-dim);
 }
 
 .slog-line.is-info .slog-level {
-  color: #7dd3fc;
+  color: var(--sch-fg-data);
 }
 
 .slog-cursor {
@@ -363,7 +363,7 @@
   height: 12px;
   margin: 3px 0 0 2px;
   border-radius: 1px;
-  background: #38bdf8;
+  background: var(--sch-running);
   animation: slog-cursor 1.1s steps(2, start) infinite;
 }
 
@@ -376,17 +376,17 @@
   gap: 4px;
   min-height: 28px;
   padding: 3px 9px;
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  border: 1px solid rgb(var(--sch-running-rgb) / 0.35);
   border-radius: 999px;
-  background: #0e2134;
-  color: #7dd3fc;
+  background: var(--sch-running-soft);
+  color: var(--sch-fg-data);
   font-size: 9px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .slog-return:hover {
-  background: #12304a;
+  background: var(--sch-running-soft-hover);
 }
 
 .slog-state {
@@ -398,15 +398,15 @@
   flex: 1;
   min-height: 0;
   padding: 30px 24px;
-  background: #050a12;
-  color: #94a3b8;
+  background: var(--sch-terminal);
+  color: var(--sch-fg-3);
   text-align: center;
 }
 
 .slog-state svg {
   width: 22px;
   height: 22px;
-  color: #475569;
+  color: var(--sch-scroll-thumb);
 }
 
 .slog-state p {
@@ -419,26 +419,26 @@
 .slog-state button {
   min-height: 28px;
   padding: 4px 10px;
-  border: 1px solid #3b506b;
+  border: 1px solid var(--sch-line-strong);
   border-radius: 7px;
-  background: #0e1726;
-  color: #cbd5e1;
+  background: var(--sch-panel);
+  color: var(--sch-fg-2);
   font-size: 9px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .slog-state.is-error p {
-  color: #ff8a80;
+  color: var(--sch-error-text-2);
 }
 
 .slog-state.is-error button {
-  border-color: rgba(255, 59, 48, 0.35);
+  border-color: rgb(var(--sch-error-rgb) / 0.35);
 }
 
 .slog-no-match {
   margin: 12px 0;
-  color: #64748b;
+  color: var(--sch-fg-dim);
   font-size: 10px;
 }
 
@@ -451,9 +451,9 @@
   flex-wrap: wrap;
   min-height: 30px;
   padding: 5px 12px;
-  border-top: 1px solid #2b3b52;
-  background: #0b131e;
-  color: #52647c;
+  border-top: 1px solid var(--sch-line);
+  background: var(--sch-drawer-bar);
+  color: var(--sch-fg-dimmer);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 8px;
   line-height: 1.4;

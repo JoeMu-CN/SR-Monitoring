@@ -1,9 +1,9 @@
-/* 单任务最近执行：嵌在节点详情底部，沿用详情面板的深色仪器风。 */
+/* 单任务最近执行：嵌在节点详情底部，跟随调度器明暗主题。 */
 
 .sflow-runs {
   margin-top: 8px;
   padding-top: 7px;
-  border-top: 1px dashed #354863;
+  border-top: 1px dashed var(--sch-line-input);
 }
 
 .sflow-runs-head {
@@ -15,7 +15,7 @@
 
 .sflow-runs-title {
   margin: 0;
-  color: #8294aa;
+  color: var(--sch-fg-label);
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -23,7 +23,7 @@
 }
 
 .sflow-runs-count {
-  color: #7d8ea3;
+  color: var(--sch-fg-muted);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 8.5px;
 }
@@ -33,22 +33,22 @@
   align-items: center;
   gap: 8px;
   margin: 6px 0 0;
-  color: #94a3b8;
+  color: var(--sch-fg-3);
   font-size: 9.5px;
   line-height: 1.6;
 }
 
 .sflow-runs-state.is-error {
-  color: #ffb340;
+  color: var(--sch-fg-warn-sub);
 }
 
 .sflow-runs-retry {
   min-height: 22px;
   padding: 2px 8px;
-  border: 1px solid #3b506b;
+  border: 1px solid var(--sch-line-strong);
   border-radius: 6px;
-  background: #0e1726;
-  color: #cbd5e1;
+  background: var(--sch-panel);
+  color: var(--sch-fg-2);
   font-size: 9px;
   font-weight: 600;
   cursor: pointer;
@@ -56,13 +56,13 @@
 }
 
 .sflow-runs-retry:hover {
-  border-color: #49648a;
-  background: #132136;
-  color: #f1f5f9;
+  border-color: var(--sch-line-hover);
+  background: var(--sch-panel-hover);
+  color: var(--sch-fg-strong);
 }
 
 .sflow-runs-retry:focus-visible {
-  outline: 2px solid #007aff;
+  outline: 2px solid var(--sch-running);
   outline-offset: 2px;
 }
 
@@ -73,7 +73,7 @@
   overflow-y: auto;
   list-style: none;
   scrollbar-width: thin;
-  scrollbar-color: #475569 transparent;
+  scrollbar-color: var(--sch-scroll-thumb) transparent;
 }
 
 .sflow-runs-list::-webkit-scrollbar {
@@ -82,12 +82,12 @@
 
 .sflow-runs-list::-webkit-scrollbar-thumb {
   border-radius: 9px;
-  background: #475569;
+  background: var(--sch-scroll-thumb);
 }
 
 .sflow-run {
   padding: 6px 0;
-  border-bottom: 1px dashed #26364a;
+  border-bottom: 1px dashed var(--sch-line-soft);
 }
 
 .sflow-run:first-child {
@@ -107,7 +107,7 @@
 
 .sflow-run-time {
   flex: none;
-  color: #cbd5e1;
+  color: var(--sch-fg-2);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 9.5px;
   white-space: nowrap;
@@ -122,7 +122,7 @@
 .sflow-run-duration {
   flex: none;
   margin-left: auto;
-  color: #aebbd0;
+  color: var(--sch-fg-value);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 9px;
   white-space: nowrap;
@@ -130,14 +130,14 @@
 
 .sflow-run-note {
   margin: 3px 0 0;
-  color: #7d8ea3;
+  color: var(--sch-fg-muted);
   font-size: 8.5px;
   line-height: 1.5;
 }
 
 .sflow-run-summary {
   margin: 4px 0 0;
-  color: #cbd5e1;
+  color: var(--sch-fg-2);
   font-size: 10px;
   line-height: 1.5;
 }
@@ -154,11 +154,11 @@
 
 .sflow-run-outputs {
   padding-top: 4px;
-  border-top: 1px dashed #22304a;
+  border-top: 1px dashed var(--sch-line-head);
 }
 
 .sflow-run-outputs-label {
-  color: #6f8199;
+  color: var(--sch-fg-faint);
   letter-spacing: 0.08em;
 }
 
@@ -170,12 +170,12 @@
 }
 
 .sflow-run-metric em {
-  color: #8294aa;
+  color: var(--sch-fg-label);
   font-style: normal;
 }
 
 .sflow-run-metric b {
-  color: #dbe4ee;
+  color: var(--sch-fg-emphasis);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 9px;
   font-weight: 700;

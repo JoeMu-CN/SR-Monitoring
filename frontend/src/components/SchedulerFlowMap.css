@@ -2,7 +2,7 @@
 
 .sflow {
   min-width: 0;
-  color: #e2e8f0;
+  color: var(--sch-fg);
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
 }
@@ -29,7 +29,7 @@
   align-items: center;
   gap: 4px;
   font-size: 9px;
-  color: #94a3b8;
+  color: var(--sch-fg-3);
   white-space: nowrap;
 }
 
@@ -41,7 +41,7 @@
   height: 5px;
   flex: none;
   border-radius: 50%;
-  background: #64748b;
+  background: var(--sch-fg-dim);
 }
 
 .sflow-node-dot {
@@ -53,7 +53,7 @@
   overflow-y: hidden;
   padding: 1px 1px 5px;
   scrollbar-width: thin;
-  scrollbar-color: #475569 transparent;
+  scrollbar-color: var(--sch-scroll-thumb) transparent;
 }
 
 .sflow-scroll::-webkit-scrollbar {
@@ -62,28 +62,18 @@
 
 .sflow-scroll::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: #475569;
+  background: var(--sch-scroll-thumb);
 }
 
 .sflow-canvas {
   position: relative;
   min-width: 1080px;
   width: 100%;
-  border-top: 1px solid rgba(148, 163, 184, 0.1);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
-  /* 底板：近黑底 + 顶部梅紫微光 + 24px 测量网格 + 上下暗角。 */
-  background-color: #060607;
-  background-image:
-    linear-gradient(
-      180deg,
-      rgba(2, 3, 6, 0.5) 0,
-      rgba(2, 3, 6, 0) 32px,
-      rgba(2, 3, 6, 0) calc(100% - 32px),
-      rgba(2, 3, 6, 0.5) 100%
-    ),
-    linear-gradient(180deg, rgba(46, 16, 101, 0.26) 0, rgba(46, 16, 101, 0.07) 30%, rgba(6, 6, 7, 0) 52%),
-    repeating-linear-gradient(90deg, rgba(148, 163, 184, 0.05) 0 1px, transparent 1px 24px),
-    repeating-linear-gradient(0deg, rgba(148, 163, 184, 0.05) 0 1px, transparent 1px 24px);
+  border-top: 2px solid var(--sch-board-line);
+  border-bottom: 2px solid var(--sch-board-line);
+  /* 纯色底板：不再铺网格或渐变。 */
+  background-color: var(--sch-board);
+  background-image: none;
 }
 
 /* 低对比角标：落在标签行的空白带与底边，回字形太满，这里只用 12×4 的拐角裁切记号。 */
@@ -93,7 +83,7 @@
   position: absolute;
   width: 12px;
   height: 4px;
-  border: 1px solid rgba(148, 163, 184, 0.34);
+  border: 1px solid var(--sch-line-strong);
   pointer-events: none;
 }
 
@@ -132,7 +122,7 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #8294aa;
+  color: var(--sch-fg-label);
   white-space: nowrap;
 }
 
@@ -140,7 +130,7 @@
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 8.5px;
   font-weight: 700;
-  color: #7a8ca1;
+  color: var(--sch-fg-quiet);
   letter-spacing: 0;
 }
 
@@ -150,35 +140,33 @@
   height: 8px;
   background-image: repeating-linear-gradient(
     90deg,
-    rgba(148, 163, 184, 0.2) 0 1px,
+    var(--sch-line-track) 0 1px,
     transparent 1px 8px
   );
 }
 
-/* 列标签呼应三色：01 钴蓝 / 02 梅紫 / 03 余烬 / 04 中性文字 + 三色刻度。 */
-.sflow-label--collect { grid-column: 1; color: #7ea9ea; }
-.sflow-label--collect b { color: #6f9fe6; }
+/* 列标签呼应三色：01 钴蓝 / 02 梅紫 / 03 余烬 / 04 中性文字 + 中性刻度。 */
+.sflow-label--collect { grid-column: 1; color: var(--sch-fg-collect); }
+.sflow-label--collect b { color: var(--sch-fg-collect-2); }
 .sflow-label--collect span {
-  background-image: repeating-linear-gradient(90deg, rgb(59 130 246 / 0.34) 0 1px, transparent 1px 8px);
+  background-image: repeating-linear-gradient(90deg, rgb(var(--sch-collect-rgb) / 0.34) 0 1px, transparent 1px 8px);
 }
 
-.sflow-label--signal { grid-column: 2; color: #b79bf3; }
-.sflow-label--signal b { color: #ab8aef; }
+.sflow-label--signal { grid-column: 2; color: var(--sch-fg-signal); }
+.sflow-label--signal b { color: var(--sch-fg-signal-2); }
 .sflow-label--signal span {
-  background-image: repeating-linear-gradient(90deg, rgb(168 85 247 / 0.34) 0 1px, transparent 1px 8px);
+  background-image: repeating-linear-gradient(90deg, rgb(var(--sch-signal-rgb) / 0.34) 0 1px, transparent 1px 8px);
 }
 
-.sflow-label--process { grid-column: 3; color: #e8a06a; }
-.sflow-label--process b { color: #e0914f; }
+.sflow-label--process { grid-column: 3; color: var(--sch-fg-process); }
+.sflow-label--process b { color: var(--sch-fg-process-2); }
 .sflow-label--process span {
-  background-image: repeating-linear-gradient(90deg, rgb(249 115 22 / 0.34) 0 1px, transparent 1px 8px);
+  background-image: repeating-linear-gradient(90deg, rgb(var(--sch-process-rgb) / 0.34) 0 1px, transparent 1px 8px);
 }
 
-.sflow-label--output { grid-column: 4; }
+.sflow-label--output { grid-column: 4; color: var(--sch-fg-out); }
 .sflow-label--output span {
-  background-image: linear-gradient(90deg, rgb(59 130 246 / 0.5), rgb(168 85 247 / 0.5), rgb(249 115 22 / 0.5));
-  mask-image: repeating-linear-gradient(90deg, #000 0 1px, transparent 1px 8px);
-  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 1px, transparent 1px 8px);
+  background-image: repeating-linear-gradient(90deg, rgb(var(--sch-graphite-rgb) / 0.45) 0 1px, transparent 1px 8px);
 }
 
 .sflow-edges,
@@ -213,8 +201,8 @@
   height: 100%;
   background: linear-gradient(
     180deg,
-    rgba(125, 211, 252, 0.22) 0,
-    rgba(125, 211, 252, 0.22) 1px,
+    var(--sch-scanline) 0,
+    var(--sch-scanline) 1px,
     rgba(125, 211, 252, 0) 1px
   );
   opacity: 0;
@@ -230,65 +218,65 @@
 
 .sflow-edge {
   fill: none;
-  stroke: #4d6178;
-  stroke-width: 1.25;
+  stroke: var(--sch-edge);
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 /* 活动边：更亮、更粗，并叠加一条 1.4s 的流动虚线；静止（减少动效）时仍是可读虚线。 */
 .sflow-edge--active {
-  stroke: #5d84a7;
-  stroke-width: 1.5;
+  stroke: var(--sch-edge-active);
+  stroke-width: 2;
   stroke-dasharray: 4 5;
   animation: sflow-edge-flow 1.4s linear infinite;
 }
 
-.sflow-edge--warn { stroke: #9a5c3f; stroke-width: 1.35; }
-.sflow-edge--done { stroke: #556b84; }
-.sflow-edge--idle { stroke: #4d6178; }
+.sflow-edge--warn { stroke: var(--sch-edge-warn); stroke-width: 2; }
+.sflow-edge--done { stroke: var(--sch-edge-done); }
+.sflow-edge--idle { stroke: var(--sch-edge); }
 
 /* 独立排期关联线：低透明度虚线；只有运行中才流动，异常/错过用语义色但不加亮。 */
 .sflow-edge--aux {
-  stroke: #46607c;
-  stroke-width: 1.1;
+  stroke: var(--sch-edge-aux);
+  stroke-width: 1.6;
   stroke-dasharray: 2 7;
   opacity: 0.85;
 }
 
 .sflow-edge--aux.sflow-edge--active {
-  stroke: #5d84a7;
-  stroke-width: 1.3;
+  stroke: var(--sch-edge-active);
+  stroke-width: 1.8;
   stroke-dasharray: 3 6;
   animation: sflow-edge-flow 2.6s linear infinite;
 }
 
 .sflow-edge--aux.sflow-edge--warn {
-  stroke: #8a5236;
-  stroke-width: 1.2;
+  stroke: var(--sch-edge-warn);
+  stroke-width: 1.6;
 }
 
 /* 端口改为“闸口”语言：实心 + 环 / 实心 + 虚环 / 空心 + 环，颜色之外再给一层形状差异。 */
 .sflow-port {
-  fill: #0a1220;
-  stroke: #6b7f96;
-  stroke-width: 1.2;
+  fill: var(--sch-port-fill);
+  stroke: var(--sch-port-line);
+  stroke-width: 1.6;
 }
 
 .sflow-port-ring {
   fill: none;
   stroke: transparent;
-  stroke-width: 1;
+  stroke-width: 1.4;
 }
 
-.sflow-port.sflow-state--running { fill: #38bdf8; stroke: #0a1220; }
-.sflow-port.sflow-state--error { fill: #ff3b30; stroke: #0a1220; }
-.sflow-port.sflow-state--missed { fill: #0a1220; stroke: #ff9500; stroke-width: 1.4; }
-.sflow-port.sflow-state--completed { fill: #94a3b8; stroke: #0a1220; }
+.sflow-port.sflow-state--running { fill: var(--sch-running); stroke: var(--sch-port-fill); }
+.sflow-port.sflow-state--error { fill: var(--sch-error); stroke: var(--sch-port-fill); }
+.sflow-port.sflow-state--missed { fill: var(--sch-port-fill); stroke: var(--sch-warn); stroke-width: 1.4; }
+.sflow-port.sflow-state--completed { fill: var(--sch-fg-3); stroke: var(--sch-port-fill); }
 
-.sflow-port-ring.sflow-state--running { stroke: rgba(56, 189, 248, 0.55); }
-.sflow-port-ring.sflow-state--error { stroke: rgba(255, 59, 48, 0.6); stroke-dasharray: 1.8 1.8; }
-.sflow-port-ring.sflow-state--missed { stroke: rgba(255, 149, 0, 0.65); }
+.sflow-port-ring.sflow-state--running { stroke: rgb(var(--sch-running-rgb) / 0.55); }
+.sflow-port-ring.sflow-state--error { stroke: rgb(var(--sch-error-rgb) / 0.6); stroke-dasharray: 1.8 1.8; }
+.sflow-port-ring.sflow-state--missed { stroke: rgb(var(--sch-warn-rgb) / 0.65); }
 
 .sflow-slot {
   position: relative;
@@ -317,7 +305,10 @@
 .sflow-slot--aux-monthly { grid-column: 4; grid-row: 5; }
 
 .sflow-node {
-  --sflow-accent-rgb: 96 165 250;
+  --sflow-accent-rgb: var(--sch-graphite-rgb);
+  --sflow-fill: var(--sch-node-muted-bg);
+  --sflow-line: var(--sch-node-muted-border);
+  --sflow-hover: var(--sch-node-muted-bg);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -325,111 +316,107 @@
   gap: 2px;
   width: 100%;
   height: 100%;
-  padding: 7px 7px 6px 10px;
+  padding: 7px 8px;
   overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  border-radius: 10px;
-  /* 玻璃卡：顶端 1px accent 线 → 8% 白色斜向高光 → 底部 accent 光晕 → 梅紫到近黑的暗部。 */
-  background-color: #060607;
-  background-image:
-    linear-gradient(180deg, rgb(var(--sflow-accent-rgb) / 0.42) 0 1px, transparent 1px),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.02) 34%, rgba(255, 255, 255, 0) 62%),
-    radial-gradient(104% 64% at 50% 116%, rgb(var(--sflow-accent-rgb) / 0.3) 0%, rgb(var(--sflow-accent-rgb) / 0.1) 42%, rgba(6, 6, 7, 0) 68%),
-    linear-gradient(180deg, rgba(46, 16, 101, 0.38) 0%, rgba(30, 14, 62, 0.16) 34%, #060607 64%);
-  color: #e2e8f0;
+  border: 2px solid var(--sflow-line);
+  border-radius: 9px;
+  background-color: var(--sflow-fill);
+  background-image: none;
+  color: var(--sch-fg);
   text-align: left;
   cursor: pointer;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    inset 0 0 28px rgb(var(--sflow-accent-rgb) / 0.16);
-  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+  box-shadow: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
 }
 
-/* 光色只表达“属于哪一类”，状态仍由左侧状态轨、徽标与闪框承担。 */
-.sflow-node--collect { --sflow-accent-rgb: 59 130 246; }
-.sflow-node--signal { --sflow-accent-rgb: 249 115 22; }
-.sflow-node--output { --sflow-accent-rgb: 59 130 246; }
-.sflow-node[data-node-key="notify"] { --sflow-accent-rgb: 249 115 22; }
-.sflow-node[data-node-key="expire"] { --sflow-accent-rgb: 59 130 246; }
-.sflow-node[data-node-key="intel"] { --sflow-accent-rgb: 168 85 247; }
+/* 纯色只表达“属于哪一列”，状态由圆点、徽标与闪框承担。 */
+.sflow-node--collect {
+  --sflow-accent-rgb: var(--sch-collect-rgb);
+  --sflow-fill: var(--sch-node-collect-bg);
+  --sflow-line: var(--sch-node-collect-border);
+  --sflow-hover: var(--sch-node-collect-hover);
+}
+.sflow-node--signal {
+  --sflow-accent-rgb: var(--sch-process-rgb);
+  --sflow-fill: var(--sch-node-process-bg);
+  --sflow-line: var(--sch-node-process-border);
+  --sflow-hover: var(--sch-node-process-hover);
+}
+.sflow-node--output { --sflow-accent-rgb: var(--sch-graphite-rgb); }
+.sflow-node[data-node-key="notify"] {
+  --sflow-accent-rgb: var(--sch-notify-rgb);
+  --sflow-fill: var(--sch-node-process-bg);
+  --sflow-line: var(--sch-node-process-border);
+  --sflow-hover: var(--sch-node-process-hover);
+}
+.sflow-node[data-node-key="expire"] {
+  --sflow-accent-rgb: var(--sch-expire-rgb);
+  --sflow-fill: var(--sch-node-collect-bg);
+  --sflow-line: var(--sch-node-collect-border);
+  --sflow-hover: var(--sch-node-collect-hover);
+}
+.sflow-node[data-node-key="intel"] {
+  --sflow-accent-rgb: var(--sch-intel-rgb);
+  --sflow-fill: var(--sch-node-hub-bg);
+  --sflow-line: var(--sch-node-hub-border);
+  --sflow-hover: var(--sch-node-hub-hover);
+}
 
-/* 第 5 行卫星节点：清理=梅紫，老化=余烬，月报=钴蓝。 */
-.sflow-slot--aux-cleanup .sflow-node { --sflow-accent-rgb: 168 85 247; }
-.sflow-slot--aux-aging .sflow-node { --sflow-accent-rgb: 249 115 22; }
-.sflow-slot--aux-monthly .sflow-node { --sflow-accent-rgb: 59 130 246; }
-
-/* 左侧 2px 状态轨：状态色从边框迁移到轨道，卡片边框回归中性。 */
-.sflow-node::before {
-  content: "";
-  position: absolute;
-  top: 7px;
-  bottom: 7px;
-  left: 0;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
-  background: #31445c;
+/* 第 5 行卫星节点继承所属列的纯色。 */
+.sflow-slot--aux-cleanup .sflow-node {
+  --sflow-accent-rgb: var(--sch-signal-rgb);
+  --sflow-fill: var(--sch-node-hub-bg);
+  --sflow-line: var(--sch-node-hub-border);
+  --sflow-hover: var(--sch-node-hub-hover);
+}
+.sflow-slot--aux-aging .sflow-node {
+  --sflow-accent-rgb: var(--sch-process-rgb);
+  --sflow-fill: var(--sch-node-process-bg);
+  --sflow-line: var(--sch-node-process-border);
+  --sflow-hover: var(--sch-node-process-hover);
+}
+.sflow-slot--aux-monthly .sflow-node {
+  --sflow-accent-rgb: var(--sch-collect-rgb);
+  --sflow-fill: var(--sch-node-collect-bg);
+  --sflow-line: var(--sch-node-collect-border);
+  --sflow-hover: var(--sch-node-collect-hover);
 }
 
 .sflow-node:hover {
-  border-color: rgba(148, 163, 184, 0.34);
-  background-color: #0a0a0d;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 0 28px rgb(var(--sflow-accent-rgb) / 0.24),
-    inset 0 0 0 1px rgb(var(--sflow-accent-rgb) / 0.16);
+  border-color: var(--sflow-line);
+  background-color: var(--sflow-hover);
 }
 
 .sflow-node:focus-visible {
-  outline: 2px solid #007aff;
+  outline: 2px solid var(--sch-running);
   outline-offset: 2px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 0 28px rgb(var(--sflow-accent-rgb) / 0.24),
-    inset 0 0 0 1px rgb(var(--sflow-accent-rgb) / 0.2);
 }
 
-/* 选中：白色顶部内高光 + 3px 状态轨 + 细亮边；不改背景层，玻璃与光晕保留。 */
+/* 选中只加外轮廓，不改变纯色底，也不再使用左侧状态条。 */
 .sflow-node.is-selected {
-  border-color: rgba(226, 232, 240, 0.42);
-  background-color: #0b0b10;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 0 28px rgb(var(--sflow-accent-rgb) / 0.26),
-    inset 0 0 0 1px rgba(226, 232, 240, 0.16);
+  border-color: var(--sflow-line);
+  background-color: var(--sflow-fill);
+  outline: 2px solid rgb(var(--sflow-accent-rgb) / 0.85);
+  outline-offset: 1px;
 }
 
-.sflow-node.is-selected::before {
-  width: 3px;
-}
-
-/* 未注册：虚线 + 去光晕，但仍保留所属列的光色线索（只留 1px 暗线）。 */
+/* 未注册：整块降为中性纯色，虚线表达停用。 */
 .sflow-node.is-unregistered {
   border-style: dashed;
-  border-color: #2f4058;
-  background-color: #08080b;
-  /* 未注册仍保留所属列的低强度光晕，虚线边框负责表达停用语义。 */
-  background-image:
-    linear-gradient(180deg, rgb(var(--sflow-accent-rgb) / 0.2) 0 1px, transparent 1px),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 58%),
-    radial-gradient(90% 58% at 50% 120%, rgb(var(--sflow-accent-rgb) / 0.11) 0%, transparent 68%),
-    linear-gradient(180deg, rgba(46, 16, 101, 0.22) 0%, #08080b 72%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    inset 0 0 20px rgb(var(--sflow-accent-rgb) / 0.08);
+  border-color: var(--sch-node-muted-border);
+  background-color: var(--sch-node-muted-bg);
+  background-image: none;
 }
 
-/* 未注册也可被选中：保留虚线语义，只补选中高光。 */
 .sflow-node.is-unregistered.is-selected {
-  border-color: rgba(226, 232, 240, 0.42);
-  background-color: #0b0b10;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    inset 0 0 20px rgb(var(--sflow-accent-rgb) / 0.1),
-    inset 0 0 0 1px rgba(226, 232, 240, 0.1);
+  border-color: var(--sch-node-muted-border);
+  background-color: var(--sch-node-muted-bg);
+  outline: 2px solid var(--sch-fg-muted);
+  outline-offset: 1px;
 }
 
 .sflow-node.is-unregistered .sflow-node-name {
-  color: #cbd5e1;
+  color: var(--sch-fg-2);
 }
 
 .sflow-node-top {
@@ -447,7 +434,7 @@
   font-size: 11.5px;
   font-weight: 700;
   line-height: 1.35;
-  color: #f1f5f9;
+  color: var(--sch-fg-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -458,7 +445,7 @@
   gap: 1px;
   min-width: 0;
   margin-top: 2px;
-  color: #8294aa;
+  color: var(--sch-fg-label);
   font-size: 9px;
   line-height: 1.3;
   white-space: nowrap;
@@ -473,14 +460,14 @@
 
 .sflow-node-foot-label {
   flex: none;
-  color: #6f8199;
+  color: var(--sch-fg-faint);
   font-size: 9px;
 }
 
 .sflow-node-foot-time {
   flex: none;
   overflow: hidden;
-  color: #aebbd0;
+  color: var(--sch-fg-value);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 9px;
   text-overflow: ellipsis;
@@ -505,7 +492,7 @@
   min-width: 0;
   margin-left: auto;
   overflow: hidden;
-  color: #aebbd0;
+  color: var(--sch-fg-value);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 9px;
   font-weight: 600;
@@ -513,14 +500,14 @@
 }
 
 .sflow-node-error-count {
-  color: #ff453a !important;
+  color: var(--sch-error-text) !important;
 }
 
 .sflow-node-running-count {
   position: absolute;
   right: 7px;
   bottom: 5px;
-  color: #38bdf8;
+  color: var(--sch-running);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 9px;
   font-weight: 700;
@@ -529,68 +516,41 @@
 .sflow-state--running .sflow-node-dot,
 .sflow-member-dot.sflow-state--running,
 .sflow-legend-dot.sflow-state--running {
-  background: #38bdf8;
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.12), 0 0 7px rgba(56, 189, 248, 0.7);
+  background: var(--sch-running);
+  box-shadow: 0 0 0 3px rgb(var(--sch-running-rgb) / 0.12), 0 0 7px rgb(var(--sch-running-rgb) / 0.7);
 }
 
 .sflow-state--error .sflow-node-dot,
 .sflow-member-dot.sflow-state--error,
 .sflow-legend-dot.sflow-state--error {
-  background: #ff3b30;
-  box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.1);
+  background: var(--sch-error);
+  box-shadow: 0 0 0 3px rgb(var(--sch-error-rgb) / 0.1);
 }
 
 .sflow-state--missed .sflow-node-dot,
 .sflow-member-dot.sflow-state--missed,
 .sflow-legend-dot.sflow-state--missed {
-  background: #ff9500;
-  box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.1);
+  background: var(--sch-warn);
+  box-shadow: 0 0 0 3px rgb(var(--sch-warn-rgb) / 0.1);
 }
 
 .sflow-state--completed .sflow-node-dot,
 .sflow-member-dot.sflow-state--completed,
 .sflow-legend-dot.sflow-state--completed {
-  background: #94a3b8;
+  background: var(--sch-fg-3);
 }
 
 .sflow-state--max_instances .sflow-node-dot,
 .sflow-member-dot.sflow-state--max_instances,
 .sflow-legend-dot.sflow-state--max_instances {
-  background: #8e8e93;
+  background: var(--sch-fg-dim);
 }
 
 .sflow-state--no_record .sflow-node-dot,
 .sflow-state--unregistered .sflow-node-dot,
 .sflow-member-dot.sflow-state--no_record,
 .sflow-legend-dot.sflow-state--unregistered {
-  background: #475569;
-}
-
-.sflow-node.sflow-state--running {
-  border-color: rgba(56, 189, 248, 0.26);
-}
-
-.sflow-node.sflow-state--error {
-  border-color: rgba(255, 59, 48, 0.26);
-}
-
-.sflow-node.sflow-state--missed {
-  border-color: rgba(255, 149, 0, 0.22);
-}
-
-/* 状态色落在左侧轨道上，卡片边框只保留极弱提示。 */
-.sflow-node.sflow-state--running::before { background: #38bdf8; }
-.sflow-node.sflow-state--error::before { background: #ff3b30; }
-.sflow-node.sflow-state--missed::before { background: #ff9500; }
-.sflow-node.sflow-state--completed::before { background: #94a3b8; }
-.sflow-node.sflow-state--max_instances::before { background: #8e8e93; }
-.sflow-node.sflow-state--no_record::before { background: #475569; }
-.sflow-node.is-unregistered::before { background: #3a4b60; }
-
-/* 选中态底色优先于状态底色（状态仍由轨道颜色表达）。 */
-.sflow-node.is-selected,
-.sflow-hub.is-selected {
-  background-color: #0b0b10;
+  background: var(--sch-scroll-thumb);
 }
 
 .sflow-node.sflow-state--running::after {
@@ -601,7 +561,7 @@
   width: 30%;
   height: 1.5px;
   border-radius: 2px;
-  background: #38bdf8;
+  background: var(--sch-running);
   opacity: 0.7;
   animation: sflow-scan 3.2s ease-in-out infinite;
 }
@@ -611,7 +571,7 @@
   content: "";
   position: absolute;
   inset: -2px;
-  border: 1px solid rgba(56, 189, 248, 0.55);
+  border: 1px solid rgb(var(--sch-running-rgb) / 0.55);
   border-radius: 50%;
   animation: sflow-dot-pulse 2.8s ease-out infinite;
 }
@@ -628,10 +588,10 @@
   flex: none;
   margin-left: auto;
   padding: 2px 5px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  border: 1px solid var(--sch-card-line-hover);
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.08);
-  color: #cbd5e1;
+  background: var(--sch-line-soft);
+  color: var(--sch-fg-2);
   font-size: 8.5px;
   font-weight: 700;
   line-height: 1.2;
@@ -647,43 +607,43 @@
 }
 
 .sflow-badge--running {
-  border-color: rgba(56, 189, 248, 0.32);
-  background: rgba(56, 189, 248, 0.08);
-  color: #38bdf8;
+  border-color: rgb(var(--sch-running-rgb) / 0.32);
+  background: rgb(var(--sch-running-rgb) / 0.08);
+  color: var(--sch-running);
 }
 
 .sflow-badge--error {
-  border-color: rgba(255, 59, 48, 0.32);
-  background: rgba(255, 59, 48, 0.08);
-  color: #ff453a;
+  border-color: rgb(var(--sch-error-rgb) / 0.32);
+  background: rgb(var(--sch-error-rgb) / 0.08);
+  color: var(--sch-error-text);
 }
 
 .sflow-badge--missed {
-  border-color: rgba(255, 149, 0, 0.32);
-  background: rgba(255, 149, 0, 0.08);
-  color: #ffb340;
+  border-color: rgb(var(--sch-warn-rgb) / 0.32);
+  background: rgb(var(--sch-warn-rgb) / 0.08);
+  color: var(--sch-warn-text);
 }
 
 .sflow-badge--max_instances {
   border-color: rgba(142, 142, 147, 0.3);
   background: rgba(142, 142, 147, 0.08);
-  color: #a8b0ba;
+  color: var(--sch-fg-badge);
 }
 
 .sflow-badge--no_record,
 .sflow-badge--unregistered {
-  color: #8294aa;
+  color: var(--sch-fg-label);
 }
 
 .sflow-badge--data {
-  border-color: rgba(56, 189, 248, 0.28);
-  background: rgba(56, 189, 248, 0.06);
-  color: #7dd3fc;
+  border-color: rgb(var(--sch-running-rgb) / 0.28);
+  background: rgb(var(--sch-running-rgb) / 0.06);
+  color: var(--sch-fg-data);
 }
 
 /* 信号池：跨三行，作为数据节点单独处理。光色取梅紫。 */
 .sflow-hub {
-  --sflow-accent-rgb: 168 85 247;
+  --sflow-accent-rgb: var(--sch-signal-rgb);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -692,66 +652,34 @@
   width: 100%;
   height: 192px;
   max-height: 100%;
-  padding: 12px 14px 12px 16px;
+  padding: 12px 14px;
   overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  border: 2px solid var(--sch-node-hub-border);
   border-radius: 12px;
-  background-color: #060607;
-  background-image:
-    linear-gradient(180deg, rgb(var(--sflow-accent-rgb) / 0.45) 0 1px, transparent 1px),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 38%, rgba(255, 255, 255, 0) 64%),
-    radial-gradient(110% 68% at 50% 118%, rgb(var(--sflow-accent-rgb) / 0.3) 0%, rgb(var(--sflow-accent-rgb) / 0.1) 44%, rgba(6, 6, 7, 0) 70%),
-    linear-gradient(180deg, rgba(46, 16, 101, 0.42) 0%, rgba(30, 14, 62, 0.18) 36%, #060607 66%);
-  color: #e2e8f0;
+  background-color: var(--sch-node-hub-bg);
+  background-image: none;
+  color: var(--sch-fg);
   text-align: left;
   cursor: pointer;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.11),
-    inset 0 0 34px rgb(var(--sflow-accent-rgb) / 0.18);
-  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
-}
-
-/* 信号池同属四列节点语言：左侧状态轨在数据节点上固定为冷蓝。 */
-.sflow-hub::before {
-  content: "";
-  position: absolute;
-  top: 12px;
-  bottom: 12px;
-  left: 0;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
-  background: #4a6d8f;
+  box-shadow: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
 }
 
 .sflow-hub:hover {
-  border-color: rgba(148, 163, 184, 0.36);
-  background-color: #0a0a0d;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 0 34px rgb(var(--sflow-accent-rgb) / 0.26),
-    inset 0 0 0 1px rgb(var(--sflow-accent-rgb) / 0.16);
+  border-color: var(--sch-node-hub-border);
+  background-color: var(--sch-node-hub-hover);
 }
 
 .sflow-hub:focus-visible {
-  outline: 2px solid #007aff;
+  outline: 2px solid var(--sch-running);
   outline-offset: 2px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 0 34px rgb(var(--sflow-accent-rgb) / 0.26),
-    inset 0 0 0 1px rgb(var(--sflow-accent-rgb) / 0.2);
 }
 
 .sflow-hub.is-selected {
-  border-color: rgba(226, 232, 240, 0.42);
-  background-color: #0b0b10;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 0 34px rgb(var(--sflow-accent-rgb) / 0.28),
-    inset 0 0 0 1px rgba(226, 232, 240, 0.1);
-}
-
-.sflow-hub.is-selected::before {
-  width: 3px;
+  border-color: var(--sch-node-hub-border);
+  background-color: var(--sch-node-hub-bg);
+  outline: 2px solid rgb(var(--sflow-accent-rgb) / 0.85);
+  outline-offset: 1px;
 }
 
 .sflow-hub-tag {
@@ -759,16 +687,16 @@
   top: 9px;
   right: 9px;
   padding: 1px 4px;
-  border: 1px solid #354863;
+  border: 1px solid var(--sch-line-input);
   border-radius: 4px;
-  color: #7d8ea3;
+  color: var(--sch-fg-muted);
   font-size: 8.5px;
   letter-spacing: 0.06em;
 }
 
 .sflow-hub-label {
   display: block;
-  color: #7dd3fc;
+  color: var(--sch-fg-data);
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.09em;
@@ -778,7 +706,7 @@
 .sflow-hub-count {
   display: block;
   margin-top: 2px;
-  color: #f1f5f9;
+  color: var(--sch-fg-strong);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 22px;
   font-weight: 700;
@@ -787,7 +715,7 @@
 
 .sflow-hub-count em {
   margin-left: 4px;
-  color: #94a3b8;
+  color: var(--sch-fg-3);
   font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
   font-size: 9px;
   font-style: normal;
@@ -801,31 +729,31 @@
   gap: 8px;
   max-width: 176px;
   padding-top: 6px;
-  border-top: 1px solid rgba(148, 163, 184, 0.14);
-  color: #94a3b8;
+  border-top: 1px solid var(--sch-line-soft);
+  color: var(--sch-fg-3);
   font-size: 9.5px;
 }
 
 .sflow-hub-row b {
-  color: #ffb340;
+  color: var(--sch-fg-hub-warm);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-weight: 700;
 }
 
 .sflow-hub-row--muted b {
-  color: #94a3b8;
+  color: var(--sch-fg-3);
 }
 
 .sflow-hub-foot {
   display: block;
   margin-top: 4px;
-  color: #7d8ea3;
+  color: var(--sch-fg-muted);
   font-size: 9px;
   line-height: 1.4;
 }
 
 .sflow-hub-foot b {
-  color: #aebbd0;
+  color: var(--sch-fg-value);
   font-weight: 600;
 }
 
@@ -838,28 +766,28 @@
   min-width: 1080px;
   margin-top: 10px;
   padding-top: 9px;
-  border-top: 1px dashed #354863;
+  border-top: 1px dashed var(--sch-line-input);
 }
 
 .sflow-aux-label {
-  color: #7d8ea3;
+  color: var(--sch-fg-muted);
   font-size: 8.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
 .sflow-aux-chip {
-  --sflow-accent-rgb: 96 165 250;
+  --sflow-accent-rgb: var(--sch-auxchip-rgb);
   display: inline-flex;
   align-items: center;
   gap: 5px;
   max-width: 260px;
   padding: 4px 8px;
   overflow: hidden;
-  border: 1px solid rgba(125, 160, 190, 0.18);
+  border: 1px solid var(--sch-card-line);
   border-radius: 999px;
-  background: #08090c;
-  color: #cbd5e1;
+  background: var(--sch-board-chip);
+  color: var(--sch-fg-2);
   font-size: 9.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -867,67 +795,63 @@
 }
 
 .sflow-aux-chip:hover {
-  border-color: #3d506a;
-  color: #f1f5f9;
+  border-color: var(--sch-line-hover);
+  color: var(--sch-fg-strong);
 }
 
 .sflow-aux-chip.is-selected {
-  border-color: rgba(203, 213, 225, 0.5);
-  color: #e2e8f0;
-  background: #0b0b10;
+  border-color: var(--sch-card-line-selected);
+  color: var(--sch-fg);
+  background: var(--sch-board-selected);
 }
 
 .sflow-aux-chip:focus-visible {
-  outline: 2px solid #007aff;
+  outline: 2px solid var(--sch-running);
   outline-offset: 2px;
 }
 
 .sflow-aux-status {
   margin-left: 2px;
-  color: #64748b;
+  color: var(--sch-fg-dim);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 8px;
 }
 
-.sflow-aux-chip.sflow-state--running .sflow-aux-status { color: #38bdf8; }
-.sflow-aux-chip.sflow-state--error .sflow-aux-status { color: #ff453a; }
-.sflow-aux-chip.sflow-state--missed .sflow-aux-status { color: #ffb340; }
+.sflow-aux-chip.sflow-state--running .sflow-aux-status { color: var(--sch-running); }
+.sflow-aux-chip.sflow-state--error .sflow-aux-status { color: var(--sch-error-text); }
+.sflow-aux-chip.sflow-state--missed .sflow-aux-status { color: var(--sch-warn-text); }
 
 .sflow-aux-chip {
   transition: border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease;
 }
 
-/* 光点到达节点时的短暂微闪；黄色用于真实任务触发。玻璃层与内发光保持不变。 */
+/* 光点到达节点时只闪外轮廓，保持纯色卡面。 */
 .sflow-node.is-flash-white,
 .sflow-hub.is-flash-white,
 .sflow-aux-chip.is-flash-white {
-  border-color: rgba(232, 240, 251, 0.78);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    inset 0 0 28px rgb(var(--sflow-accent-rgb) / 0.18),
-    0 0 0 3px rgba(232, 240, 251, 0.08),
-    0 0 16px rgba(232, 240, 251, 0.2);
+  border-color: var(--sch-flash);
+  outline: 2px solid var(--sch-flash);
+  outline-offset: 1px;
+  box-shadow: none;
 }
 
 .sflow-node.is-flash-yellow,
 .sflow-hub.is-flash-yellow,
 .sflow-aux-chip.is-flash-yellow {
-  border-color: rgba(255, 214, 10, 0.9);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    inset 0 0 28px rgb(var(--sflow-accent-rgb) / 0.18),
-    0 0 0 3px rgba(255, 214, 10, 0.13),
-    0 0 18px rgba(255, 214, 10, 0.3);
+  border-color: var(--sch-flash-warn);
+  outline: 2px solid var(--sch-flash-warn);
+  outline-offset: 1px;
+  box-shadow: none;
 }
 
 /* 选中节点明细。 */
 .sflow-detail {
   margin-top: 10px;
   padding: 9px 12px;
-  border: 1px solid #2b3b52;
+  border: 1px solid var(--sch-line);
   border-radius: 12px;
-  background: #0e1726;
-  box-shadow: inset 0 1px 0 rgba(226, 232, 240, 0.045);
+  background: var(--sch-panel);
+  box-shadow: inset 0 1px 0 var(--sch-card-line);
 }
 
 .sflow-detail-head {
@@ -941,7 +865,7 @@
 .sflow-detail-head > b {
   max-width: 260px;
   overflow: hidden;
-  color: #f1f5f9;
+  color: var(--sch-fg-strong);
   font-size: 11.5px;
   font-weight: 700;
   text-overflow: ellipsis;
@@ -954,7 +878,7 @@
 
 .sflow-detail-stage {
   margin-left: auto;
-  color: #7d8ea3;
+  color: var(--sch-fg-muted);
   font-size: 8.5px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -963,7 +887,7 @@
 /* 单任务详情：不再重复“下次/最近一次”网格，改为说明 + 实时工作 + 最近执行列表。 */
 .sflow-detail-note {
   margin: 8px 0 0;
-  color: #7d8ea3;
+  color: var(--sch-fg-muted);
   font-size: 9.5px;
   line-height: 1.6;
 }
@@ -974,7 +898,7 @@
   gap: 6px;
   margin: 8px 0 0;
   overflow: hidden;
-  color: #cbd5e1;
+  color: var(--sch-fg-2);
   font-size: 9.5px;
   line-height: 1.6;
   text-overflow: ellipsis;
@@ -983,7 +907,7 @@
 
 .sflow-detail-work > span {
   flex: none;
-  color: #6f8199;
+  color: var(--sch-fg-faint);
   font-size: 8.5px;
   letter-spacing: 0.08em;
 }
@@ -994,7 +918,7 @@
   flex-wrap: wrap;
   gap: 4px 12px;
   margin-top: 6px;
-  color: #94a3b8;
+  color: var(--sch-fg-3);
   font-size: 8.5px;
 }
 
@@ -1004,8 +928,8 @@
   font-weight: 700;
 }
 
-.sflow-detail-flags .is-error b { color: #ff453a; }
-.sflow-detail-flags .is-warn b { color: #ffb340; }
+.sflow-detail-flags .is-error b { color: var(--sch-error-text); }
+.sflow-detail-flags .is-warn b { color: var(--sch-warn-text); }
 
 .sflow-detail-grid {
   display: flex;
@@ -1023,26 +947,26 @@
 }
 
 .sflow-detail-grid span {
-  color: #7d8ea3;
+  color: var(--sch-fg-muted);
   font-size: 8.5px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
 .sflow-detail-grid b {
-  color: #cbd5e1;
+  color: var(--sch-fg-2);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 10px;
   font-weight: 600;
   white-space: nowrap;
 }
 
-.sflow-detail-grid b.is-error { color: #ff453a; }
-.sflow-detail-grid b.is-warn { color: #ffb340; }
+.sflow-detail-grid b.is-error { color: var(--sch-error-text); }
+.sflow-detail-grid b.is-warn { color: var(--sch-warn-text); }
 
 .sflow-processing-note {
   margin: 8px 0 0;
-  color: #94a3b8;
+  color: var(--sch-fg-3);
   font-size: 8.5px;
   line-height: 1.6;
 }
@@ -1054,14 +978,14 @@
   gap: 5px 12px;
   margin-top: 7px;
   padding-top: 7px;
-  border-top: 1px dashed #354863;
+  border-top: 1px dashed var(--sch-line-input);
 }
 
 .sflow-state-counts span {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #8294ab;
+  color: var(--sch-fg-label);
   font-size: 8px;
   white-space: nowrap;
 }
@@ -1070,21 +994,21 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: #64748b;
+  background: var(--sch-fg-dim);
 }
 
 .sflow-state-counts b {
-  color: #cbd5e1;
+  color: var(--sch-fg-2);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 8px;
   font-weight: 600;
 }
 
-.sflow-state-counts .sflow-processing--pending_classification i { background: #ffb340; }
-.sflow-state-counts .sflow-processing--analyzed i { background: #38bdf8; }
-.sflow-state-counts .sflow-processing--filtered i { background: #64748b; }
-.sflow-state-counts .sflow-processing--no_trigger i { background: #475569; }
-.sflow-state-counts .sflow-processing--classification_failed i { background: #ff453a; }
+.sflow-state-counts .sflow-processing--pending_classification i { background: var(--sch-warn-text); }
+.sflow-state-counts .sflow-processing--analyzed i { background: var(--sch-running); }
+.sflow-state-counts .sflow-processing--filtered i { background: var(--sch-fg-dim); }
+.sflow-state-counts .sflow-processing--no_trigger i { background: var(--sch-scroll-thumb); }
+.sflow-state-counts .sflow-processing--classification_failed i { background: var(--sch-error-text); }
 
 .sflow-detail-grid > div.is-work {
   min-width: 170px;
@@ -1100,14 +1024,14 @@
   margin: 8px 0 0;
   padding: 5px 0 0;
   overflow-y: auto;
-  border-top: 1px dashed #354863;
+  border-top: 1px dashed var(--sch-line-input);
   list-style: none;
   scrollbar-width: thin;
-  scrollbar-color: #475569 transparent;
+  scrollbar-color: var(--sch-scroll-thumb) transparent;
 }
 
 .sflow-members::-webkit-scrollbar { width: 5px; }
-.sflow-members::-webkit-scrollbar-thumb { border-radius: 9px; background: #475569; }
+.sflow-members::-webkit-scrollbar-thumb { border-radius: 9px; background: var(--sch-scroll-thumb); }
 
 .sflow-member {
   display: grid;
@@ -1115,8 +1039,8 @@
   align-items: center;
   gap: 7px;
   padding: 4px 2px;
-  border-bottom: 1px dashed #26364a;
-  color: #94a3b8;
+  border-bottom: 1px dashed var(--sch-line-soft);
+  color: var(--sch-fg-3);
   font-size: 9px;
 }
 
@@ -1133,7 +1057,7 @@
 .sflow-member-name {
   max-width: 100%;
   overflow: hidden;
-  color: #cbd5e1;
+  color: var(--sch-fg-2);
   font-size: 9.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1143,7 +1067,7 @@
 .sflow-member-summary {
   max-width: 100%;
   overflow: hidden;
-  color: #7d8ea3;
+  color: var(--sch-fg-muted);
   font-size: 8.5px;
   line-height: 1.4;
   text-overflow: ellipsis;
@@ -1156,7 +1080,7 @@
 }
 
 .sflow-member-next {
-  color: #7d8ea3;
+  color: var(--sch-fg-muted);
   font-family: "IBM Plex Mono", "Consolas", monospace;
   font-size: 8.5px;
   white-space: nowrap;

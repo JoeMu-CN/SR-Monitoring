@@ -67,11 +67,10 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
-@media (prefers-color-scheme: dark) {
-  body {
-    background: #0b131e;
-    color: #f8fafc;
-  }
+/* body 底色跟随应用主题（html.dark），不再跟随操作系统偏好：系统深色 + 应用浅色时不会露出深底。 */
+.dark body {
+  background: #0b131e;
+  color: #f8fafc;
 }
 
 /* Google AI Studio / macOS Sonoma palette compatibility for legacy utility classes.
@@ -243,13 +242,17 @@ textarea {
   animation: overview-pulse 2.8s ease-out infinite;
 }
 
-/* 风险地图：Leaflet 深色底图与常驻点位标签。 */
+/* 风险地图：浅色用 Light Gray 底图原色，深色用 Dark Gray 并按主题压暗；换底图只是滤镜像差。 */
 .overview-leaflet {
-  background: #04111f;
+  background: #eef2f7;
   position: relative;
 }
 
-.overview-leaflet .leaflet-tile-pane {
+.dark .overview-leaflet {
+  background: #04111f;
+}
+
+.dark .overview-leaflet .leaflet-tile-pane {
   /* 直接压暗瓦片，避免矩形遮罩随地图拖动后露出原色。 */
   filter: brightness(0.5) contrast(1.12) sepia(0.8) hue-rotate(180deg) saturate(2.5);
 }
@@ -350,10 +353,18 @@ textarea {
 }
 
 .scroll-card:hover .overview-scroll {
-  scrollbar-color: rgba(56, 189, 248, 0.4) transparent;
+  scrollbar-color: rgba(100, 116, 139, 0.4) transparent;
 }
 
 .scroll-card:hover .overview-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.4);
+}
+
+.dark .scroll-card:hover .overview-scroll {
+  scrollbar-color: rgba(56, 189, 248, 0.4) transparent;
+}
+
+.dark .scroll-card:hover .overview-scroll::-webkit-scrollbar-thumb {
   background: rgba(56, 189, 248, 0.4);
 }
 

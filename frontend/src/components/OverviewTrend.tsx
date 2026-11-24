@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import type {PointerEvent as ReactPointerEvent} from 'react';
 import type {DashboardTrendPoint} from '../api';
+import {useIsDarkTheme} from '../hooks/useIsDarkTheme';
 
 /** 总览大屏趋势：按日新增提醒的连续折线。
  *
@@ -37,6 +38,24 @@ interface OverviewTrendProps {
 }
 
 export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => {
+  const isDark = useIsDarkTheme();
+  const palette = isDark
+    ? {
+      line: '#38bdf8',
+      fill: '#38bdf8',
+      node: '#7dd3fc',
+      nodeHover: '#e0f2fe',
+      grid: 'rgba(56,189,248,0.1)',
+      crosshair: 'rgba(125,211,252,0.35)',
+    }
+    : {
+      line: '#007aff',
+      fill: '#007aff',
+      node: '#007aff',
+      nodeHover: '#ffffff',
+      grid: 'rgba(148,163,184,0.22)',
+      crosshair: 'rgba(0,122,255,0.3)',
+    };
   const total = points.reduce((sum, point) => sum + point.count, 0);
   const peak = points.reduce((max, point) => Math.max(max, point.count), 0);
   const yMax = niceMax(peak);
@@ -134,17 +153,17 @@ export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => 
   const tooltipLeft = hover === null ? 0 : Math.min(Math.max(x(hover), 60), Math.max(60, plotWidth - 60));
 
   return (
-    <section className="flex h-full min-h-0 flex-col rounded-xl border border-sky-400/15 bg-[linear-gradient(180deg,rgba(12,30,54,0.8),rgba(6,14,27,0.6))]">
-      <div className="flex items-center justify-between border-b border-sky-400/10 px-3.5 py-2">
+    <section className="flex h-full min-h-0 flex-col rounded-xl border border-slate-200/80 bg-white shadow-sm dark:border-sky-400/15 dark:bg-transparent dark:bg-[linear-gradient(180deg,rgba(12,30,54,0.8),rgba(6,14,27,0.6))] dark:shadow-none">
+      <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-2 dark:border-sky-400/10">
         <div className="flex items-baseline gap-2">
-          <h2 className="text-[13px] font-bold tracking-[0.1em] text-sky-100">风险新增趋势</h2>
-          <span className="text-[9px] tracking-[0.16em] text-sky-500/70">DAILY NEW ALERTS</span>
+          <h2 className="text-[13px] font-bold tracking-[0.1em] text-slate-900 dark:text-sky-100">风险新增趋势</h2>
+          <span className="text-[9px] tracking-[0.16em] text-slate-400 dark:text-sky-500/70">DAILY NEW ALERTS</span>
         </div>
         <div className="flex items-center gap-2">
           {canDrag && !loading && (
-            <span className="font-mono text-[9px] text-sky-500/60">← 拖动查看往期 →</span>
+            <span className="font-mono text-[9px] text-slate-400 dark:text-sky-500/60">← 拖动查看往期 →</span>
           )}
-          <span className="font-mono text-[10px] text-sky-300/80">
+          <span className="font-mono text-[10px] text-slate-600 dark:text-sky-300/80">
             {loading ? '同步中…' : `合计 ${total.toLocaleString('zh-CN')} 条`}
           </span>
         </div>
@@ -152,7 +171,7 @@ export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => 
 
       <div className="flex min-h-[100px] flex-1 items-stretch px-2 pb-1.5 pt-2">
         {points.length === 0 ? (
-          <div className="grid w-full place-items-center text-[12px] text-sky-300/60">
+          <div className="grid w-full place-items-center text-[12px] text-slate-400 dark:text-sky-300/60">
             {loading ? '正在加载趋势…' : '暂无按日趋势数据'}
           </div>
         ) : (
@@ -161,7 +180,7 @@ export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => 
               {yTicks.map((tick) => (
                 <span
                   key={tick}
-                  className="absolute right-1.5 -translate-y-1/2 font-mono text-[9px] leading-none text-sky-500/70"
+                  className="absolute right-1.5 -translate-y-1/2 font-mono text-[9px] leading-none text-slate-400 dark:text-sky-500/70"
                   style={{top: y(tick)}}
                 >
                   {tick}
@@ -189,8 +208,8 @@ export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => 
               >
                 <defs>
                   <linearGradient id="overview-trend-fill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.36" />
-                    <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+                    <stop offset="0%" stopColor={palette.fill} stopOpacity={isDark ? '0.36' : '0.18'} />
+                    <stop offset="100%" stopColor={palette.fill} stopOpacity="0" />
                   </linearGradient>
                 </defs>
                 {yTicks.map((tick) => (
@@ -200,12 +219,12 @@ export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => 
                     y1={y(tick)}
                     x2={plotWidth}
                     y2={y(tick)}
-                    stroke="rgba(56,189,248,0.1)"
+                    stroke={palette.grid}
                     strokeDasharray={tick === 0 ? undefined : '2 4'}
                   />
                 ))}
                 <path d={area} fill="url(#overview-trend-fill)" />
-                <path d={line} fill="none" stroke="#38bdf8" strokeWidth={1.8} strokeLinejoin="round" />
+                <path d={line} fill="none" stroke={palette.line} strokeWidth={1.8} strokeLinejoin="round" />
                 {visiblePoints.map((point, index) => (
                   <circle
                     key={point.date}
@@ -213,8 +232,8 @@ export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => 
                     cx={x(offset + index)}
                     cy={y(point.count)}
                     r={hover === offset + index ? 4 : 2}
-                    fill={hover === offset + index ? '#e0f2fe' : '#7dd3fc'}
-                    stroke={hover === offset + index ? '#38bdf8' : 'none'}
+                    fill={hover === offset + index ? palette.nodeHover : palette.node}
+                    stroke={hover === offset + index ? palette.line : 'none'}
                     strokeWidth={1.5}
                     onMouseEnter={() => setHover(offset + index)}
                   />
@@ -225,7 +244,7 @@ export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => 
                     y1={PLOT_PADDING.top}
                     x2={x(hover)}
                     y2={baseline}
-                    stroke="rgba(125,211,252,0.35)"
+                    stroke={palette.crosshair}
                     strokeDasharray="2 3"
                   />
                 )}
@@ -235,11 +254,11 @@ export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => 
                 <div
                   data-testid="trend-tooltip"
                   role="status"
-                  className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded border border-sky-400/30 bg-[#08182b]/95 px-2 py-1 text-[10px] leading-tight text-sky-100 shadow-[0_6px_18px_rgba(2,10,22,0.6)]"
+                  className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded border border-slate-200 bg-white/95 px-2 py-1 text-[10px] leading-tight text-slate-700 shadow-lg dark:border-sky-400/30 dark:bg-[#08182b]/95 dark:text-sky-100 dark:shadow-[0_6px_18px_rgba(2,10,22,0.6)]"
                   style={{left: tooltipLeft, top: Math.max(30, y(hoveredPoint.count) - 8)}}
                 >
-                  <span className="font-mono text-sky-300/80">{hoveredPoint.date}</span>
-                  <span className="ml-1.5 font-mono font-bold text-sky-100">{hoveredPoint.count} 条</span>
+                  <span className="font-mono text-slate-500 dark:text-sky-300/80">{hoveredPoint.date}</span>
+                  <span className="ml-1.5 font-mono font-bold text-slate-900 dark:text-sky-100">{hoveredPoint.count} 条</span>
                 </div>
               )}
 
@@ -250,7 +269,7 @@ export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => 
                   return (
                     <span
                       key={point.date}
-                      className="absolute top-1 -translate-x-1/2 whitespace-nowrap font-mono text-[9px] leading-none text-sky-500/70"
+                      className="absolute top-1 -translate-x-1/2 whitespace-nowrap font-mono text-[9px] leading-none text-slate-400 dark:text-sky-500/70"
                       style={{left: Math.min(Math.max(x(index), 18), Math.max(18, plotWidth - 18))}}
                     >
                       {formatDay(point.date)}

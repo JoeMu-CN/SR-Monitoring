@@ -1,5 +1,5 @@
 import React from 'react';
-import {CERTAINTY_LABELS} from './ImpactCertaintyMatrix';
+import {CERTAINTY_LABELS, impactLabel} from './ImpactCertaintyMatrix';
 import {ImpactScoreFlow} from './ImpactScoreFlow';
 
 /** 矩阵选中格与当前轨迹明细的最小展示。 */
@@ -17,9 +17,9 @@ export interface ImpactMatrixDetailProps {
 }
 
 const LEVEL_TEXT: Record<string, string> = {
-  P1: 'text-red-600 dark:text-red-400',
-  P2: 'text-orange-600 dark:text-orange-400',
-  P3: 'text-blue-600 dark:text-blue-400',
+  P1: 'text-red-600 dark:text-red-300',
+  P2: 'text-amber-600 dark:text-amber-300',
+  P3: 'text-blue-600 dark:text-blue-300',
   P4: 'text-slate-500 dark:text-slate-400',
 };
 
@@ -94,7 +94,7 @@ export const ImpactMatrixDetail: React.FC<ImpactMatrixDetailProps> = ({
       </header>
 
       <dl className="grid flex-1 grid-cols-2 gap-2">
-        <Stat label="影响强度" value={selection.impact} />
+        <Stat label="影响强度" value={impactLabel(selection.impact)} />
         <Stat label="关联确定性" value={labelOf(selection.certainty)} />
         <Stat
           label="确定性上限"

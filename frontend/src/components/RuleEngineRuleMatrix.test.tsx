@@ -183,8 +183,8 @@ describe('规则总表：按维度列出全部影响机制（v2 双轴口径）'
     expect(screen.getByTestId('rule-matrix-hit-geopolitical-贸易摩擦')).toHaveTextContent('1');
 
     // 档位与因子逐条展开
-    expect(within(rulesTable()).getAllByText('critical')).toHaveLength(2);
-    expect(within(rulesTable()).getAllByText('high')).toHaveLength(4);
+    expect(within(rulesTable()).getAllByText('严重')).toHaveLength(2);
+    expect(within(rulesTable()).getAllByText('高')).toHaveLength(4);
     expect(within(rulesTable()).getByText('台风红色预警')).toBeInTheDocument();
     expect(within(rulesTable()).getByText('港口封航')).toBeInTheDocument();
   });

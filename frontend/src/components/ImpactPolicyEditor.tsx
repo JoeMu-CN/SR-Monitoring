@@ -1,5 +1,5 @@
 import React from 'react';
-import {CERTAINTY_LABELS} from './ImpactCertaintyMatrix';
+import {CERTAINTY_LABELS, impactLabel} from './ImpactCertaintyMatrix';
 import {DEFAULT_CERTAINTY_CEILINGS, useRuleEngineContext} from './RuleEngineContext';
 
 /**
@@ -18,6 +18,14 @@ const CERTAINTY_KEYS = [
   'macro',
 ] as const;
 const LEVELS = ['P1', 'P2', 'P3', 'P4'] as const;
+
+/** 四档名称沿用等级配色：严重=红、高=琥珀黄、中=蓝、低=灰。 */
+const BAND_TEXT: Record<string, string> = {
+  critical: 'text-red-600 dark:text-red-300',
+  high: 'text-amber-700 dark:text-amber-300',
+  medium: 'text-blue-700 dark:text-blue-300',
+  low: 'text-slate-500 dark:text-slate-400',
+};
 
 export const ImpactPolicyEditor: React.FC = () => {
   const {draft, updateDraft, mode, dimension} = useRuleEngineContext();
@@ -54,8 +62,12 @@ export const ImpactPolicyEditor: React.FC = () => {
               key={band}
               className="rounded-xl border border-slate-200 bg-[#f8fafc] p-2 dark:border-slate-700 dark:bg-slate-950/40"
             >
-              <b className="block text-[11.5px] font-bold text-[#101d28] dark:text-white">
-                {band}
+              <b
+                className={`block text-[11.5px] font-bold ${
+                  BAND_TEXT[band] ?? 'text-[#101d28] dark:text-white'
+                }`}
+              >
+                {impactLabel(band)}
               </b>
               <span className="mt-1 block text-[10px] text-slate-500 dark:text-slate-400">
                 {bandFactor(band)}

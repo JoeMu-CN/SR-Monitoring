@@ -1,4 +1,5 @@
 import React from 'react';
+import {impactLabel} from './ImpactCertaintyMatrix';
 
 /**
  * 影响机制表：机制 → 档位 → 因子 → 命中。
@@ -9,10 +10,10 @@ import React from 'react';
  */
 
 const BAND_CLASS: Record<string, string> = {
-  critical: 'bg-red-500/10 text-red-600 dark:text-red-400',
-  high: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
-  medium: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
-  low: 'bg-slate-500/10 text-slate-500 dark:text-slate-400',
+  critical: 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300',
+  high: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
+  medium: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
+  low: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
 };
 
 export interface ImpactPolicyRow {
@@ -131,7 +132,7 @@ export const ImpactMechanismTable: React.FC<ImpactMechanismTableProps> = ({
                         BAND_CLASS[row.band] ?? BAND_CLASS.low
                       }`}
                     >
-                      {row.band}
+                      {impactLabel(row.band)}
                     </span>
                   </td>
                   <td className="border-b border-slate-100 px-2 py-1.5 text-[12px] text-slate-600 dark:border-slate-800 dark:text-slate-300">

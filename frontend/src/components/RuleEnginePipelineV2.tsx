@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type {DimensionInputsRead, DimensionTraceRead} from '../api';
 import type {MonitoringDimension} from '../types';
-import {CERTAINTY_LABELS} from './ImpactCertaintyMatrix';
+import {CERTAINTY_LABELS, impactLabel} from './ImpactCertaintyMatrix';
 import {
   StageShell,
   asArray,
@@ -329,7 +329,7 @@ export const RuleEnginePipelineV2: React.FC<RuleEnginePipelineV2Props> = ({
           <dl className="grid grid-cols-[72px_1fr] gap-y-1 text-[11px]">
             <dt className="text-slate-500 dark:text-slate-400">影响强度</dt>
             <dd className="font-bold text-slate-800 dark:text-slate-100">
-              {impactLevel || '—'}
+              {impactLevel ? impactLabel(impactLevel) : '—'}
             </dd>
             <dt className="text-slate-500 dark:text-slate-400">关联确定性</dt>
             <dd className="text-slate-800 dark:text-slate-100">
@@ -384,7 +384,7 @@ export const RuleEnginePipelineV2: React.FC<RuleEnginePipelineV2Props> = ({
               {finalLevel || '—'}
             </span>
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              影响 {impactLevel || '—'}
+              影响 {impactLevel ? impactLabel(impactLevel) : '—'}
             </span>
           </div>
         </StageShell>

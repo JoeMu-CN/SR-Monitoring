@@ -2,6 +2,7 @@ import React, {useMemo, useState} from 'react';
 import type {DimensionTraceSampleRead, ForcedRuleRead, RuleEngineOptions} from '../api';
 import type {MonitoringDimension} from '../types';
 import {defaultSampleEvent} from './RuleEngineContext';
+import {impactLabel} from './ImpactCertaintyMatrix';
 import {LEVEL_CAP_NOTE} from './ruleEngineExplainerCopy';
 
 export interface RuleEngineRuleMatrixProps {
@@ -21,12 +22,12 @@ const MATCH_COLUMN_LABELS: Record<string, string> = {
   industry: '行业/原材料',
 };
 
-/** v2 影响档位徽标配色（critical → P1 … low → P4，与后端 impact_level 一致）。 */
+/** v2 影响档位徽标配色（严重 → P1、高 → P2、中 → P3、低 → P4，与后端 impact_level 一致）。 */
 const BAND_CLASS: Record<string, string> = {
-  critical: 'bg-red-500/10 text-red-600 dark:bg-red-950/40 dark:text-red-300',
-  high: 'bg-orange-500/10 text-orange-600 dark:bg-orange-950/40 dark:text-orange-300',
-  medium: 'bg-blue-500/10 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
-  low: 'bg-slate-500/10 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
+  critical: 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300',
+  high: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
+  medium: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
+  low: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
 };
 
 const LEVEL_CHIP_CLASS: Record<string, string> = {
@@ -330,11 +331,11 @@ export const RuleEngineRuleMatrix: React.FC<RuleEngineRuleMatrixProps> = ({
 
                       <td className="border-b border-slate-100 px-3 py-2 dark:border-slate-800">
                         <span
-                          className={`inline-flex min-w-[58px] justify-center rounded px-1.5 py-0.5 font-mono text-[10.5px] font-bold ${
+                          className={`inline-flex min-w-[58px] justify-center rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
                             BAND_CLASS[policy.band] ?? BAND_CLASS.low
                           }`}
                         >
-                          {policy.band}
+                          {impactLabel(policy.band)}
                         </span>
                       </td>
 

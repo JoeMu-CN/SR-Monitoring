@@ -50,7 +50,7 @@ describe('ImpactPolicyEditor', () => {
     // 影响强度只读档位序列，不再提供分值输入
     expect(screen.queryAllByRole('spinbutton')).toHaveLength(0);
     expect(screen.getAllByRole('combobox')).toHaveLength(5);
-    expect(screen.getByText('critical')).toBeInTheDocument();
+    expect(screen.getByText('严重')).toBeInTheDocument();
     // 每档代表因子取自该维度真实声明的 impactPolicies，不再硬编码企业/气象文案
     expect(screen.getByText('预警颜色 / 灾害现象')).toBeInTheDocument();
     expect(screen.getByText('预警级别')).toBeInTheDocument();

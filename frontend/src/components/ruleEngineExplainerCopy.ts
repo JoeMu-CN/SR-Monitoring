@@ -48,8 +48,8 @@ export const RULE_ENGINE_EXPLAINERS: readonly RuleEngineExplainerEntry[] = [
     id: 'impact-band',
     title: '影响强度',
     definition: '事件本身能造成多大的供应影响，由信源结构化事实推导，分四档。',
-    example: '失信 / 被执行 → critical；开庭 / 法院公告 → high；法人变更 → medium；其他变更 → low。',
-    current: '当前档位序列 critical → high → medium → low；具体机制与因子见该维度影响机制表。',
+    example: '失信 / 被执行 → 严重；开庭 / 法院公告 → 高；法人变更 → 中；其他变更 → 低。',
+    current: '当前档位序列 严重 → 高 → 中 → 低；具体机制与因子见该维度影响机制表。',
   },
   {
     id: 'certainty',
@@ -84,11 +84,11 @@ export const TOTAL_SCORE_FORMULA = {
   title: '定档公式',
   formula: '等级 = 取更宽松者（影响档位，关联确定性上限）。',
   parts: [
-    '影响档位：critical → P1、high → P2、medium → P3、low → P4',
+    '影响档位：严重 → P1、高 → P2、中 → P3、低 → P4',
     '关联确定性上限：主体 P1、区县 P2、省市 P3、产品行业 P3、国家币种 P4',
     '强制规则命中时直接按规则等级定级，不再套用上式',
   ],
-  note: '上限只会把等级压低，不会抬高；例如 high × 省市 = P3。',
+  note: '上限只会把等级压低，不会抬高；例如「高 × 省市」= P3。',
 } as const;
 
 /** 单条确定性上限说明（对应 scoring 的 certainty_ceiling）。 */

@@ -1,4 +1,5 @@
 import React from 'react';
+import {impactLabel} from './ImpactCertaintyMatrix';
 
 /**
  * v2 评分链路：事实 → 影响档位 → 确定性上限 → 最终等级。
@@ -18,7 +19,7 @@ export const ImpactScoreFlow: React.FC<ImpactScoreFlowProps> = ({detail}) => {
   const data = detail ?? {};
   const nodes: Array<{step: string; value: string; current?: boolean}> = [
     {step: '事实', value: text(data.impact_mechanism)},
-    {step: '影响', value: text(data.impact_level), current: true},
+    {step: '影响', value: impactLabel(data.impact_level), current: true},
     {step: '上限', value: text(data.certainty_ceiling)},
     {step: '等级', value: text(data.final_level, text(data.base_level))},
   ];

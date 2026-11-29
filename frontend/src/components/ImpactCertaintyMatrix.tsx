@@ -34,6 +34,20 @@ export const IMPACT_LEVEL: Record<ImpactKey, string> = {
   low: 'P4',
 };
 
+/** 影响强度四档的中文名；与详情页既有译名一致，界面不再出现英文档位。 */
+export const IMPACT_LABELS: Record<ImpactKey, string> = {
+  critical: '严重',
+  high: '高',
+  medium: '中',
+  low: '低',
+};
+
+/** 把后端/接口返回的档位键翻成中文；未知值原样返回，避免吞掉数据。 */
+export function impactLabel(value: unknown): string {
+  if (typeof value !== 'string') return '—';
+  return IMPACT_LABELS[value as ImpactKey] ?? value;
+}
+
 const LEVEL_RANK: Record<string, number> = {P1: 1, P2: 2, P3: 3, P4: 4};
 
 export const DEFAULT_CEILINGS: Record<CertaintyKey, string> = {
@@ -53,10 +67,10 @@ export function resolveCeiling(
 }
 
 const LEVEL_CLASS: Record<string, string> = {
-  P1: 'bg-red-500/10 text-red-600 dark:text-red-400',
-  P2: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
-  P3: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
-  P4: 'bg-slate-500/10 text-slate-500 dark:text-slate-400',
+  P1: 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300',
+  P2: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
+  P3: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
+  P4: 'bg-slate-50 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
 };
 
 export interface ImpactMatrixPoint {
@@ -130,7 +144,7 @@ export const ImpactCertaintyMatrix: React.FC<ImpactCertaintyMatrixProps> = ({
             <React.Fragment key={impact}>
               <div className="flex items-center justify-end pr-1.5">
                 <b className="truncate text-[10.5px] font-bold text-[#101d28] dark:text-white">
-                  {impact}
+                  {impactLabel(impact)}
                 </b>
               </div>
               {CERTAINTY_ORDER.map((certainty) => {
@@ -146,7 +160,7 @@ export const ImpactCertaintyMatrix: React.FC<ImpactCertaintyMatrixProps> = ({
                     key={`${impact}-${certainty}`}
                     type="button"
                     data-testid={`impact-cell-${impact}-${certainty}`}
-                    aria-label={`${impact} × ${CERTAINTY_LABELS[certainty]} = ${level}`}
+                    aria-label={`${impactLabel(impact)} × ${CERTAINTY_LABELS[certainty]} = ${level}`}
                     aria-pressed={isSelected}
                     onClick={() =>
                       onSelect?.({

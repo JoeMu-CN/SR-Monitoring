@@ -128,7 +128,7 @@ describe('RuleEnginePipelineV2', () => {
   it('双轴段展示 impact、certainty、机制与因子', () => {
     renderPipeline();
     const dual = screen.getByTestId('rule-engine-pipeline-stage-dual-axis');
-    expect(within(dual).getByText(/high/)).toBeInTheDocument();
+    expect(within(dual).getByText('高')).toBeInTheDocument();
     expect(within(dual).getByText(/主体精确/)).toBeInTheDocument();
     expect(within(dual).getByText(/上限 P1/)).toBeInTheDocument();
     expect(within(dual).getByText('法律争议')).toBeInTheDocument();
@@ -163,11 +163,11 @@ describe('RuleEnginePipelineV2', () => {
     expect(within(caps).getByText('未命中强制规则')).toBeInTheDocument();
   });
 
-  it('最终等级段展示等级与影响分', () => {
+  it('最终等级段展示等级与影响档位（中文）', () => {
     renderPipeline();
     const level = screen.getByTestId('rule-engine-pipeline-stage-level');
     expect(within(level).getByText('P2')).toBeInTheDocument();
-    expect(within(level).getByText('影响 high')).toBeInTheDocument();
+    expect(within(level).getByText('影响 高')).toBeInTheDocument();
   });
 
   it('trace 为空时显示加载中，不渲染阶段', () => {

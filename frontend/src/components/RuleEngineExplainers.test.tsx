@@ -152,9 +152,9 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
     render(<RuleEngineExplainers mode="observation" />);
 
     const impact = screen.getByTestId('rule-engine-explainer-impact-band');
-    expect(within(impact).getByText(/失信 \/ 被执行 → critical/)).toBeInTheDocument();
-    expect(impact).toHaveTextContent('开庭 / 法院公告 → high');
-    expect(impact).toHaveTextContent('critical → high → medium → low');
+    expect(within(impact).getByText(/失信 \/ 被执行 → 严重/)).toBeInTheDocument();
+    expect(impact).toHaveTextContent('开庭 / 法院公告 → 高');
+    expect(impact).toHaveTextContent('严重 → 高 → 中 → 低');
 
     const certainty = screen.getByTestId('rule-engine-explainer-certainty');
     expect(certainty).toHaveTextContent('主体精确（上限 P1）');
@@ -177,13 +177,13 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
     expect(TOTAL_SCORE_FORMULA.parts).toHaveLength(3);
 
     const formulaItems = within(formulaCard).getAllByRole('listitem').map((item) => item.textContent ?? '');
-    expect(formulaItems.some((item) => item.includes('影响档位') && item.includes('critical → P1'))).toBe(true);
+    expect(formulaItems.some((item) => item.includes('影响档位') && item.includes('严重 → P1'))).toBe(true);
     expect(
       formulaItems.some((item) => item.includes('关联确定性上限') && item.includes('主体 P1') && item.includes('国家币种 P4')),
     ).toBe(true);
     expect(formulaItems.some((item) => item.includes('强制规则命中时直接按规则等级定级'))).toBe(true);
     expect(formulaCard).toHaveTextContent('上限只会把等级压低，不会抬高');
-    expect(formulaCard).toHaveTextContent('high × 省市 = P3');
+    expect(formulaCard).toHaveTextContent('「高 × 省市」= P3');
 
     const capsCard = screen.getByTestId('rule-engine-explainer-level-caps');
     expect(within(capsCard).getByText('确定性上限')).toBeInTheDocument();

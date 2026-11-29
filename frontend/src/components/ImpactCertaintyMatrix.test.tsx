@@ -11,10 +11,14 @@ describe('ImpactCertaintyMatrix', () => {
     expect(screen.getAllByRole('button')).toHaveLength(20);
   });
 
-  it('行头只显示档位，不显示分值', () => {
+  it('行头只显示中文档位，不显示分值', () => {
     render(<ImpactCertaintyMatrix />);
-    expect(screen.getByText('critical')).toBeInTheDocument();
-    expect(screen.getByText('high')).toBeInTheDocument();
+    expect(screen.getByText('严重')).toBeInTheDocument();
+    expect(screen.getByText('高')).toBeInTheDocument();
+    expect(screen.getByText('中')).toBeInTheDocument();
+    expect(screen.getByText('低')).toBeInTheDocument();
+    expect(screen.queryByText('critical')).not.toBeInTheDocument();
+    expect(screen.queryByText('high')).not.toBeInTheDocument();
     expect(screen.queryByText('90')).not.toBeInTheDocument();
     expect(screen.queryByText('70')).not.toBeInTheDocument();
     expect(screen.queryByText('50')).not.toBeInTheDocument();

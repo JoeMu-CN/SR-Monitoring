@@ -556,7 +556,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
             页面级左栏维度列表与其中重复的沙箱入口整体移除；页面收敛为单列布局。
             外层按全站统一卡片样式（同 PolicyIntelligenceView / CurrentRisksView 的 section）加一圈边框，
             让「维度视图 / 全局规则」两个 tabpanel 与 Tab 栏同属一张卡，不再直接裸露在页面背景上。 */}
-        <div className="min-w-0 space-y-6 rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60">
+        <div className="min-w-0 space-y-6">
             {/* 维度视图面板（tabpanel）：必须常驻挂载、切换 Tab 只切 hidden，绝不条件卸载。
                 两个面板共享 useRuleEngineData 的同一次请求与壳层草稿状态：若按 activeTab 卸载/重挂，
                 每次切 Tab 都会重放全量数据请求（并重置面板内子组件状态），这是本页面刻意避免的。 */}
@@ -622,14 +622,13 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                     </div>
                   )}
 
-                  {/* 单一工作台：左侧维度轨道 + 右侧「规则核心 / 维度上下文 / 影响机制表」三节。 */}
-                  <div className="overflow-hidden">
-                    <div className="flex flex-col lg:flex-row">
+                  {/* 区域分隔改为卡片式：轨道与三节各自成卡，内容与尺寸保持不变。 */}
+                  <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
                       <div
                         data-testid="rule-engine-dimension-chips"
                         role="group"
                         aria-label="监控维度"
-                        className="shrink-0 border-b border-slate-100 dark:border-slate-800 lg:w-[200px] lg:border-b-0 lg:border-r"
+                        className="shrink-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white/80 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60 lg:w-[200px]"
                       >
                         {dimensions.map((dim) => {
                           const isSelected = dim.id === activeDimId;
@@ -681,12 +680,12 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                         })}
                       </div>
 
-                      <div className="min-w-0 flex-1 divide-y divide-slate-100 dark:divide-slate-800">
-                        <section className="p-4 sm:p-6">
+                      <div className="min-w-0 flex-1 space-y-4">
+                        <section className="rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60 sm:p-6">
                           <ImpactCertaintyMatrix />
                         </section>
 
-                        <section className="p-4 sm:p-6">
+                        <section className="rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60 sm:p-6">
                           <p className="text-[14px] font-semibold text-[#101d28] dark:text-white">
                             {selectedDim.name} ·{' '}
                             {selectedDim.dataSources.filter((source) => source.linked).length} /{' '}
@@ -732,13 +731,12 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                           </div>
                         </section>
 
-                        <section className="p-4 sm:p-6">
+                        <section className="rounded-2xl border border-slate-200/80 bg-white/80 p-4 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60 sm:p-6">
                           <ImpactMechanismTable policies={selectedDim.impactPolicies} />
                         </section>
                       </div>
                     </div>
                   </div>
-                </div>
               ) : (
                 <div data-testid="rule-engine-config" data-mode={effectiveMode} className="space-y-6">
                   {/* 配置态收敛为单列：配置卡 → 证据卡 → 沙箱，与观察态同一纵向节奏 */}

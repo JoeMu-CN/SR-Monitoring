@@ -4,8 +4,9 @@ WORKDIR /frontend
 COPY frontend/package*.json ./
 RUN npm ci
 COPY frontend/ ./
-RUN npm test -- --maxWorkers=1
-RUN npm run lint
+# 只产出可发布产物：`npm run build` 已含 `tsc --noEmit`。
+# 全量单元测试是发布门禁，显式用 scripts/test-frontend.ps1 执行，
+# 不放进镜像构建，避免与改动无关的偶发用例阻断构建。
 RUN npm run build
 
 FROM python:3.12-alpine

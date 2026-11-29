@@ -395,10 +395,16 @@ docker compose build app
 .\scripts\test-backend.ps1 -PytestArgs @("tests/test_monitoring_health.py", "-q")
 ```
 
-前端采集记录与手动核查控件回归：
+前端发布门禁（typecheck + 全量单元测试；镜像构建只跑 `tsc --noEmit && vite build`，不再跑测试）：
 
 ```powershell
-cd frontend; npm test
+.\scripts\test-frontend.ps1
+```
+
+定向回归：
+
+```powershell
+.\scripts\test-frontend.ps1 -VitestArgs @("src/components/RuleEngineView.test.tsx")
 ```
 
 ## 行情监控运行手册（2026-10-19）

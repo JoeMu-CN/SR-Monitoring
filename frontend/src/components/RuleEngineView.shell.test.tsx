@@ -20,6 +20,7 @@ const naturalDimension = (): MonitoringDimension => ({
   forcedRules: [],
   contentItems: ['地震', '台风'],
   dataSources: [],
+  impactPolicies: [{mechanism: '灾害性天气', band: 'critical', factor: '红色预警'}],
 });
 
 const geopoliticalDimension = (): MonitoringDimension => ({
@@ -31,6 +32,7 @@ const geopoliticalDimension = (): MonitoringDimension => ({
   eventTypes: ['geopolitical'],
   associationScores: {registry_no: 30, legal_name: 25, alias: 25, site_distance: 20, site_text: 20, product: 12, country: 8, industry: 12},
   contentItems: ['制裁', '出口管制'],
+  impactPolicies: [{mechanism: '准入限制', band: 'critical', factor: '全面制裁'}],
 });
 
 const optionsMock = (): RuleEngineOptions => ({
@@ -190,35 +192,20 @@ describe('规则引擎观察/配置双态壳层', () => {
     expect(screen.queryByLabelText('删除 cbam')).not.toBeInTheDocument();
   });
 
-  it('轨迹接口失败时观察态仍渲染骨架并以 role=alert 提示（failure QA）', async () => {
-    vi.spyOn(api, 'dimensionTrace').mockRejectedValue(new Error('轨迹服务不可用'));
-    renderWithRouter(
-      <RuleEngineView dimensions={[geopoliticalDimension()]} onToggleDimension={vi.fn()} onUpdateDimension={vi.fn()} role="viewer" />,
-    );
-
-    // 骨架仍完整：页面标题与观察态容器都在
-    expect(screen.getByText('规则引擎与权重配置')).toBeInTheDocument();
-    expect(screen.getByTestId('rule-engine-observation')).toBeInTheDocument();
-    // 错误以 role=alert 可访问地提示，且不渲染写控件
-    const alerts = await screen.findAllByRole('alert');
-    expect(alerts.some((node) => /运行轨迹加载失败/.test(node.textContent ?? ''))).toBe(true);
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-  });
-
-  it('切换维度后轨迹按新维度 key 重取，不残留旧维度数据（stale_state）', async () => {
-    vi.spyOn(api, 'dimensionTrace').mockImplementation(async (key: string) => traceFor(key));
+  it('切换维度后机制表换为新维度声明，不残留旧维度机制（stale_state）', async () => {
     renderWithRouter(
       <RuleEngineView dimensions={[naturalDimension(), geopoliticalDimension()]} onToggleDimension={vi.fn()} onUpdateDimension={vi.fn()} role="viewer" />,
     );
 
-    await waitFor(() => expect(api.dimensionTrace).toHaveBeenCalledWith('natural', undefined));
-    expect(await screen.findByText(/→ 自然环境/)).toBeInTheDocument();
+    const table = screen.getByTestId('impact-mechanism-table');
+    expect(within(table).getByText('灾害性天气')).toBeInTheDocument();
 
-    // 切换到第二个维度：重取轨迹，界面只显示新维度的路由
     fireEvent.click(screen.getByTestId('rule-engine-dimension-geopolitical'));
 
-    await waitFor(() => expect(api.dimensionTrace).toHaveBeenCalledWith('geopolitical', undefined));
-    expect(await screen.findByText(/→ 地缘政治与安全/)).toBeInTheDocument();
-    expect(screen.queryByText(/→ 自然环境/)).not.toBeInTheDocument();
+    await waitFor(() => {
+      const next = screen.getByTestId('impact-mechanism-table');
+      expect(within(next).getByText('准入限制')).toBeInTheDocument();
+      expect(within(next).queryByText('灾害性天气')).not.toBeInTheDocument();
+    });
   });
 });

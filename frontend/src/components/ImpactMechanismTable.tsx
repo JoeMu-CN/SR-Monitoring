@@ -1,19 +1,57 @@
 import React from 'react';
-import {impactLabel} from './ImpactCertaintyMatrix';
+import {
+  ArrowLeftRight,
+  Ban,
+  Building2,
+  ClipboardCheck,
+  CloudRain,
+  CloudSun,
+  Coins,
+  FileText,
+  Gavel,
+  Handshake,
+  HelpCircle,
+  LineChart,
+  Scale,
+  ShieldAlert,
+  TriangleAlert,
+  Truck,
+  Users,
+} from 'lucide-react';
+import type {LucideIcon} from 'lucide-react';
+import {
+  IMPACT_ICONS,
+  IMPACT_TEXT_CLASS,
+  impactLabel,
+} from './ImpactCertaintyMatrix';
+import type {ImpactKey} from './ImpactCertaintyMatrix';
 
 /**
- * 影响机制表：机制 → 档位 → 因子 → 命中。
+ * 影响机制表：机制 → 档位 → 因子。
  *
- * 行数据来自维度声明的完整机制表（`impactPolicies`），命中数来自当前有效提醒按
- * `score_detail.impact_mechanism` 的聚合（后端 `impact_mechanisms`）。命中数按机制
- * 分组只出现一次，并以该维度有效提醒总数为分母给出比例条。
+ * 行数据来自维度声明的完整机制表（`impactPolicies`），与采集到的真实事件解耦；
+ * 档位图标与「规则核心」矩阵行标签共用同一套线性图标，不展示命中数。
  */
 
-const BAND_CLASS: Record<string, string> = {
-  critical: 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300',
-  high: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
-  medium: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
-  low: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
+/** 机制名 → 线性图标；未登记的机制用通用文档图标。 */
+const MECHANISM_ICONS: Record<string, LucideIcon> = {
+  灾害性天气: CloudRain,
+  一般天气: CloudSun,
+  履约能力: Handshake,
+  法律争议: Scale,
+  治理变动: Users,
+  监管处罚: Gavel,
+  准入限制: Ban,
+  经营异常: TriangleAlert,
+  综合风险: ShieldAlert,
+  一般变更: FileText,
+  市场行情: LineChart,
+  供应链中断: Truck,
+  贸易摩擦: ArrowLeftRight,
+  汇率波动: Coins,
+  监管合规: ClipboardCheck,
+  未知机制: HelpCircle,
+  公司主体: Building2,
 };
 
 export interface ImpactPolicyRow {
@@ -25,27 +63,15 @@ export interface ImpactPolicyRow {
 export interface ImpactMechanismTableProps {
   /** 该维度声明的完整影响机制表 */
   policies?: ImpactPolicyRow[];
-  /** 按机制聚合的当前命中数 */
-  counts?: Record<string, number>;
-  /** 该维度当前有效提醒总数（命中比例条的分母） */
-  totalAlerts?: number;
 }
 
 export const ImpactMechanismTable: React.FC<ImpactMechanismTableProps> = ({
   policies,
-  counts,
-  totalAlerts,
 }) => {
-  const rows: ImpactPolicyRow[] = React.useMemo(() => {
-    // 维度声明是唯一事实来源；没有声明时只保留真实命中，绝不用其它维度的机制兜底，
-    // 避免切换维度后看到一张属于企业维度的表。
-    const declared = (policies ?? []).map((row) => ({...row}));
-    const known = new Set(declared.map((row) => row.mechanism));
-    const extra = Object.keys(counts ?? {})
-      .filter((mechanism) => !known.has(mechanism))
-      .map((mechanism) => ({mechanism, band: 'medium', factor: '—'}));
-    return [...declared, ...extra];
-  }, [policies, counts]);
+  const rows: ImpactPolicyRow[] = React.useMemo(
+    () => (policies ?? []).map((row) => ({...row})),
+    [policies],
+  );
 
   const groups = React.useMemo(() => {
     const ordered: Array<{mechanism: string; rows: ImpactPolicyRow[]}> = [];
@@ -60,112 +86,89 @@ export const ImpactMechanismTable: React.FC<ImpactMechanismTableProps> = ({
     return ordered;
   }, [rows]);
 
-  const hasCounts = counts !== undefined;
-  const total = Math.max(totalAlerts ?? 0, 0);
-
   return (
-    <section
-      data-testid="impact-mechanism-table"
-      className="rounded-xl border border-slate-200/80 bg-white/80 p-3 shadow-sm dark:border-slate-700/60 dark:bg-slate-800/60"
-    >
-      <h2 className="mb-2 text-[13.5px] font-bold text-[#101d28] dark:text-white">
+    <section data-testid="impact-mechanism-table" className="min-w-0">
+      <h2 className="text-[15px] font-bold text-[#101d28] dark:text-white">
         影响机制表
       </h2>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] table-fixed border-collapse text-left">
-          <colgroup>
-            <col style={{width: 140}} />
-            <col style={{width: 88}} />
-            <col />
-            <col style={{width: 120}} />
-          </colgroup>
-          <thead>
-            <tr>
-              {['机制', '档位', '因子'].map((label) => (
-                <th
-                  key={label}
-                  scope="col"
-                  className="border-b border-slate-200/80 px-2 py-1 text-[10.5px] font-semibold text-slate-500 dark:border-slate-700/60 dark:text-slate-400"
-                >
-                  {label}
+      <div className="mt-3.5 overflow-hidden rounded-md border border-slate-200 dark:border-slate-700">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[560px] table-fixed border-collapse text-left">
+            <colgroup>
+              <col style={{width: 180}} />
+              <col style={{width: 120}} />
+              <col />
+            </colgroup>
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[12px] font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400">
+                <th scope="col" className="px-4 py-2.5 font-medium">
+                  机制
                 </th>
-              ))}
-              <th
-                scope="col"
-                className="border-b border-slate-200/80 px-2 py-1 text-right text-[10.5px] font-semibold text-slate-500 dark:border-slate-700/60 dark:text-slate-400"
-              >
-                命中
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {groups.length === 0 && (
-              <tr>
-                <td
-                  colSpan={4}
-                  className="px-2 py-3 text-[12px] text-slate-500 dark:text-slate-400"
-                >
-                  该维度未声明影响机制
-                </td>
+                <th scope="col" className="px-4 py-2.5 font-medium">
+                  档位
+                </th>
+                <th scope="col" className="px-4 py-2.5 font-medium">
+                  因子
+                </th>
               </tr>
-            )}
-            {groups.map((group) => {
-              const count = counts?.[group.mechanism] ?? 0;
-              const ratio = total > 0 ? Math.min(100, (count / total) * 100) : 0;
-              return group.rows.map((row, index) => (
-                <tr
-                  key={`${group.mechanism}-${index}`}
-                  className="border-b border-slate-100 last:border-0 dark:border-slate-800"
-                >
-                  {index === 0 && (
-                    <th
-                      scope="rowgroup"
-                      rowSpan={group.rows.length}
-                      className="border-b border-slate-100 px-2 py-1.5 align-middle text-[12.5px] font-bold text-[#101d28] dark:border-slate-800 dark:text-white"
-                    >
-                      {group.mechanism}
-                    </th>
-                  )}
-                  <td className="border-b border-slate-100 px-2 py-1.5 dark:border-slate-800">
-                    <span
-                      className={`inline-flex min-w-[46px] justify-center rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
-                        BAND_CLASS[row.band] ?? BAND_CLASS.low
-                      }`}
-                    >
-                      {impactLabel(row.band)}
-                    </span>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {groups.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={3}
+                    className="px-4 py-3 text-[12.5px] text-slate-500 dark:text-slate-400"
+                  >
+                    该维度未声明影响机制
                   </td>
-                  <td className="border-b border-slate-100 px-2 py-1.5 text-[12px] text-slate-600 dark:border-slate-800 dark:text-slate-300">
-                    {row.factor}
-                  </td>
-                  {index === 0 && (
-                    <td
-                      rowSpan={group.rows.length}
-                      className="border-b border-slate-100 px-2 py-1.5 align-middle dark:border-slate-800"
-                    >
-                      <div className="flex items-center justify-end gap-2">
-                        <span className="font-mono text-[12.5px] font-bold text-[#101d28] dark:text-white">
-                          {hasCounts ? count : '—'}
-                        </span>
-                        {hasCounts && total > 0 && (
-                          <span
-                            aria-hidden="true"
-                            className="h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700"
-                          >
-                            <span
-                              className="block h-full rounded-full bg-[#007aff]"
-                              style={{width: `${ratio}%`}}
-                            />
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                  )}
                 </tr>
-              ));
-            })}
-          </tbody>
-        </table>
+              )}
+              {groups.map((group) => {
+                const MechanismIcon = MECHANISM_ICONS[group.mechanism] ?? FileText;
+                return group.rows.map((row, index) => {
+                  const band = row.band as ImpactKey;
+                  const BandIcon = IMPACT_ICONS[band];
+                  const bandClass = IMPACT_TEXT_CLASS[band] ?? IMPACT_TEXT_CLASS.low;
+                  return (
+                    <tr key={`${group.mechanism}-${index}`}>
+                      {index === 0 && (
+                        <th
+                          scope="rowgroup"
+                          rowSpan={group.rows.length}
+                          className="border-r border-slate-100 px-4 py-3 text-left align-middle text-[12.5px] font-normal text-[#101d28] dark:border-slate-800 dark:text-white"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <MechanismIcon
+                              className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400"
+                              aria-hidden="true"
+                            />
+                            {group.mechanism}
+                          </span>
+                        </th>
+                      )}
+                      <td className="px-4 py-3 align-middle">
+                        <span className="inline-flex items-center gap-2">
+                          {BandIcon && (
+                            <BandIcon
+                              className={`h-4 w-4 shrink-0 ${bandClass}`}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className={`text-[12.5px] font-medium ${bandClass}`}>
+                            {impactLabel(row.band)}
+                          </span>
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 align-middle text-[12.5px] text-slate-600 dark:text-slate-300">
+                        {row.factor}
+                      </td>
+                    </tr>
+                  );
+                });
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   );

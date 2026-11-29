@@ -3,19 +3,30 @@ import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {api, ApiError, GlobalScoringPatchPayload, SandboxResult} from '../api';
 import {MonitoringDimension} from '../types';
 import {SignalFilterSection} from './SignalFilterSection';
-import {ImpactCertaintyMatrix, resolveCeiling, resolveLevel} from './ImpactCertaintyMatrix';
-import {ImpactMatrixDetail} from './ImpactMatrixDetail';
-import type {ImpactMatrixSelection} from './ImpactMatrixDetail';
+import {
+  Activity,
+  Building2,
+  Cloud,
+  CloudSun,
+  Database,
+  Factory,
+  Globe2,
+  Radio,
+  ScrollText,
+  TrendingUp,
+  TriangleAlert,
+} from 'lucide-react';
+import type {LucideIcon} from 'lucide-react';
+import {ImpactCertaintyMatrix} from './ImpactCertaintyMatrix';
 import {ImpactMechanismTable} from './ImpactMechanismTable';
 import {RuleEngineDimensionSources} from './RuleEngineDimensionSources';
 import {RuleEngineMatchColumns} from './RuleEngineMatchColumns';
 import {RuleEngineEventTypes} from './RuleEngineEventTypes';
 import {DimensionExceptions} from './DimensionExceptions';
 import {validateDimensionDraft} from './ruleEngineValidation';
+import {displaySourceName} from '../sourceDisplay';
 import {ImpactPolicyEditor} from './ImpactPolicyEditor';
-import {RuleEnginePipelineV2} from './RuleEnginePipelineV2';
 import {RuleEngineRuleMatrix} from './RuleEngineRuleMatrix';
-import {RuleEngineSampleSelector} from './RuleEngineSampleSelector';
 import {RuleEngineExplainers} from './RuleEngineExplainers';
 import {useRuleEngineData} from './useRuleEngineData';
 import {
@@ -32,7 +43,6 @@ import {
 } from './RuleEngineContext';
 import {RULE_ENGINE_EXPLAINERS} from './ruleEngineExplainerCopy';
 import {routePaths} from '../routes';
-import {displaySourceName} from '../sourceDisplay';
 
 interface EventTypeConflict {
   event_type: string;
@@ -55,6 +65,26 @@ function extractConflicts(detail: {conflicts: EventTypeConflict[]}): EventTypeCo
 function splitValues(value: string): string[] {
   return value.split(/[，,、]/).map((item) => item.trim()).filter(Boolean);
 }
+
+/** 维度轨道图标：与 v5 设计稿一一对应。 */
+const DIMENSION_ICONS: Record<string, LucideIcon> = {
+  natural: CloudSun,
+  geopolitical: Globe2,
+  economic: TrendingUp,
+  policy: ScrollText,
+  industry: Factory,
+  corporate: Building2,
+};
+
+/** 信源标记：按信源 code 取线性图标，未知信源回落数据库图标。 */
+const SOURCE_ICONS: Record<string, LucideIcon> = {
+  'nmc-weather': Cloud,
+  'nmc-weather-bulletin': Radio,
+  'usgs-earthquake-day': Activity,
+  'mem-incident-bulletin': TriangleAlert,
+  tianyancha: Building2,
+};
+
 
 /**
  * 观察态只读配置摘要的标签映射（口径与 `RuleEngineRuleMatrix.tsx` 的 MATCH_COLUMN_LABELS /
@@ -217,8 +247,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
   const selectedDim = dimensions.find((d) => d.id === activeDimId) || dimensions[0];
 
   // —— 数据获取：维度输入健康度 / 轨迹 / 选项 / 全局配置（任一路失败只提示对应区块） ——
-  const [selectedSampleId, setSelectedSampleId] = useState<number | null>(null);
-  const data = useRuleEngineData(selectedDim?.id, selectedSampleId);
+  const data = useRuleEngineData(selectedDim?.id, null);
 
   // —— 维度草稿（配置态编辑器读写；与已保存值 diff 后保存） ——
   const [draft, setDraft] = useState<RuleEngineDimensionDraft>(() => draftFromDimension(selectedDim));
@@ -266,46 +295,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
   const [sandboxLoading, setSandboxLoading] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
 
-  // —— v2 双轴矩阵：选中格与当前轨迹落点 ——
-  const [matrixSelection, setMatrixSelection] = useState<ImpactMatrixSelection | null>(null);
-  const traceDetail = data.trace?.score?.detail ?? null;
-  const matrixPoints = useMemo(() => {
-    if (!traceDetail) return [];
-    const impact =
-      typeof traceDetail.impact_level === 'string' ? traceDetail.impact_level : null;
-    const certainty =
-      typeof traceDetail.certainty === 'string' ? traceDetail.certainty : null;
-    if (!impact || !certainty) return [];
-    const mechanism =
-      typeof traceDetail.impact_mechanism === 'string'
-        ? traceDetail.impact_mechanism
-        : '';
-    // 格内只放一个短标签：机制名即可定位命中来源，分数与长文案留给右栏判定卡。
-    return [{id: 'trace', impact, certainty, label: mechanism || '当前轨迹'}];
-  }, [traceDetail]);
-
-  /**
-   * hero 的「当前判定」永远有值：用户点选优先；否则落在当前轨迹所在格；轨迹也不可用时
-   * 回落到矩阵中部（medium × site_region），保证右栏不会因未选中而整块留白。
-   */
-  const heroSelection = useMemo<ImpactMatrixSelection>(() => {
-    if (matrixSelection) return matrixSelection;
-    const impact =
-      typeof traceDetail?.impact_level === 'string' ? traceDetail.impact_level : 'medium';
-    const certainty =
-      typeof traceDetail?.certainty === 'string' ? traceDetail.certainty : 'site_region';
-    const ceiling =
-      typeof traceDetail?.certainty_ceiling === 'string'
-        ? traceDetail.certainty_ceiling
-        : resolveCeiling(certainty, selectedDim.certaintyCeilings);
-    return {impact, certainty, level: resolveLevel(impact, ceiling), ceiling};
-  }, [matrixSelection, traceDetail, selectedDim]);
-
-  // 切换维度时清空矩阵选中格，避免详情卡残留上一维度的坐标。
-  useEffect(() => {
-    setMatrixSelection(null);
-  }, [selectedDim.id]);
-
+  // —— v2 双轴矩阵：与维度无关，只展示定档规则，不承载真实事件落点 ——
   // 外部改 hash（地址栏手改、外链或其它脚本写 location.hash）时回读并同步；
   // 点击 Tab 走 replaceState，不会触发 hashchange，所以 handleTabChange 里需显式 setActiveTab。
   useEffect(() => {
@@ -323,7 +313,6 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
     setSample(defaultSampleEvent(selectedDim.source?.event_types[0] ?? selectedDim.eventTypes[0]));
     setSandboxResult(null);
     setSandboxError('');
-    setSelectedSampleId(null);
   }, [activeDimId, selectedDim]);
 
   const updateDraft = (patch: Partial<RuleEngineDimensionDraft>) => {
@@ -504,10 +493,8 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
   /**
    * ② 证据（维度级）卡（#17/#18/#19）：观察态与配置态渲染同一结构、同一顺序——
    * 引用信源 → 样例事件（选择器）→ 运行轨迹（嵌入块），三块统一单列垂直堆叠（`space-y-2.5`），
-   * 任何视口宽度下顺序与层次一致。
-   * 两个分支互斥渲染，同一时刻只有一支存在，元素可安全在两支中复用（保证两态顺序绝不分叉）。
-   * 样例选择器复用壳层唯一的 selectedSampleId / setSelectedSampleId：选中后由 useRuleEngineData
-   * 带 sampleId 重取轨迹，驱动本卡运行轨迹与全局 Tab 矩阵表高亮。
+   * ② 证据（维度级）卡：只保留「这个维度由哪些信源供数」，
+   * 不引用采集到的真实事件或提醒，规则页面与运行数据彻底解耦。
    */
   const evidenceCard = (
     <div data-testid="rule-engine-scope-evidence" data-dimension={selectedDim.id} aria-labelledby="rule-engine-scope-evidence-title" className="space-y-4 rounded-2xl border border-slate-200/80 bg-white/80 p-5 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60">
@@ -516,29 +503,8 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
         title="证据"
         dimensionName={selectedDim.name}
       />
-      <div className="space-y-2.5">
-        <div data-testid="rule-engine-evidence-sources" className="min-w-0">
-          <RuleEngineDimensionSources dimension={selectedDim} inputs={data.inputs} inputsError={data.inputsError} />
-        </div>
-        <div data-testid="rule-engine-evidence-sample" className="min-w-0">
-          <RuleEngineSampleSelector
-            options={data.options}
-            samples={data.trace?.samples ?? []}
-            selectedSampleId={selectedSampleId}
-            onSelectSample={setSelectedSampleId}
-          />
-        </div>
-        <div data-testid="rule-engine-evidence-timeline" className="min-w-0">
-          <RuleEnginePipelineV2
-            dimension={selectedDim}
-            trace={data.trace}
-            traceError={data.traceError}
-            inputs={data.inputs}
-            inputsError={data.inputsError}
-            selectedSampleId={selectedSampleId}
-            embedded
-          />
-        </div>
+      <div data-testid="rule-engine-evidence-sources" className="min-w-0">
+        <RuleEngineDimensionSources dimension={selectedDim} />
       </div>
     </div>
   );
@@ -603,43 +569,46 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                 保留既有无障碍契约：role=group 分组名「监控维度」、原生 button、aria-pressed 选中态、
                 Enter/Space 触发与 focus-visible 焦点环；已停用维度沿用 demo 的虚线描边 + 「已停用」徽标。
                 监控内容清单改挂 chip 悬浮提示，信息不丢失（原左栏列表项的 title 行为）。 */}
-            <div
-              data-testid="rule-engine-dimension-chips"
-              role="group"
-              aria-label="监控维度"
-              className="mb-4 flex flex-wrap gap-2"
-            >
-              {dimensions.map((dim) => {
-                const isSelected = dim.id === activeDimId;
-                return (
-                  <button
-                    key={dim.id}
-                    type="button"
-                    data-testid={`rule-engine-dimension-${dim.id}`}
-                    aria-pressed={isSelected}
-                    onClick={() => setActiveDimId(dim.id)}
-                    title={dim.contentItems.length > 0 ? dim.contentItems.join(' · ') : undefined}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-[12.5px] font-semibold leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004782] focus-visible:ring-offset-2 dark:focus-visible:ring-blue-400 ${
-                      isSelected
-                        ? 'border-[#004782] bg-[#eef6ff] text-[#004782] dark:border-blue-300 dark:bg-slate-800 dark:text-blue-300'
-                        : `bg-white text-[#424751] hover:border-[#004782] hover:text-[#004782] dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-300 dark:hover:text-blue-300 ${
-                            dim.enabled ? 'border-[#e2e8f0] dark:border-slate-700' : 'border-dashed border-[#e2e8f0] dark:border-slate-700'
-                          }`
-                    }`}
-                  >
-                    {dim.name}
-                    {!dim.enabled && (
-                      <span className="rounded-full border border-[#e2e8f0] bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-                        已停用
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            {/* 配置态保留横向 chips 作为维度选择；观察态改用工作台内的竖向维度轨道。 */}
+            {effectiveMode === 'config' && (
+              <div
+                data-testid="rule-engine-dimension-chips"
+                role="group"
+                aria-label="监控维度"
+                className="mb-4 flex flex-wrap gap-2"
+              >
+                {dimensions.map((dim) => {
+                  const isSelected = dim.id === activeDimId;
+                  return (
+                    <button
+                      key={dim.id}
+                      type="button"
+                      data-testid={`rule-engine-dimension-${dim.id}`}
+                      aria-pressed={isSelected}
+                      onClick={() => setActiveDimId(dim.id)}
+                      title={dim.contentItems.length > 0 ? dim.contentItems.join(' · ') : undefined}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-[12.5px] font-semibold leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004782] focus-visible:ring-offset-2 dark:focus-visible:ring-blue-400 ${
+                        isSelected
+                          ? 'border-[#004782] bg-[#eef6ff] text-[#004782] dark:border-blue-300 dark:bg-slate-800 dark:text-blue-300'
+                          : `bg-white text-[#424751] hover:border-[#004782] hover:text-[#004782] dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-300 dark:hover:text-blue-300 ${
+                              dim.enabled ? 'border-[#e2e8f0] dark:border-slate-700' : 'border-dashed border-[#e2e8f0] dark:border-slate-700'
+                            }`
+                      }`}
+                    >
+                      {dim.name}
+                      {!dim.enabled && (
+                        <span className="rounded-full border border-[#e2e8f0] bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                          已停用
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {/* 内容区：不用 AnimatePresence mode="wait"，避免切换时新面板延迟挂载 */}
             <motion.div
-              key={`${selectedDim.id}-${effectiveMode}`}
+              key={effectiveMode}
               initial={reduceMotion ? false : {opacity: 0, y: 6}}
               animate={{opacity: 1, y: 0}}
               transition={{duration: reduceMotion ? 0 : 0.18, ease: 'easeOut'}}
@@ -653,66 +622,122 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-[11.5px] text-slate-500 dark:text-slate-400">
-                    <b className="text-[13px] text-[#101d28] dark:text-white">{selectedDim.name}</b>
-                    <span aria-hidden="true">·</span>
-                    <span>{selectedDim.dataSources.filter((source) => source.linked).length} / {selectedDim.dataSources.length} 信源已接入</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{selectedDim.source?.active_alerts ?? 0} 条有效提醒</span>
-                    <div className="ml-auto w-full min-w-0 sm:w-auto sm:min-w-[260px]">
-                      <RuleEngineSampleSelector
-                        options={data.options}
-                        samples={data.trace?.samples ?? []}
-                        selectedSampleId={selectedSampleId}
-                        onSelectSample={setSelectedSampleId}
-                      />
+                  {/* 单一工作台：左侧维度轨道 + 右侧「规则核心 / 维度上下文 / 影响机制表」三节。 */}
+                  <div className="overflow-hidden">
+                    <div className="flex flex-col lg:flex-row">
+                      <div
+                        data-testid="rule-engine-dimension-chips"
+                        role="group"
+                        aria-label="监控维度"
+                        className="shrink-0 border-b border-slate-100 dark:border-slate-800 lg:w-[200px] lg:border-b-0 lg:border-r"
+                      >
+                        {dimensions.map((dim) => {
+                          const isSelected = dim.id === activeDimId;
+                          const Icon = DIMENSION_ICONS[dim.id] ?? Building2;
+                          const linked = dim.dataSources.filter((source) => source.linked).length;
+                          return (
+                            <button
+                              key={dim.id}
+                              type="button"
+                              data-testid={`rule-engine-dimension-${dim.id}`}
+                              aria-pressed={isSelected}
+                              onClick={() => setActiveDimId(dim.id)}
+                              title={dim.contentItems.length > 0 ? dim.contentItems.join(' · ') : undefined}
+                              className={`flex w-full items-center gap-2.5 border-l-[3px] px-3.5 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#004782] dark:focus-visible:ring-blue-400 ${
+                                isSelected
+                                  ? 'border-l-[#007aff] bg-[#eef6ff] dark:border-l-blue-400 dark:bg-slate-800'
+                                  : 'border-l-transparent hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                              }`}
+                            >
+                              <Icon
+                                className={`h-[18px] w-[18px] shrink-0 ${
+                                  isSelected
+                                    ? 'text-[#007aff] dark:text-blue-300'
+                                    : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span
+                                  className={`block truncate text-[13px] font-semibold ${
+                                    isSelected
+                                      ? 'text-[#007aff] dark:text-blue-300'
+                                      : 'text-[#424751] dark:text-slate-300'
+                                  }`}
+                                >
+                                  {dim.name}
+                                </span>
+                                <span className="mt-0.5 block font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                  {linked} / {dim.dataSources.length} 信源
+                                </span>
+                              </span>
+                              {!dim.enabled && (
+                                <span className="shrink-0 rounded-full border border-[#e2e8f0] bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                                  已停用
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="min-w-0 flex-1 divide-y divide-slate-100 dark:divide-slate-800">
+                        <section className="p-4 sm:p-6">
+                          <ImpactCertaintyMatrix />
+                        </section>
+
+                        <section className="p-4 sm:p-6">
+                          <p className="text-[14px] font-semibold text-[#101d28] dark:text-white">
+                            {selectedDim.name} ·{' '}
+                            {selectedDim.dataSources.filter((source) => source.linked).length} /{' '}
+                            {selectedDim.dataSources.length} 信源已接入
+                          </p>
+                          <div data-testid="rule-engine-source-strip" className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px]">
+                            {selectedDim.dataSources
+                              .filter((source) => source.linked)
+                              .map((source) => {
+                                const SourceIcon = SOURCE_ICONS[source.code] ?? Database;
+                                const enabled = source.enabled === true;
+                                return (
+                                  <span
+                                    key={source.code}
+                                    className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className={`h-2 w-2 shrink-0 rounded-full ${
+                                        enabled
+                                          ? 'bg-emerald-500'
+                                          : 'bg-slate-300 dark:bg-slate-600'
+                                      }`}
+                                    />
+                                    <SourceIcon
+                                      className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="truncate">{displaySourceName(source.name)}</span>
+                                    {!enabled && (
+                                      <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                                        已停用
+                                      </span>
+                                    )}
+                                  </span>
+                                );
+                              })}
+                            {selectedDim.dataSources.filter((source) => source.linked).length === 0 && (
+                              <span className="text-slate-500 dark:text-slate-400">
+                                无已接入信源，当前不会产生提醒
+                              </span>
+                            )}
+                          </div>
+                        </section>
+
+                        <section className="p-4 sm:p-6">
+                          <ImpactMechanismTable policies={selectedDim.impactPolicies} />
+                        </section>
+                      </div>
                     </div>
                   </div>
-
-                  {/* hero：左侧矩阵、右侧当前判定 + 横向评分链路。右栏始终有内容
-                      （未点选时落在当前轨迹格），两栏等高，不再出现空的右列。 */}
-                  <div className="grid grid-cols-1 items-stretch gap-3 xl:grid-cols-[minmax(0,600px)_minmax(0,1fr)]">
-                    <ImpactCertaintyMatrix
-                      impactScores={selectedDim.impactScores}
-                      certaintyCeilings={selectedDim.certaintyCeilings}
-                      points={matrixPoints}
-                      selected={heroSelection}
-                      onSelect={(cell) => setMatrixSelection(cell)}
-                    />
-                    <ImpactMatrixDetail selection={heroSelection} traceDetail={traceDetail} />
-                  </div>
-
-                  <ImpactMechanismTable
-                    policies={selectedDim.impactPolicies}
-                    counts={selectedDim.impactMechanisms}
-                    totalAlerts={selectedDim.source?.active_alerts ?? 0}
-                  />
-
-                  <details className="rounded-xl border border-slate-200/80 bg-white/80 p-3 shadow-sm dark:border-slate-700/60 dark:bg-slate-800/60">
-                    <summary className="cursor-pointer text-[12.5px] font-bold text-[#101d28] dark:text-white">
-                      证据：信源与运行轨迹
-                    </summary>
-                    <div className="mt-3 space-y-3">
-                      <div data-testid="rule-engine-evidence-sources" className="min-w-0">
-                        <RuleEngineDimensionSources
-                          dimension={selectedDim}
-                          inputs={data.inputs}
-                          inputsError={data.inputsError}
-                        />
-                      </div>
-                      <div data-testid="rule-engine-evidence-timeline" className="min-w-0">
-                        <RuleEnginePipelineV2
-                          dimension={selectedDim}
-                          trace={data.trace}
-                          traceError={data.traceError}
-                          inputs={data.inputs}
-                          inputsError={data.inputsError}
-                          selectedSampleId={selectedSampleId}
-                          embedded
-                        />
-                      </div>
-                    </div>
-                  </details>
                 </div>
               ) : (
                 <div data-testid="rule-engine-config" data-mode={effectiveMode} className="space-y-6">
@@ -1088,8 +1113,6 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                   dimensions={dimensions}
                   options={data.options}
                   optionsError={data.optionsError}
-                  samples={data.trace?.samples ?? []}
-                  activeEventType={data.trace?.event?.event_type ?? null}
                 />
               </section>
             </div>

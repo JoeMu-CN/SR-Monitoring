@@ -149,7 +149,7 @@ afterEach(() => {
 });
 
 describe('规则引擎引用信息源真实状态', () => {
-  it('enabled 信源渲染真实状态且链接 href 正确', async () => {
+  it('enabled 信源渲染真实状态，名称不可点击', async () => {
     vi.spyOn(api, 'dimensionInputs').mockResolvedValue({
       declared_total: 2, declared_linked: 1, declared_enabled: 1,
       observed: [{code: 'nmc-weather', name: '中央气象台', signal_count: 12, latest_at: '2026-09-01T08:00:00Z'}],
@@ -164,11 +164,9 @@ describe('规则引擎引用信息源真实状态', () => {
       />,
     );
 
-    const sourceRow = screen.getByText('中央气象台').closest('div') as HTMLElement;
-    expect(within(sourceRow).getByText('已启用')).toBeInTheDocument();
-    expect(within(sourceRow).getByText(/12 条/)).toBeInTheDocument();
-    const link = within(sourceRow).getByRole('link');
-    expect(link).toHaveAttribute('href', '/sources/nmc-weather/signals?scope=valid&page=1');
+    const sourceRow = screen.getByText('中央气象台').closest('span') as HTMLElement;
+    expect(sourceRow).toHaveTextContent('中央气象台');
+    expect(within(sourceRow).queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('disabled 信源不出现「已接入」字样', () => {
@@ -216,24 +214,7 @@ describe('规则引擎引用信息源真实状态', () => {
     expect(screen.queryByTestId('rule-engine-config')).not.toBeInTheDocument();
   });
 
-  it('has_input=false 时维度卡出现文本提示「当前无输入」', async () => {
-    vi.spyOn(api, 'dimensionInputs').mockResolvedValue({
-      declared_total: 1, declared_linked: 1, declared_enabled: 0,
-      observed: [], has_input: false,
-    });
-    renderWithRouter(
-      <RuleEngineView
-        dimensions={[dimension()]}
-        onToggleDimension={vi.fn()}
-        onUpdateDimension={vi.fn()}
-        role="viewer"
-      />,
-    );
-
-    expect((await screen.findAllByText('当前无输入')).length).toBeGreaterThan(0);
-  });
-
-  it('inputs 请求失败时观察态骨架仍渲染、错误以可访问方式提示', async () => {
+  it('inputs 请求失败时规则页仍完整渲染（信源列表不依赖输入健康度）', async () => {
     vi.spyOn(api, 'dimensionInputs').mockRejectedValue(new Error('网络错误'));
     renderWithRouter(
       <RuleEngineView
@@ -244,13 +225,10 @@ describe('规则引擎引用信息源真实状态', () => {
       />,
     );
 
-    // 观察态骨架仍完整渲染（保留原意图：接口失败不得让页面整体消失）
     expect(screen.getByText('规则引擎与权重配置')).toBeInTheDocument();
     expect(screen.getAllByText('自然环境').length).toBeGreaterThan(0);
     expect(screen.getByTestId('rule-engine-observation')).toBeInTheDocument();
-    // 错误以 role=alert 可访问地提示
-    const alerts = await screen.findAllByRole('alert');
-    expect(alerts.some((node) => /输入健康度加载失败/.test(node.textContent ?? ''))).toBe(true);
+    expect(screen.getByTestId('rule-engine-source-strip')).toBeInTheDocument();
   });
 
   it('QA happy：壳层默认观察态，已接入信源保持可见', async () => {
@@ -280,7 +258,7 @@ describe('规则引擎引用信息源真实状态', () => {
     expect(screen.getByTestId('rule-engine-observation')).toBeInTheDocument();
     // 已接入信源在观察态保持可见（未接入项的折叠汇总由 todo 9 的信源组件测试覆盖）
     expect((await screen.findAllByText('中央气象台')).length).toBeGreaterThan(0);
-    expect(screen.getByText('引用信息源')).toBeInTheDocument();
+    expect(screen.getByTestId('rule-engine-source-strip')).toBeInTheDocument();
   });
 });
 
@@ -299,8 +277,9 @@ describe('规则引擎观察/配置双态：模式感知壳层挂载', () => {
     expect(screen.queryByTestId('rule-engine-config')).not.toBeInTheDocument();
     expect(screen.getByTestId('rule-engine-mode-toggle')).toHaveAttribute('aria-pressed', 'false');
 
-    // 观察态冻结挂载点：流水线 / 矩阵表 / 说明模块
-    expect(screen.getByTestId('rule-engine-pipeline')).toBeInTheDocument();
+    // 观察态冻结挂载点：规则核心矩阵 / 机制表 / 说明模块
+    expect(screen.getByTestId('impact-certainty-matrix')).toBeInTheDocument();
+    expect(screen.getByTestId('impact-mechanism-table')).toBeInTheDocument();
     expect(screen.getByTestId('rule-engine-rule-matrix')).toBeInTheDocument();
     expect(screen.getByTestId('rule-engine-explainers')).toBeInTheDocument();
 
@@ -517,50 +496,16 @@ describe('方案 B 布局与位置契约（#1/#16/#17/#18/#19/#33）', () => {
     expect(panel).toContainElement(naturalChip);
   });
 
-  it('样例选择器位于观察态摘要行，不在矩阵卡或规则矩阵内（#17）', () => {
-    renderViewer([dimension()]);
-
-    const selector = screen.getByTestId('rule-engine-sample-selector');
-    expect(screen.getByTestId('rule-engine-observation')).toContainElement(selector);
-    expect(selector.closest('[data-testid="rule-engine-rule-matrix"]')).toBeNull();
-  });
-
-  it('观察态证据区折叠为信源 → 轨迹；配置态证据卡保持信源 → 样例 → 轨迹', () => {
+  it('观察态用信源状态行、配置态证据卡保留信源分类；两态都没有样例与轨迹', () => {
     renderViewer([geopoliticalDimension()]);
-    const observed = within(screen.getByTestId('rule-engine-observation'))
-      .getAllByTestId(/^rule-engine-evidence-/)
-      .map((node) => node.getAttribute('data-testid'));
-    expect(observed).toEqual([
-      'rule-engine-evidence-sources',
-      'rule-engine-evidence-timeline',
-    ]);
-    const stack = screen.getByTestId('rule-engine-evidence-sources').parentElement as HTMLElement;
-    expect(stack.className).not.toContain('xl:grid-cols-');
-    expect(stack).toContainElement(screen.getByTestId('rule-engine-evidence-timeline'));
+    const observation = screen.getByTestId('rule-engine-observation');
+    expect(within(observation).getByTestId('rule-engine-source-strip')).toBeInTheDocument();
+    expect(within(observation).queryAllByTestId(/^rule-engine-evidence-/)).toHaveLength(0);
 
     cleanup();
     renderAdminConfig([geopoliticalDimension()]);
     expect(screen.getByTestId('rule-engine-config')).toBeInTheDocument();
-    expect(evidenceOrder()).toEqual([
-      'rule-engine-evidence-sources',
-      'rule-engine-evidence-sample',
-      'rule-engine-evidence-timeline',
-    ]);
-    const configStack = screen.getByTestId('rule-engine-evidence-sources').parentElement as HTMLElement;
-    expect(configStack.className).not.toContain('xl:grid-cols-');
-    expect(configStack).toContainElement(screen.getByTestId('rule-engine-evidence-timeline'));
-  });
-
-  it('运行轨迹以嵌入块形态位于证据卡内，不再是第二张独立整卡（#18）', async () => {
-    renderViewer([geopoliticalDimension()]);
-
-    const pipeline = screen.getByTestId('rule-engine-pipeline');
-    expect(screen.getByTestId('rule-engine-evidence-timeline')).toContainElement(pipeline);
-    expect(pipeline).toHaveAttribute('data-embedded', 'true');
-    expect(pipeline.className).not.toContain('rounded-2xl');
-    // 等待轨迹请求落地：嵌入块头（标题 + 「8 阶段」计数）出现；加载中分支同标题、无计数
-    expect(await screen.findByText('4 阶段')).toBeInTheDocument();
-    expect(screen.getByText('运行轨迹')).toBeInTheDocument();
+    expect(evidenceOrder()).toEqual(['rule-engine-evidence-sources']);
   });
 
   it('配置态全页恰有一个沙箱测试入口，位于配置卡底并接线到 sandbox 面板', () => {
@@ -576,20 +521,6 @@ describe('方案 B 布局与位置契约（#1/#16/#17/#18/#19/#33）', () => {
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     expect(container.querySelector('#rule-engine-sandbox')).not.toBeNull();
-  });
-
-  it('样例选择器接驳唯一 selectedSampleId：点击样例后按该样例重取轨迹并驱动证据卡流水线（#17）', async () => {
-    vi.spyOn(api, 'dimensionTrace').mockResolvedValue(sampleTrace());
-    renderViewer([dimension()]);
-
-    const chip = await screen.findByTestId('rule-matrix-sample-12');
-    expect(chip).toHaveAttribute('aria-pressed', 'false');
-
-    fireEvent.click(chip);
-    expect(chip).toHaveAttribute('aria-pressed', 'true');
-    await waitFor(() => expect(api.dimensionTrace).toHaveBeenLastCalledWith('natural', 12));
-    // 同一状态源驱动证据卡内流水线：被选样例编号出现在嵌入块头
-    expect(await screen.findByText('真实样本 #12')).toBeInTheDocument();
   });
 
   it('配置态：头卡启停开关仍接驳 onToggleDimension（左栏移除后行为不变）', () => {
@@ -608,7 +539,7 @@ describe('方案 B 布局与位置契约（#1/#16/#17/#18/#19/#33）', () => {
     expect(onToggleDimension).toHaveBeenCalledWith('geopolitical');
   });
 
-  it('信号过滤与样例选择 chips 使用 12px 圆角（#33）', async () => {
+  it('信号过滤 chips 使用 12px 圆角（#33）', async () => {
     vi.spyOn(api.filterConfig, 'get').mockResolvedValue({
       high_impact: ['cbam'], priority_countries: [], list_sources: ['ofac-sdn'], source: 'default',
     });
@@ -627,10 +558,5 @@ describe('方案 B 布局与位置契约（#1/#16/#17/#18/#19/#33）', () => {
     const listSourceChip = screen.getByText('ofac-sdn');
     expect(listSourceChip.className).toContain('rounded-xl');
     expect(listSourceChip.className).not.toContain('rounded-md');
-
-    // 样例选择 chips（证据卡内）同为 12px
-    const sampleChip = screen.getByTestId('rule-matrix-sample-builtin');
-    expect(sampleChip.className).toContain('rounded-xl');
-    expect(sampleChip.className).not.toContain('rounded-md');
   });
 });

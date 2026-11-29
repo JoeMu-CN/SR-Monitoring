@@ -1,11 +1,10 @@
-import React, {useState} from 'react';
+import React from 'react';
 import {cleanup, fireEvent, render, screen, within} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import type {DimensionTraceSampleRead, ForcedRuleRead, RuleEngineOptions} from '../api';
+import type {ForcedRuleRead, RuleEngineOptions} from '../api';
 import type {MonitoringDimension} from '../types';
 import {RuleEngineRuleMatrix} from './RuleEngineRuleMatrix';
 import type {RuleEngineRuleMatrixProps} from './RuleEngineRuleMatrix';
-import {RuleEngineSampleSelector} from './RuleEngineSampleSelector';
 
 afterEach(cleanup);
 
@@ -105,17 +104,11 @@ const disabledPolicyDimension = () =>
     impactMechanisms: {},
   });
 
-const samples: DimensionTraceSampleRead[] = [
-  {id: 11, supplier_id: 1, supplier_name: '沿海科技', level: 'P2', event_summary: '沿岸强台风预警', updated_at: '2026-09-13T08:00:00Z'},
-  {id: 12, supplier_id: 2, supplier_name: '北岭实业', level: 'P1', event_summary: '出口管制清单更新', updated_at: '2026-09-12T08:00:00Z'},
-];
 
 const defaultProps = (overrides: Partial<RuleEngineRuleMatrixProps> = {}): RuleEngineRuleMatrixProps => ({
   dimensions: [naturalDimension(), geopoliticalDimension()],
   options: options(),
   optionsError: '',
-  samples: [],
-  activeEventType: null,
   ...overrides,
 });
 
@@ -145,16 +138,16 @@ const rowDetail = (eventType: string): HTMLElement => {
 };
 
 describe('规则总表：按维度列出全部影响机制（v2 双轴口径）', () => {
-  it('主表行 = 维度 × 机制 × 档位，维度与机制按 rowspan 合并，命中按机制只出现一次', () => {
+  it('主表行 = 维度 × 机制 × 档位，维度与机制按 rowspan 合并', () => {
     renderMatrix();
 
     // 7 条机制规则（自然环境 4 + 地缘政治 3），维度与命中汇总都在标题行
     expect(screen.getAllByTestId('rule-matrix-rule-row')).toHaveLength(7);
     expect(screen.getByTestId('rule-matrix-summary')).toHaveTextContent('7 条机制规则 · 2 个维度');
 
-    // 表头：维度 / 机制 / 档位 / 因子 / 命中
+    // 表头：维度 / 机制 / 档位 / 因子（不再有命中列）
     const headers = within(rulesTable()).getAllByRole('columnheader').map((item) => item.textContent);
-    expect(headers).toEqual(['维度', '机制', '档位', '因子', '命中']);
+    expect(headers).toEqual(['维度', '机制', '档位', '因子']);
 
     // 维度列：显示维度名 + 该维度规则条数，rowspan 覆盖该维度全部行
     const naturalHeader = screen.getByTestId('rule-matrix-dimension-natural');
@@ -174,13 +167,9 @@ describe('规则总表：按维度列出全部影响机制（v2 双轴口径）'
     expect(screen.getAllByText('气象灾害')).toHaveLength(1);
     expect(within(rulesTable()).getByText('气象灾害')).toHaveAttribute('rowspan', '2');
 
-    // 命中数：来自 impactMechanisms，按机制只出现一次；未命中显示 0
-    const weatherHits = screen.getByTestId('rule-matrix-hit-natural-气象灾害');
-    expect(weatherHits).toHaveTextContent('2');
-    expect(weatherHits).toHaveAttribute('rowspan', '2');
-    expect(screen.getByTestId('rule-matrix-hit-natural-地质灾害')).toHaveTextContent('0');
-    expect(screen.getByTestId('rule-matrix-hit-natural-物流中断')).toHaveTextContent('0');
-    expect(screen.getByTestId('rule-matrix-hit-geopolitical-贸易摩擦')).toHaveTextContent('1');
+    // 不再展示命中数：规则参考与真实提醒解耦
+    expect(screen.queryByRole('columnheader', {name: '命中'})).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^rule-matrix-hit-/)).not.toBeInTheDocument();
 
     // 档位与因子逐条展开
     expect(within(rulesTable()).getAllByText('严重')).toHaveLength(2);
@@ -213,7 +202,6 @@ describe('规则总表：按维度列出全部影响机制（v2 双轴口径）'
     const policyHeader = screen.getByTestId('rule-matrix-dimension-policy');
     expect(policyHeader).toHaveAttribute('rowspan', '2');
     expect(within(policyHeader).getByText('政策法规')).toBeInTheDocument();
-    expect(screen.getByTestId('rule-matrix-hit-policy-监管政策')).toHaveTextContent('0');
 
     // 已停用维度仍列全量规则，但必须带中性灰徽标，不能让读者以为它在生效
     const policyState = screen.getByTestId('rule-matrix-dimension-state-policy');
@@ -301,7 +289,6 @@ describe('事件类型归属小表（主表下方）', () => {
         }),
       ],
     });
-    expect(within(row('weather')).getByText('无已接入信源')).toBeInTheDocument();
     expect(within(row('weather')).getByText('0/1 已接入')).toBeInTheDocument();
   });
 
@@ -309,10 +296,9 @@ describe('事件类型归属小表（主表下方）', () => {
     renderMatrix();
 
     const weatherRow = row('weather');
-    // 信源可用性：主文案 mono「N/M 已接入」+ 状态点
+    // 信源可用性只保留接入比例，不再展示采集状态
     expect(within(weatherRow).getByText('1/2 已接入')).toBeInTheDocument();
-    const weatherSignalState = within(weatherRow).getByText('有信号');
-    expect(weatherSignalState.querySelector('span[aria-hidden="true"]')).toHaveClass('bg-[#007aff]');
+    expect(within(weatherRow).queryByText('有信号')).not.toBeInTheDocument();
 
     // 行内详情默认折叠（hidden）不可见；点击该行「展开」后才可见
     expect(rowDetail('weather')).not.toBeVisible();
@@ -363,114 +349,6 @@ describe('事件类型归属小表（主表下方）', () => {
   });
 });
 
-describe('样例驱动矩阵高亮（选择器 #17 已迁至证据卡，此处按壳组件接法组合验证）', () => {
-  /**
-   * 模拟壳组件：样例选择器与矩阵表并排挂载（真实壳中二者分别位于维度证据卡与全局 Tab），
-   * 选择样例会重新加载轨迹，再把新的事件类型通过 activeEventType 回传给矩阵。
-   */
-  const Harness = ({
-    onSelect,
-    traceBySample,
-  }: {
-    onSelect: (sampleId: number | null) => void;
-    traceBySample: Record<number, string>;
-  }) => {
-    const [selectedSampleId, setSelectedSampleId] = useState<number | null>(null);
-    const activeEventType = selectedSampleId === null ? 'weather' : traceBySample[selectedSampleId] ?? null;
-    return (
-      <>
-        <RuleEngineSampleSelector
-          options={options()}
-          samples={samples}
-          selectedSampleId={selectedSampleId}
-          onSelectSample={(sampleId) => {
-            onSelect(sampleId);
-            setSelectedSampleId(sampleId);
-          }}
-        />
-        <RuleEngineRuleMatrix
-          dimensions={[naturalDimension(), geopoliticalDimension()]}
-          options={options()}
-          optionsError=""
-          samples={samples}
-          activeEventType={activeEventType}
-        />
-      </>
-    );
-  };
-
-  it('切换样例后高亮的事件类型随之变化（行 data-active 与选中态同步）', () => {
-    const onSelect = vi.fn();
-    render(<Harness onSelect={onSelect} traceBySample={{11: 'weather', 12: 'geopolitical'}} />);
-
-    // 真实样例存在时不出现内置样例兜底
-    expect(screen.queryByTestId('rule-matrix-sample-builtin')).not.toBeInTheDocument();
-    // 默认「最近一条」样例：天气行高亮
-    expect(screen.getByTestId('rule-matrix-sample-latest')).toHaveAttribute('aria-pressed', 'true');
-    expect(row('weather')).toHaveAttribute('data-active', 'true');
-    expect(within(row('weather')).getByText('当前样例')).toBeInTheDocument();
-    expect(row('geopolitical')).toHaveAttribute('data-active', 'false');
-
-    // 切换到第二条真实样例：高亮移动到地缘政治行
-    fireEvent.click(screen.getByTestId('rule-matrix-sample-12'));
-    expect(onSelect).toHaveBeenCalledWith(12);
-    expect(screen.getByTestId('rule-matrix-sample-12')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('rule-matrix-sample-latest')).toHaveAttribute('aria-pressed', 'false');
-    expect(row('geopolitical')).toHaveAttribute('data-active', 'true');
-    expect(within(row('geopolitical')).getByText('当前样例')).toBeInTheDocument();
-    expect(row('weather')).toHaveAttribute('data-active', 'false');
-
-    // 切回第一条：高亮回到天气行
-    fireEvent.click(screen.getByTestId('rule-matrix-sample-11'));
-    expect(onSelect).toHaveBeenLastCalledWith(11);
-    expect(row('weather')).toHaveAttribute('data-active', 'true');
-    expect(row('geopolitical')).toHaveAttribute('data-active', 'false');
-
-    // 切回「最近一条」：回传 null
-    fireEvent.click(screen.getByTestId('rule-matrix-sample-latest'));
-    expect(onSelect).toHaveBeenLastCalledWith(null);
-  });
-
-  it('无真实样例时使用内置样例事件（沙箱字段结构）兜底并显式标注非真实数据', () => {
-    const onSelect = vi.fn();
-    render(
-      <>
-        <RuleEngineSampleSelector options={options()} samples={[]} selectedSampleId={null} onSelectSample={onSelect} />
-        <RuleEngineRuleMatrix
-          dimensions={[naturalDimension(), geopoliticalDimension()]}
-          options={options()}
-          optionsError=""
-          samples={[]}
-          activeEventType={null}
-        />
-      </>,
-    );
-
-    const builtinChip = screen.getByTestId('rule-matrix-sample-builtin');
-    expect(builtinChip).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByTestId('rule-matrix-sample-latest')).not.toBeInTheDocument();
-    // 内置样例的默认事件类型是选项中的第一个（天气），并显式说明非真实数据
-    expect(screen.getByText(/非真实数据/)).toBeInTheDocument();
-    expect(screen.getByText(/事件类型「天气」/)).toBeInTheDocument();
-    expect(row('weather')).toHaveAttribute('data-active', 'true');
-    expect(within(row('weather')).getByText('内置样例')).toBeInTheDocument();
-    expect(row('geopolitical')).toHaveAttribute('data-active', 'false');
-
-    fireEvent.click(builtinChip);
-    expect(onSelect).toHaveBeenCalledWith(null);
-  });
-});
-
-describe('样例选择器位置契约（#17）', () => {
-  it('矩阵卡不再内嵌任何样例选择控件（选择器已迁至证据卡）', () => {
-    renderMatrix({samples, activeEventType: 'weather'});
-
-    expect(screen.queryByTestId('rule-matrix-sample-latest')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('rule-matrix-sample-11')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('rule-matrix-sample-builtin')).not.toBeInTheDocument();
-  });
-});
-
 describe('窄屏滚动与失败降级', () => {
   it('表格容器在窄屏可横向滚动且只有一层滚动容器（不嵌套）', () => {
     renderMatrix();
@@ -488,9 +366,8 @@ describe('窄屏滚动与失败降级', () => {
       expect(table.className).not.toContain('min-w-');
     }
     const ruleColumns = Array.from(rulesTable().querySelectorAll('colgroup > col'));
-    expect(ruleColumns).toHaveLength(5);
+    expect(ruleColumns).toHaveLength(4);
     expect((ruleColumns[0] as HTMLElement).style.width).toBe('18%');
-    expect((ruleColumns[4] as HTMLElement).style.width).toBe('9%');
     const eventColumns = Array.from(eventTypeTable().querySelectorAll('colgroup > col'));
     expect(eventColumns).toHaveLength(4);
   });
@@ -499,7 +376,6 @@ describe('窄屏滚动与失败降级', () => {
     renderMatrix({
       options: {match_columns: [], event_types: [], event_subtypes: []},
       optionsError: 'HTTP 503：规则选项服务不可用',
-      samples,
     });
 
     const alert = screen.getByRole('alert');
@@ -507,8 +383,5 @@ describe('窄屏滚动与失败降级', () => {
     expect(alert).toHaveTextContent('HTTP 503');
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     expect(screen.getByTestId('rule-engine-rule-matrix')).toBeInTheDocument();
-    // #17：矩阵降级分支同样不再内嵌样例选择器（选择器已迁至证据卡，矩阵只负责表格本身）
-    expect(screen.queryByTestId('rule-matrix-sample-11')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('rule-matrix-sample-latest')).not.toBeInTheDocument();
   });
 });

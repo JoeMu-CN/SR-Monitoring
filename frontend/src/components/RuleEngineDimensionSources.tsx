@@ -1,56 +1,39 @@
 import React from 'react';
-import {Link} from 'react-router-dom';
-import type {DimensionInputsRead} from '../api';
-import {sourceSignalsPath} from '../routes';
 import type {MonitoringDimension} from '../types';
 import {displaySourceName} from '../sourceDisplay';
 
 interface RuleEngineDimensionSourcesProps {
   dimension: MonitoringDimension;
-  inputs: DimensionInputsRead | null;
-  inputsError: string;
 }
 
-const formatDateTime = (value: string | null): string => {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleString('zh-CN', {month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'});
-};
-
 /**
- * 维度引用信息源（观察态/配置态共用，只读）。
+ * 维度引用的信息源分类（只读）。
  *
- * 信息架构精简（todo 9）：
- * - 只渲染已接入（linked=true）的声明信源，保留原有来源深链与启用状态；
- * - 未接入声明项完全不出现在本卡片（含「另有 N 个声明信源未接入」汇总行与
- *   「去信息源接入」导航链接）：信息源接入由信息源控制台单独承担，本卡片不再承载入口；
- * - 零接入维度（`declared_linked === 0`）显著标注「无已接入信源，当前不会产生提醒」；
- * - 输入健康度区块保留；零接入判定以 `api.dimensionInputs` 的声明计数为权威口径，
- *   `dimension.dataSources` 快照仅在接口未返回（加载中/失败）时兜底，不覆盖接口计数。
+ * 这里只回答「这个维度由哪些信源供数」：信源名 + 启停状态。
+ * 采集量、最近采集时间等属于信息源控制台的职责，不在规则页面展示。
  */
-export const RuleEngineDimensionSources: React.FC<RuleEngineDimensionSourcesProps> = ({dimension, inputs, inputsError}) => {
+export const RuleEngineDimensionSources: React.FC<RuleEngineDimensionSourcesProps> = ({
+  dimension,
+}) => {
   const linkedSources = dimension.dataSources.filter((source) => source.linked);
-  // 零接入判定以接口声明计数（declared_linked）为准：维度快照与接口计数来自相互独立的请求，
-  // 接口可用时它就是唯一权威口径。快照仅在接口未返回（inputs===null，加载中/失败）时兜底，
-  // 绝不覆盖接口值。
-  const noLinkedSources = inputs !== null
-    ? inputs.declared_linked === 0
-    : linkedSources.length === 0;
 
   return (
     <section
       data-testid="rule-engine-dimension-sources"
-      className="rounded-xl bg-[#f8fafc] dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 p-3"
+      className="rounded-xl border border-slate-200 bg-[#f8fafc] p-3 dark:border-slate-800 dark:bg-slate-950/40"
     >
-      <h3 className="text-[12px] font-bold text-[#424751] dark:text-slate-300 mb-2">引用信息源</h3>
+      <h3 className="mb-2 text-[12px] font-bold text-[#424751] dark:text-slate-300">
+        引用信息源
+      </h3>
 
-      {noLinkedSources && (
+      {linkedSources.length === 0 && (
         <p
           data-testid="rule-engine-no-linked-sources"
           className="mb-2 flex items-start gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] font-bold text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
         >
-          <span className="material-symbols-outlined text-[14px] leading-none" aria-hidden="true">warning</span>
+          <span className="material-symbols-outlined text-[14px] leading-none" aria-hidden="true">
+            warning
+          </span>
           <span>无已接入信源，当前不会产生提醒</span>
         </p>
       )}
@@ -59,58 +42,25 @@ export const RuleEngineDimensionSources: React.FC<RuleEngineDimensionSourcesProp
         {linkedSources.map((source) => {
           const enabled = source.enabled === true;
           return (
-            <div key={source.code} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]">
-              <Link
-                to={sourceSignalsPath(source.code, 'valid')}
-                aria-label={`${displaySourceName(source.name)} 有效信号 ${source.validSignalCount ?? 0} 条`}
-                className="rounded-sm text-pretty text-slate-700 underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-300"
-              >
+            <div
+              key={source.code}
+              className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]"
+            >
+              <span className="text-pretty text-slate-700 dark:text-slate-300">
                 {displaySourceName(source.name)}
-              </Link>
-              <span className="flex shrink-0 items-center gap-1.5">
-                <span className={`shrink-0 rounded-full px-2 py-0.5 font-bold ${
-                  enabled ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-200 text-[#424751] dark:bg-slate-800 dark:text-slate-300'
-                }`}>
-                  {enabled ? '已启用' : '已停用'}
-                </span>
-                <span className="shrink-0 font-mono text-slate-500 dark:text-slate-400" title="最近采集时间">
-                  {formatDateTime(source.lastCollectedAt)}
-                </span>
-                <span className="shrink-0 font-mono text-slate-500 dark:text-slate-400" title="有效信号数">
-                  {source.validSignalCount ?? 0} 条
-                </span>
+              </span>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 font-bold ${
+                  enabled
+                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                    : 'bg-slate-200 text-[#424751] dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {enabled ? '已启用' : '已停用'}
               </span>
             </div>
           );
         })}
-      </div>
-
-      {/* 输入健康度摘要 */}
-      <div
-        data-testid="rule-engine-input-health"
-        className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-800"
-      >
-        {inputsError ? (
-          <p role="alert" className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2 py-1 dark:text-red-300 dark:bg-red-950/30 dark:border-red-900">
-            输入健康度加载失败：{inputsError}
-          </p>
-        ) : inputs === null ? (
-          <p className="flex items-center gap-1 text-[11px] text-slate-400 dark:text-slate-500"><span className="sr-only">输入健康度加载中…</span></p>
-        ) : inputs.has_input ? (
-          <div className="space-y-1">
-            <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
-              近 30 天输入：{inputs.observed.length} 个信源有信号
-            </p>
-            {inputs.observed.map((item) => (
-              <div key={item.code} className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                <span>{displaySourceName(item.name)}</span>
-                <span className="font-mono">{item.signal_count} 条 · {formatDateTime(item.latest_at)}</span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">当前无输入</p>
-        )}
       </div>
     </section>
   );

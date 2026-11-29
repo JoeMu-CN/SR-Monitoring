@@ -1,7 +1,6 @@
 import React, {useMemo, useState} from 'react';
-import type {DimensionTraceSampleRead, ForcedRuleRead, RuleEngineOptions} from '../api';
+import type {ForcedRuleRead, RuleEngineOptions} from '../api';
 import type {MonitoringDimension} from '../types';
-import {defaultSampleEvent} from './RuleEngineContext';
 import {impactLabel} from './ImpactCertaintyMatrix';
 import {LEVEL_CAP_NOTE} from './ruleEngineExplainerCopy';
 
@@ -9,9 +8,6 @@ export interface RuleEngineRuleMatrixProps {
   dimensions: MonitoringDimension[];
   options: RuleEngineOptions;
   optionsError: string;
-  /** 轨迹接口的真实样例；仅用于「无真实样例时高亮内置样例行」的兜底判定（选择器已迁至证据卡）。 */
-  samples: DimensionTraceSampleRead[];
-  activeEventType: string | null;
 }
 
 const MATCH_COLUMN_LABELS: Record<string, string> = {
@@ -46,13 +42,11 @@ interface MatrixRow {
 interface SourceSummary {
   declaredTotal: number;
   linkedCount: number;
-  validSignalCount: number;
 }
 
-/** 一个机制下的全部档位行（同一机制的命中数只出现一次）。 */
+/** 一个机制下的全部档位行。 */
 interface MechanismGroup {
   mechanism: string;
-  count: number;
   rows: NonNullable<MonitoringDimension['impactPolicies']>;
 }
 
@@ -70,7 +64,6 @@ function summarizeSources(dimension: MonitoringDimension): SourceSummary {
   return {
     declaredTotal: sources.length,
     linkedCount: linked.length,
-    validSignalCount: linked.reduce((total, source) => total + (source.validSignalCount ?? 0), 0),
   };
 }
 
@@ -81,7 +74,7 @@ function relevantForcedRules(rules: ForcedRuleRead[], eventType: string): Forced
 
 /**
  * 按维度把声明的 `impactPolicies` 折叠成「维度 → 机制 → 档位行」三层结构：
- * 维度列按该维度规则条数合并，机制与命中按机制合并，档位行逐条展开。
+ * 维度列按该维度规则条数合并，机制按机制合并，档位行逐条展开。
  * 没有声明任何影响机制的维度不出现在总表中，绝不用其它维度的机制兜底。
  */
 function buildDimensionGroups(dimensions: MonitoringDimension[]): DimensionGroup[] {
@@ -97,7 +90,6 @@ function buildDimensionGroups(dimensions: MonitoringDimension[]): DimensionGroup
       } else {
         mechanisms.push({
           mechanism: policy.mechanism,
-          count: dimension.impactMechanisms?.[policy.mechanism] ?? 0,
           rows: [policy],
         });
       }
@@ -115,19 +107,8 @@ const SourceCell: React.FC<{dimension: MonitoringDimension | undefined}> = ({dim
     return <span className="text-slate-400 dark:text-slate-500">未声明信源</span>;
   }
   return (
-    <span className="flex flex-col gap-y-0.5">
-      <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-200">
-        {sources.linkedCount}/{sources.declaredTotal} 已接入
-      </span>
-      <span className="inline-flex items-center gap-1.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-        <span
-          aria-hidden="true"
-          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-            sources.validSignalCount > 0 ? 'bg-[#007aff] dark:bg-blue-400' : 'bg-slate-300 dark:bg-slate-600'
-          }`}
-        />
-        {sources.linkedCount === 0 ? '无已接入信源' : sources.validSignalCount > 0 ? '有信号' : '无输入'}
-      </span>
+    <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-200">
+      {sources.linkedCount}/{sources.declaredTotal} 已接入
     </span>
   );
 };
@@ -135,37 +116,19 @@ const SourceCell: React.FC<{dimension: MonitoringDimension | undefined}> = ({dim
 /**
  * 观察态-规则总表（v2 双轴口径，组件归属 todo 6）。
  *
- * 主表按维度列出全部影响机制规则（维度 / 机制 / 档位 / 因子 / 命中），共约 38 条；
- * 维度列按该维度规则条数 rowspan，机制与命中按机制只出现一次，命中数来自
- * `impactMechanisms`（当前有效提醒按机制聚合），无命中显示 0。
+ * 主表按维度列出全部影响机制规则（维度 / 机制 / 档位 / 因子），共约 35 条；
+ * 维度列按该维度规则条数 rowspan，机制按机制只出现一次；
+ * 不展示命中数，规则参考与真实提醒完全解耦。
  * 主表下方保留紧凑的「事件类型归属」小表（事件类型 / 接管维度 / 信源可用性 / 展开），
  * 一个事件类型只由「一个启用维度」接管；无接管事件类型折叠为一行汇总，行详情按需展开。
  *
- * 样例驱动：真实样例（samples）选择器已按 #17 迁回维度级『证据』卡，本组件只接收壳组件
- * 回传的 `samples`（用于「无真实样例时高亮内置样例行」的兜底判定）与 `activeEventType`
- * （按当前轨迹高亮对应事件类型行）；本组件不取数、不持有独立状态。
+ * 本组件不取数、不持有独立状态，也不读取任何真实样例。
  */
 export const RuleEngineRuleMatrix: React.FC<RuleEngineRuleMatrixProps> = ({
   dimensions,
   options,
   optionsError,
-  samples,
-  activeEventType,
 }) => {
-  const builtinSample = useMemo(
-    () => defaultSampleEvent(options.event_types[0]?.value),
-    [options.event_types],
-  );
-
-  // 无真实样例时才启用内置样例兜底；有真实轨迹时以壳组件回传的 activeEventType 为准。
-  const usesBuiltinSample = samples.length === 0 && !optionsError;
-  const highlightSource: 'trace' | 'builtin' | null = activeEventType
-    ? 'trace'
-    : usesBuiltinSample
-      ? 'builtin'
-      : null;
-  const highlightedEventType =
-    highlightSource === 'trace' ? activeEventType : highlightSource === 'builtin' ? builtinSample.eventType : null;
 
   const dimensionGroups = useMemo(() => buildDimensionGroups(dimensions), [dimensions]);
   const totalRules = dimensionGroups.reduce((total, group) => total + group.ruleCount, 0);
@@ -239,7 +202,7 @@ export const RuleEngineRuleMatrix: React.FC<RuleEngineRuleMatrixProps> = ({
             </span>
           </div>
           <p className="mt-1 text-[11.5px] text-slate-500 dark:text-slate-400">
-            按维度列出全部影响机制：维度 → 机制 → 档位 → 因子，命中为当前有效提醒数。
+            按维度列出全部影响机制：维度 → 机制 → 档位 → 因子。
           </p>
         </div>
       </header>
@@ -254,14 +217,13 @@ export const RuleEngineRuleMatrix: React.FC<RuleEngineRuleMatrixProps> = ({
       >
         <table className="w-full table-fixed border-collapse text-left text-[12px]">
           <caption className="sr-only">
-            规则总表：按维度列出全部影响机制规则，列为维度、机制、档位、因子与命中数
+            规则总表：按维度列出全部影响机制规则，列为维度、机制、档位与因子
           </caption>
           <colgroup>
             <col style={{width: '18%'}} />
             <col style={{width: '16%'}} />
             <col style={{width: '11%'}} />
             <col />
-            <col style={{width: '9%'}} />
           </colgroup>
           <thead>
             <tr className="border-b border-slate-200 bg-[#f8fafc] text-[11px] text-slate-500 dark:border-slate-700 dark:bg-slate-950/40 dark:text-slate-400">
@@ -269,13 +231,12 @@ export const RuleEngineRuleMatrix: React.FC<RuleEngineRuleMatrixProps> = ({
               <th scope="col" className="px-3 py-2 font-bold">机制</th>
               <th scope="col" className="px-3 py-2 font-bold">档位</th>
               <th scope="col" className="px-3 py-2 font-bold">因子</th>
-              <th scope="col" className="px-3 py-2 text-right font-bold">命中</th>
             </tr>
           </thead>
           <tbody>
             {dimensionGroups.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-3 py-3 text-[12px] text-slate-500 dark:text-slate-400">
+                <td colSpan={4} className="px-3 py-3 text-[12px] text-slate-500 dark:text-slate-400">
                   当前没有维度声明影响机制规则。
                 </td>
               </tr>
@@ -342,16 +303,6 @@ export const RuleEngineRuleMatrix: React.FC<RuleEngineRuleMatrixProps> = ({
                       <td className="border-b border-slate-100 px-3 py-2 text-slate-600 dark:border-slate-800 dark:text-slate-300">
                         {policy.factor}
                       </td>
-
-                      {rowIndex === 0 ? (
-                        <td
-                          rowSpan={mechanism.rows.length}
-                          data-testid={`rule-matrix-hit-${group.dimension.id}-${mechanism.mechanism}`}
-                          className="border-b border-slate-100 px-3 py-2 text-right align-middle font-mono text-[12px] font-bold text-slate-700 dark:border-slate-800 dark:text-slate-200"
-                        >
-                          {mechanism.count}
-                        </td>
-                      ) : null}
                     </tr>
                   )),
                 ),
@@ -429,7 +380,6 @@ export const RuleEngineRuleMatrix: React.FC<RuleEngineRuleMatrixProps> = ({
                   }
 
                   const {option, owner} = item.row;
-                  const isHighlighted = highlightSource !== null && highlightedEventType === option.value;
                   const forcedRules = owner ? relevantForcedRules(owner.forcedRules, option.value) : [];
                   const detailId = `rule-matrix-row-detail-${option.value}`;
                   const detailExpanded = expandedRowDetails.has(option.value);
@@ -440,32 +390,13 @@ export const RuleEngineRuleMatrix: React.FC<RuleEngineRuleMatrixProps> = ({
                         id={owner === undefined ? `rule-matrix-unowned-detail-${option.value}` : undefined}
                         data-testid={`rule-matrix-row-${option.value}`}
                         data-event-type={option.value}
-                        data-active={isHighlighted ? 'true' : 'false'}
-                        className={`border-b border-slate-100 align-top last:border-0 dark:border-slate-800 ${
-                          isHighlighted
-                            ? highlightSource === 'builtin'
-                              ? 'bg-amber-50 dark:bg-amber-950/20'
-                              : 'bg-[#eef6ff] dark:bg-slate-800/80'
-                            : ''
-                        }`}
+                        className="border-b border-slate-100 align-top last:border-0 dark:border-slate-800"
                       >
                         <td className="px-3 py-2">
                           <span className="font-bold text-slate-800 dark:text-slate-100">{option.label}</span>
                           <span className="ml-1 font-mono text-[10.5px] font-medium text-slate-400 dark:text-slate-500">
                             {option.value}
                           </span>
-                          {isHighlighted ? (
-                            <span
-                              data-testid="rule-matrix-active-marker"
-                              className={`ml-1.5 inline-block rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                                highlightSource === 'builtin'
-                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
-                                  : 'bg-[#004782] text-white dark:bg-blue-300 dark:text-slate-900'
-                              }`}
-                            >
-                              {highlightSource === 'builtin' ? '内置样例' : '当前样例'}
-                            </span>
-                          ) : null}
                         </td>
 
                         <td className="px-3 py-2">

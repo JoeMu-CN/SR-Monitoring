@@ -2,7 +2,7 @@ import {cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {api, type CollectionRunRead, type DataSourceWritePayload, type MonitoringHealthRead} from '../api';
+import {api, type CollectionJobAccepted, type CollectionJobRead, type DataSourceWritePayload, type MonitoringHealthRead} from '../api';
 import type {DataSource} from '../types';
 import type {MonitoringHealthSnapshot} from '../useMonitoringHealth';
 import {DataSourcesView} from './DataSourcesView';
@@ -96,9 +96,48 @@ const expectedTime = (value: string) => new Date(value).toLocaleString('zh-CN', 
 
 afterEach(() => {
   cleanup();
+  window.sessionStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+const acceptedJob = (
+  jobId: number,
+  kind: 'single' | 'all',
+  sourceId: number | null,
+): CollectionJobAccepted => ({job_id: jobId, kind, status: 'queued', source_id: sourceId});
+
+const singleJob = (
+  jobId: number,
+  sourceId: number,
+  overrides: Partial<CollectionJobRead> & {createdCount?: number} = {},
+): CollectionJobRead => {
+  const {createdCount = 0, ...rest} = overrides;
+  return {
+    id: jobId,
+    kind: 'single',
+    status: 'succeeded',
+    source_id: sourceId,
+    source_ids: [sourceId],
+    total: 1,
+    completed: 1,
+    succeeded: 1,
+    failed: 0,
+    skipped: 0,
+    deferred: 0,
+    result: {
+      run_id: jobId,
+      fetched_count: createdCount,
+      created_count: createdCount,
+      duplicate_count: 0,
+    },
+    error: null,
+    created_at: '2026-09-11T06:00:00Z',
+    started_at: '2026-09-11T06:00:00Z',
+    finished_at: '2026-09-11T06:00:05Z',
+    ...rest,
+  };
+};
 
 describe('信息源采集记录入口', () => {
   it('将有效数和累计数分别链接到对应范围的第一页', () => {
@@ -1216,18 +1255,9 @@ describe('信息源列表信息架构与操作区', () => {
     expect(within(actions).getByRole('button', {name: '停用官方风险源'})).toHaveAttribute('title', '停用该信息源，停止自动采集');
   });
 
-  it('已启用且可拉取的来源点击刷新调用 api.runSource 并反馈结果', async () => {
-    const runSource = vi.spyOn(api, 'runSource').mockResolvedValue({
-      id: 1,
-      source_id: 17,
-      started_at: '2026-09-11T06:00:00Z',
-      finished_at: '2026-09-11T06:00:05Z',
-      status: 'succeeded',
-      fetched_count: 5,
-      created_count: 3,
-      duplicate_count: 2,
-      error: null,
-    });
+  it('已启用且可拉取的来源点击刷新后轮询任务并反馈结果', async () => {
+    const runSource = vi.spyOn(api, 'runSource').mockResolvedValue(acceptedJob(31, 'single', 17));
+    const collectionJob = vi.spyOn(api, 'collectionJob').mockResolvedValue(singleJob(31, 17, {createdCount: 3}));
     const onRefreshSources = vi.fn().mockResolvedValue(undefined);
     render(
       <MemoryRouter>
@@ -1247,12 +1277,14 @@ describe('信息源列表信息架构与操作区', () => {
 
     expect(runSource).toHaveBeenCalledWith(17);
     expect(await screen.findByTestId('source-run-msg-17')).toHaveTextContent('刷新完成，新增 3 条记录');
-    // 单源刷新 2xx 后必须以监控健康刷新意图重载：列表重载与 monitoring-health 再请求联动，失败路径不得携带。
+    expect(collectionJob).toHaveBeenCalledWith(31);
+    // 单源刷新成功后必须以监控健康刷新意图重载：列表重载与 monitoring-health 再请求联动，失败路径不得携带。
     expect(onRefreshSources).toHaveBeenCalledWith({refreshMonitoringHealth: true});
   });
 
   it('刷新失败时按行反馈业务化错误，不触发列表刷新', async () => {
     vi.spyOn(api, 'runSource').mockRejectedValue(new Error('信息源已停用'));
+    const collectionJob = vi.spyOn(api, 'collectionJob');
     const onRefreshSources = vi.fn().mockResolvedValue(undefined);
     render(
       <MemoryRouter>
@@ -1271,23 +1303,43 @@ describe('信息源列表信息架构与操作区', () => {
     await user.click(screen.getByRole('button', {name: '刷新官方风险源'}));
 
     expect(await screen.findByTestId('source-run-msg-17')).toHaveTextContent('信息源已停用');
+    expect(collectionJob).not.toHaveBeenCalled();
+    expect(onRefreshSources).not.toHaveBeenCalled();
+  });
+
+  it('任务终态为失败时按行反馈后端错误，不触发列表刷新', async () => {
+    vi.spyOn(api, 'runSource').mockResolvedValue(acceptedJob(33, 'single', 17));
+    vi.spyOn(api, 'collectionJob').mockResolvedValue(singleJob(33, 17, {
+      status: 'failed',
+      result: null,
+      error: '采集失败: 源站拒绝访问',
+    }));
+    const onRefreshSources = vi.fn().mockResolvedValue(undefined);
+    render(
+      <MemoryRouter>
+        <DataSourcesView
+          dataSources={[source]}
+          role="admin"
+          onUpdateSource={vi.fn()}
+          onRefreshSources={onRefreshSources}
+
+          monitoringHealth={{status: 'hidden'}}
+        />
+      </MemoryRouter>,
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', {name: '刷新官方风险源'}));
+
+    expect(await screen.findByTestId('source-run-msg-17')).toHaveTextContent('采集失败: 源站拒绝访问');
     expect(onRefreshSources).not.toHaveBeenCalled();
   });
 
   // 次级语义回归：重载列表只是采集成功后的附加动作，其失败只能追加提示，不得把已成功的结果改写为失败，
   // 也不得吞掉健康刷新意图（监控健康再请求应由采集成功触发，与列表重载是否成功无关）。
   it('单源刷新成功后列表重载失败只追加次级提示，不改变成功语义并仍携带健康刷新意图', async () => {
-    vi.spyOn(api, 'runSource').mockResolvedValue({
-      id: 2,
-      source_id: 17,
-      started_at: '2026-09-11T06:05:00Z',
-      finished_at: '2026-09-11T06:05:05Z',
-      status: 'succeeded',
-      fetched_count: 3,
-      created_count: 3,
-      duplicate_count: 0,
-      error: null,
-    });
+    vi.spyOn(api, 'runSource').mockResolvedValue(acceptedJob(32, 'single', 17));
+    vi.spyOn(api, 'collectionJob').mockResolvedValue(singleJob(32, 17, {createdCount: 3}));
     const onRefreshSources = vi.fn().mockRejectedValue(new Error('网络中断'));
     render(
       <MemoryRouter>
@@ -1380,10 +1432,11 @@ describe('信息源列表信息架构与操作区', () => {
     expect(apiButton).toHaveAttribute('title', '该来源尚未完成适配器配置，暂不可刷新');
   });
 
-  it('单来源刷新期间锁定其他来源的刷新按钮，完成后恢复可用', async () => {
-    let resolveRun: (value: CollectionRunRead) => void = () => undefined;
-    vi.spyOn(api, 'runSource').mockImplementation(() => new Promise((resolve) => {
-      resolveRun = resolve;
+  it('单来源刷新期间锁定其他来源的刷新按钮，任务终态后恢复可用', async () => {
+    let resolveJob: (value: CollectionJobRead) => void = () => undefined;
+    vi.spyOn(api, 'runSource').mockResolvedValue(acceptedJob(35, 'single', 17));
+    vi.spyOn(api, 'collectionJob').mockImplementation(() => new Promise((resolve) => {
+      resolveJob = resolve;
     }));
     renderView([
       {...source, enabled: true},
@@ -1393,22 +1446,89 @@ describe('信息源列表信息架构与操作区', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', {name: '刷新官方风险源'}));
 
+    await waitFor(() => expect(api.collectionJob).toHaveBeenCalledWith(35));
     const otherButton = screen.getByRole('button', {name: '刷新第二官方源'});
     expect(otherButton).toBeDisabled();
     expect(otherButton).toHaveAttribute('title', '正在刷新其他信息源，请稍候');
 
-    resolveRun({
-      id: 8,
-      source_id: 17,
-      started_at: '2026-09-11T06:10:00Z',
-      finished_at: '2026-09-11T06:10:05Z',
-      status: 'succeeded',
-      fetched_count: 4,
-      created_count: 2,
-      duplicate_count: 2,
-      error: null,
-    });
+    resolveJob(singleJob(35, 17, {createdCount: 2}));
     await waitFor(() => expect(otherButton).toBeEnabled());
+  });
+
+  it('离开页面后重新进入会从 sessionStorage 恢复轮询并展示终态结果', async () => {
+    window.sessionStorage.setItem(
+      'sr-source-run-job',
+      JSON.stringify({id: 41, kind: 'single', sourceId: '17'}),
+    );
+    vi.spyOn(api, 'collectionJob').mockResolvedValue(singleJob(41, 17, {createdCount: 5}));
+    const onRefreshSources = vi.fn().mockResolvedValue(undefined);
+    render(
+      <MemoryRouter>
+        <DataSourcesView
+          dataSources={[source]}
+          role="admin"
+          onUpdateSource={vi.fn()}
+          onRefreshSources={onRefreshSources}
+
+          monitoringHealth={{status: 'hidden'}}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(api.collectionJob).toHaveBeenCalledWith(41);
+    expect(await screen.findByTestId('source-run-msg-17')).toHaveTextContent('刷新完成，新增 5 条记录');
+    expect(onRefreshSources).toHaveBeenCalledWith({refreshMonitoringHealth: true});
+    expect(window.sessionStorage.getItem('sr-source-run-job')).toBeNull();
+  });
+
+  it('全量刷新提交后轮询批量任务并按汇总反馈', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(api, 'runAllSources').mockResolvedValue(acceptedJob(51, 'all', null));
+    vi.spyOn(api, 'collectionJob').mockResolvedValue({
+      id: 51,
+      kind: 'all',
+      status: 'succeeded',
+      source_id: null,
+      source_ids: [17],
+      total: 1,
+      completed: 1,
+      succeeded: 1,
+      failed: 0,
+      skipped: 0,
+      deferred: 0,
+      result: {
+        total: 1,
+        succeeded: 1,
+        failed: 0,
+        deferred: 0,
+        skipped: 0,
+        items: [{source_id: 17, code: 'OFFICIAL-17', status: 'succeeded', created_count: 2}],
+      },
+      error: null,
+      created_at: '2026-09-11T06:00:00Z',
+      started_at: '2026-09-11T06:00:00Z',
+      finished_at: '2026-09-11T06:00:05Z',
+    });
+    const onRefreshSources = vi.fn().mockResolvedValue(undefined);
+    render(
+      <MemoryRouter>
+        <DataSourcesView
+          dataSources={[source]}
+          role="admin"
+          onUpdateSource={vi.fn()}
+          onRefreshSources={onRefreshSources}
+
+          monitoringHealth={{status: 'hidden'}}
+        />
+      </MemoryRouter>,
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', {name: /全量刷新所有信息源/}));
+
+    expect(api.runAllSources).toHaveBeenCalled();
+    expect(await screen.findByText('刷新完成：成功 1，失败 0，跳过 0')).toBeInTheDocument();
+    expect(onRefreshSources).toHaveBeenCalledWith();
   });
 
   it('未启用来源的刷新按钮为禁用态并说明启用后可用', () => {
@@ -1701,17 +1821,8 @@ describe('信息源列表退役来源可见性（迁移0050）', () => {
   });
 
   it('可见行操作仍使用原始来源对象：mofcom-entity-detail 刷新提交业务库 ID 361', async () => {
-    const runSource = vi.spyOn(api, 'runSource').mockResolvedValue({
-      id: 9,
-      source_id: 361,
-      started_at: '2026-09-29T06:00:00Z',
-      finished_at: '2026-09-29T06:00:05Z',
-      status: 'succeeded',
-      fetched_count: 1,
-      created_count: 1,
-      duplicate_count: 0,
-      error: null,
-    });
+    const runSource = vi.spyOn(api, 'runSource').mockResolvedValue(acceptedJob(36, 'single', 361));
+    vi.spyOn(api, 'collectionJob').mockResolvedValue(singleJob(36, 361, {createdCount: 1}));
     renderList([retiredControl, entityDetail], 'admin');
 
     const user = userEvent.setup();

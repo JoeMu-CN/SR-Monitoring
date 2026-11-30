@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import ValidationError
 from sqlalchemy import func, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -46,7 +46,9 @@ from app.signals.ingestion import (
     SignalIngestionError,
     persist_signal_ingestions,
 )
+from app.signals.jobs import ACTIVE_STATUSES, enqueue_collection_job
 from app.signals.models import (
+    CollectionJob,
     CollectionRun,
     DataSource,
     DataSourceAuditLog,
@@ -61,6 +63,8 @@ from app.signals.relevance import (
 from app.signals.schemas import (
     AdapterPreviewRequest,
     AdapterPreviewResponse,
+    CollectionJobAccepted,
+    CollectionJobRead,
     CollectionRunListResponse,
     CollectionRunRead,
     DataSourceAuditLogListResponse,
@@ -69,8 +73,6 @@ from app.signals.schemas import (
     DataSourceSummaryRead,
     DataSourceUpdate,
     DataSourceWrite,
-    RunAllSourcesItem,
-    RunAllSourcesResult,
     SignalFilterConfigRead,
     SignalFilterConfigUpdate,
     SignalImportSummary,
@@ -83,12 +85,7 @@ from app.signals.schemas import (
     TycBatchRunRead,
 )
 from app.signals.secret_store import decrypt_secret, encrypt_secret
-from app.signals.service import (
-    CollectionDeferred,
-    CollectionFailed,
-    SourceNotCollectable,
-    collect_source,
-)
+from app.signals.service import SourceNotCollectable
 from app.signals.sources import (
     BisEntityListAdapter,
     CommodityFuturesAdapter,
@@ -944,14 +941,89 @@ async def import_signals(
     )
 
 
-@router.post("/sources/{source_id}/run", response_model=CollectionRunRead)
+@router.get("/sources/collection-jobs/{job_id}", response_model=CollectionJobRead)
+def get_collection_job(
+    job_id: int,
+    session: SessionDependency,
+    _user: SourceStatusView,
+) -> CollectionJob:
+    """轮询手动采集任务状态；终态返回 result/error。"""
+    job = session.get(CollectionJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="采集任务不存在")
+    return job
+
+
+def _ensure_no_active_collection_job(session: Session, *, source_id: int | None) -> None:
+    """活动任务互斥：全量任务全局唯一，单源任务按来源唯一。"""
+    active_all = session.scalar(
+        select(CollectionJob.id)
+        .where(
+            CollectionJob.kind == "all",
+            CollectionJob.status.in_(ACTIVE_STATUSES),
+        )
+        .limit(1)
+    )
+    if active_all is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "collection_running",
+                "message": "已有全量刷新任务正在执行，请稍候再试",
+            },
+        )
+    if source_id is None:
+        return
+    active_single = session.scalar(
+        select(CollectionJob.id)
+        .where(
+            CollectionJob.kind == "single",
+            CollectionJob.status.in_(ACTIVE_STATUSES),
+            CollectionJob.source_id == source_id,
+        )
+        .limit(1)
+    )
+    if active_single is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "collection_running",
+                "message": "该信息源正在刷新，请稍候",
+            },
+        )
+
+
+def _enqueue_collection_job(session: Session, job: CollectionJob) -> None:
+    """提交后台执行；提交失败时把任务收敛为失败，不留下永久 queued。"""
+    try:
+        enqueue_collection_job(job.id)
+    except Exception as exc:  # noqa: BLE001 —— 线程池不可用时明确失败
+        job.status = "failed"
+        job.error = "采集任务排队失败"
+        job.finished_at = datetime.now(UTC)
+        session.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="采集任务排队失败，请稍后重试",
+        ) from exc
+
+
+@router.post(
+    "/sources/{source_id}/run",
+    response_model=CollectionJobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+)
 def run_source_collection(
     source_id: int,
     session: SessionDependency,
     _user: CollectionTrigger,
     _csrf: CsrfGuard,
-) -> CollectionRun:
-    """手动触发一次信息源采集（仅支持 HTTP 拉取式信息源）。"""
+) -> CollectionJobAccepted:
+    """入队一次单源采集并立即返回 job id（仅支持 HTTP 拉取式信息源）。
+
+    采集在后台线程执行：客户端断开或切换页面不会中断；进度/结果通过
+    ``GET /sources/collection-jobs/{job_id}`` 轮询。
+    """
     source = session.get(DataSource, source_id)
     if source is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="信息源不存在")
@@ -960,115 +1032,83 @@ def run_source_collection(
             status_code=status.HTTP_409_CONFLICT, detail="信息源已停用"
         )
     try:
-        pull_adapter = build_pull_adapter(source)
+        build_pull_adapter(source)
     except SourceNotCollectable as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
+    _ensure_no_active_collection_job(session, source_id=source.id)
+    job = CollectionJob(
+        kind="single",
+        status="queued",
+        source_id=source.id,
+        source_ids=[source.id],
+        total=1,
+    )
+    session.add(job)
     try:
-        run = collect_source(session, source, pull_adapter)
-    except CollectionDeferred as exc:
-        # 受控延后（域名冷却/租约/节流）可重试：稳定 409，不伪装成采集失败。
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "collection_deferred", "message": str(exc)},
+            detail={"code": "collection_running", "message": "该信息源正在刷新，请稍候"},
         ) from exc
-    except CollectionFailed as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"采集失败: {exc}",
-        ) from exc
-    return run
+    session.refresh(job)
+    _enqueue_collection_job(session, job)
+    return CollectionJobAccepted(
+        job_id=job.id, kind="single", status=job.status, source_id=job.source_id
+    )
 
 
-@router.post("/sources/run-all", response_model=RunAllSourcesResult)
+@router.post(
+    "/sources/run-all",
+    response_model=CollectionJobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+)
 def run_all_sources_collection(
     session: SessionDependency,
     _user: CollectionTrigger,
     _csrf: CsrfGuard,
-) -> RunAllSourcesResult:
-    """全量刷新所有可采集信息源（启用的 HTTP 拉取式）。
+) -> CollectionJobAccepted:
+    """入队一次全量采集并立即返回 job id（串行执行，单源失败不阻塞其余）。
 
-    串行触发；跳过外部工具（按需核查）与 manual-json（非联网），
-    以及 5 分钟内已成功采集的信源（避免重复）；每源独立容错，
-    单个失败不影响其余。返回每源结果与汇总。
+    覆盖范围为启用中的 HTTP 拉取式信息源；外部工具与 manual-json 不参与。
     """
-    from datetime import UTC, datetime, timedelta
-
-    import app.signals.router as _router
-    del _router  # 保持模块内函数引用清晰
-
-    now = datetime.now(UTC)
-    recent_window = now - timedelta(minutes=5)
-    items: list[RunAllSourcesItem] = []
+    _ensure_no_active_collection_job(session, source_id=None)
     sources = session.scalars(
         select(DataSource)
         .where(DataSource.enabled.is_(True))
         .order_by(DataSource.id)
     )
-    for source in sources:
-        if source.source_type == "external_tool" or source.code == "manual-json":
-            continue
-        recent_success = session.scalar(
-            select(CollectionRun).where(
-                CollectionRun.source_id == source.id,
-                CollectionRun.status == "succeeded",
-                CollectionRun.started_at >= recent_window,
-            )
-        )
-        if recent_success is not None:
-            items.append(
-                RunAllSourcesItem(
-                    source_id=source.id,
-                    code=source.code,
-                    status="skipped",
-                    reason="5 分钟内已成功采集",
-                )
-            )
-            continue
-        try:
-            adapter = build_pull_adapter(source)
-            run = collect_source(session, source, adapter)
-            run_status: Literal["succeeded", "failed"] = (
-                "succeeded" if run.status == "succeeded" else "failed"
-            )
-            items.append(
-                RunAllSourcesItem(
-                    source_id=source.id,
-                    code=source.code,
-                    status=run_status,
-                    created_count=run.created_count,
-                    reason=run.error if run.error else None,
-                )
-            )
-        except CollectionDeferred as exc:
-            # 受控延后：既非成功也非失败，单列 deferred，不计入 failed。
-            session.rollback()
-            items.append(
-                RunAllSourcesItem(
-                    source_id=source.id,
-                    code=source.code,
-                    status="deferred",
-                    reason=str(exc)[:200],
-                )
-            )
-        except Exception as exc:  # noqa: BLE001 —— 单源失败不阻塞全量
-            session.rollback()
-            items.append(
-                RunAllSourcesItem(
-                    source_id=source.id,
-                    code=source.code,
-                    status="error",
-                    reason=str(exc)[:200],
-                )
-            )
-    return RunAllSourcesResult(
-        total=len(items),
-        succeeded=sum(1 for it in items if it.status == "succeeded"),
-        failed=sum(1 for it in items if it.status in {"failed", "error"}),
-        deferred=sum(1 for it in items if it.status == "deferred"),
-        skipped=sum(1 for it in items if it.status == "skipped"),
-        items=items,
+    source_ids = [
+        source.id
+        for source in sources
+        if source.source_type != "external_tool" and source.code != "manual-json"
+    ]
+    job = CollectionJob(
+        kind="all",
+        status="queued",
+        source_id=None,
+        source_ids=source_ids,
+        total=len(source_ids),
+    )
+    session.add(job)
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "collection_running",
+                "message": "已有全量刷新任务正在执行，请稍候再试",
+            },
+        ) from exc
+    session.refresh(job)
+    _enqueue_collection_job(session, job)
+    return CollectionJobAccepted(
+        job_id=job.id, kind="all", status=job.status, source_id=None
     )
 
 

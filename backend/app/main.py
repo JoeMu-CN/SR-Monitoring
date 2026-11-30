@@ -21,6 +21,7 @@ from app.risks.intelligence_router import router as intelligence_router
 from app.risks.router import router as risks_router
 from app.risks.workbench_router import router as workbench_router
 from app.scheduler.health_router import router as monitoring_health_router
+from app.signals.jobs import reconcile_interrupted_collection_jobs
 from app.signals.router import router as signals_router
 from app.suppliers.router import router as suppliers_router
 
@@ -54,6 +55,9 @@ def _bootstrap_admin_on_startup() -> None:
     validate_auth_config()
     with SessionLocal() as session:
         ensure_bootstrap_admin(session)
+    # 后台采集任务只存在于本进程线程池：重启后遗留的 queued/running 统一收尾，
+    # 避免页面轮询永久停在“运行中”。
+    reconcile_interrupted_collection_jobs()
 
 
 def check_database() -> None:

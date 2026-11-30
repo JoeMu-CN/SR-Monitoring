@@ -75,6 +75,8 @@ vi.mock('./api', async (importOriginal) => {
       health: vi.fn(),
       monitoringHealth: vi.fn(),
       runSource: vi.fn(),
+      collectionJob: vi.fn(),
+      runAllSources: vi.fn(),
       runTycBatch: vi.fn(),
       agentStatus: vi.fn(),
       dimensionInputs: vi.fn(),
@@ -532,6 +534,7 @@ const renderApp = (path: string) => render(
 
 afterEach(() => {
   cleanup();
+  window.sessionStorage.clear();
   // reset 而非 clear：mockResolvedValueOnce 等一次性实现若跨测试残留，
   // 会把上一个用例的队列错配到下一个用例（表现为偶发超时/错值）。
   vi.resetAllMocks();
@@ -1041,18 +1044,6 @@ describe('App 监控健康只读诊断', () => {
 // ---- 单源刷新联动监控健康：成功采集后立即重取诊断，失败不触发 ----
 
 describe('App 单源刷新联动监控健康', () => {
-  const successfulRun: CollectionRunRead = {
-    id: 7,
-    source_id: 1,
-    started_at: '2026-09-11T06:10:00Z',
-    finished_at: '2026-09-11T06:10:05Z',
-    status: 'succeeded',
-    fetched_count: 4,
-    created_count: 2,
-    duplicate_count: 2,
-    error: null,
-  };
-
   // 初始诊断：来源超期（overdue）；刷新成功后聚合回到 ok。
   const overdueHealth: MonitoringHealthRead = {
     ...monitoringHealthOk,
@@ -1078,7 +1069,27 @@ describe('App 单源刷新联动监控健康', () => {
   it('普通来源单源刷新 2xx 后立即重取 monitoring-health：超期行即刻转为采集正常，无需推进 60 秒周期', async () => {
     defaultMocks({user: platformAdminUser, permissions: ADMIN_PERMISSIONS});
     vi.mocked(api.monitoringHealth).mockResolvedValueOnce(overdueHealth).mockResolvedValue(monitoringHealthOk);
-    vi.mocked(api.runSource).mockResolvedValue(successfulRun);
+    vi.mocked(api.runSource).mockResolvedValue({
+      job_id: 61, kind: 'single', status: 'queued', source_id: 1,
+    });
+    vi.mocked(api.collectionJob).mockResolvedValue({
+      id: 61,
+      kind: 'single',
+      status: 'succeeded',
+      source_id: 1,
+      source_ids: [1],
+      total: 1,
+      completed: 1,
+      succeeded: 1,
+      failed: 0,
+      skipped: 0,
+      deferred: 0,
+      result: {run_id: 61, fetched_count: 2, created_count: 2, duplicate_count: 0},
+      error: null,
+      created_at: '2026-01-01T00:00:00Z',
+      started_at: '2026-01-01T00:00:00Z',
+      finished_at: '2026-01-01T00:00:05Z',
+    });
     // 初始列表加载成功；点击刷新后的列表重载永不返回——证明健康重取不等待列表请求完成。
     vi.mocked(api.sourcesAdmin).mockResolvedValueOnce([sourceBackend]).mockImplementation(() => new Promise<never>(() => {}));
 
@@ -1090,7 +1101,8 @@ describe('App 单源刷新联动监控健康', () => {
     await user.click(screen.getByRole('button', {name: '刷新中央气象台预警'}));
 
     expect(api.runSource).toHaveBeenCalledWith(1);
-    // 不推进任何计时器（60 秒周期未到）：诊断立即发起第二次请求。
+    expect(api.collectionJob).toHaveBeenCalledWith(61);
+    // 不推进任何计时器（60 秒周期未到）：任务终态后诊断立即发起第二次请求。
     await waitFor(() => expect(api.monitoringHealth).toHaveBeenCalledTimes(2));
     // 列表重载第 2 次调用仍未完成，健康请求并未等待 sources/collection-runs。
     expect(api.sourcesAdmin).toHaveBeenCalledTimes(2);

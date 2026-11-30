@@ -28,7 +28,8 @@ from app.risks.models import (
 )
 from app.scheduler.retention import cleanup_retention
 from app.signals.declarative import AdapterSpec, DeclarativeSourceAdapter
-from app.signals.models import CollectionRun, DataSource, RawSignal
+from app.signals.jobs import run_collection_job
+from app.signals.models import CollectionJob, CollectionRun, DataSource, RawSignal
 from app.signals.schemas import ManualSignalInput
 from app.signals.service import (
     COLLECTION_RUN_STALE_SECONDS,
@@ -78,6 +79,14 @@ def _get_nmc_source(session: Session) -> DataSource:
     source = session.scalar(select(DataSource).where(DataSource.code == "nmc-weather"))
     assert source is not None, "迁移 0009 应已注册 nmc-weather 信息源"
     return source
+
+
+@pytest.fixture(autouse=True)
+def _disable_collection_executor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """测试不启动后台线程：入队后由用例显式调用 run_collection_job 同步执行。"""
+    import app.signals.router as source_router
+
+    monkeypatch.setattr(source_router, "enqueue_collection_job", lambda job_id: None)
 
 
 def test_nmc_bulletin_source_seeded(db_session: Session) -> None:
@@ -610,19 +619,92 @@ def test_manual_trigger_endpoint(client: TestClient, db_session: Session) -> Non
     source.enabled = True
     db_session.flush()
 
-    # 用依赖注入的 adapter 不可行（router 构建真实适配器），改为检查失败路径
+    # 采集改为后台任务：POST 只入队返回 job id，再由用例同步执行任务体。
     response = client.post(
         f"/api/v1/sources/{source.id}/run",
         headers={"X-User-Role": "admin"},
     )
-    # 真实网络不可用时返回 502；若网络可用则成功。两种都可接受，但必须有运行记录
-    assert response.status_code in {200, 502}
+    assert response.status_code == 202
+    body = response.json()
+    assert body["kind"] == "single"
+    assert body["status"] == "queued"
+    job_id = body["job_id"]
+
+    run_collection_job(db_session, job_id)
+    job = db_session.get(CollectionJob, job_id)
+    assert job is not None
+    # 真实网络不可用时任务失败；若网络可用则成功。两种都可接受，但必须有运行记录。
+    assert job.status in {"succeeded", "failed"}
     run = db_session.scalar(
         select(CollectionRun)
         .where(CollectionRun.source_id == source.id)
         .order_by(CollectionRun.id.desc())
     )
     assert run is not None
+
+
+def test_collection_job_polling_returns_terminal_status(
+    client: TestClient, db_session: Session
+) -> None:
+    """轮询接口返回任务状态与结果；未知 id 返回 404。"""
+    source = _get_nmc_source(db_session)
+    job = CollectionJob(
+        kind="single",
+        status="succeeded",
+        source_id=source.id,
+        source_ids=[source.id],
+        total=1,
+        completed=1,
+        succeeded=1,
+        result={"run_id": 9, "created_count": 3},
+    )
+    db_session.add(job)
+    db_session.flush()
+
+    response = client.get(f"/api/v1/sources/collection-jobs/{job.id}")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "succeeded"
+    assert body["result"]["created_count"] == 3
+
+    assert client.get("/api/v1/sources/collection-jobs/999999").status_code == 404
+
+
+def test_manual_trigger_rejects_second_active_job(
+    client: TestClient, db_session: Session
+) -> None:
+    """同一来源已有活动任务时，再次触发返回 409 collection_running。"""
+    source = _get_nmc_source(db_session)
+    source.enabled = True
+    active = CollectionJob(
+        kind="single",
+        status="running",
+        source_id=source.id,
+        source_ids=[source.id],
+        total=1,
+    )
+    db_session.add(active)
+    db_session.flush()
+
+    response = client.post(f"/api/v1/sources/{source.id}/run")
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "collection_running"
+
+
+def test_run_all_rejects_second_active_batch(
+    client: TestClient, db_session: Session
+) -> None:
+    """全量任务全局唯一：已有活动全量任务时再次触发返回 409。"""
+    db_session.add(
+        CollectionJob(kind="all", status="queued", source_id=None, source_ids=[])
+    )
+    db_session.flush()
+
+    response = client.post("/api/v1/sources/run-all")
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "collection_running"
 
 
 def test_manual_trigger_rejects_manual_json(
@@ -1163,29 +1245,34 @@ def test_collect_enabled_sources_leaves_stale_running_untouched(
     assert run.error is None
 
 
-def test_manual_run_returns_409_collection_deferred(
+def test_manual_run_records_deferred_job(
     client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """单源手动触发：受控延后返回稳定 409 collection_deferred，不产生失败运行。"""
+    """单源手动触发：受控延后落为 deferred 终态，不产生失败运行。"""
     # Given
     db_session.execute(update(DataSource).values(enabled=False))
     source = _get_nmc_source(db_session)
     source.enabled = True
     db_session.flush()
-    import app.signals.router as source_router
+    import app.signals.jobs as collection_jobs
 
     def _deferred(session: Session, src: DataSource, adapter: object) -> None:
         del session, src, adapter
         raise CollectionDeferred("信息源域名冷却中")
 
-    monkeypatch.setattr(source_router, "collect_source", _deferred)
+    monkeypatch.setattr(collection_jobs, "collect_source", _deferred)
 
     # When
     response = client.post(f"/api/v1/sources/{source.id}/run")
 
     # Then
-    assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "collection_deferred"
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    run_collection_job(db_session, job_id)
+    job = db_session.get(CollectionJob, job_id)
+    assert job is not None
+    assert job.status == "deferred"
+    assert "冷却" in (job.error or "")
     assert (
         db_session.scalar(
             select(func.count())
@@ -1205,24 +1292,72 @@ def test_run_all_reports_deferred_separately(
     source = _get_nmc_source(db_session)
     source.enabled = True
     db_session.flush()
-    import app.signals.router as source_router
+    import app.signals.jobs as collection_jobs
 
     def _deferred(session: Session, src: DataSource, adapter: object) -> None:
         del session, src, adapter
         raise CollectionDeferred("信息源域名冷却中")
 
-    monkeypatch.setattr(source_router, "collect_source", _deferred)
+    monkeypatch.setattr(collection_jobs, "collect_source", _deferred)
 
     # When
     response = client.post("/api/v1/sources/run-all")
 
     # Then
-    assert response.status_code == 200
-    body = response.json()
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    run_collection_job(db_session, job_id)
+    job = db_session.get(CollectionJob, job_id)
+    assert job is not None
+    assert job.status == "partial"
+    body = job.result
+    assert body is not None
     assert body["deferred"] == 1
     assert body["failed"] == 0
     item = next(entry for entry in body["items"] if entry["code"] == "nmc-weather")
     assert item["status"] == "deferred"
+
+
+def test_run_all_skips_source_with_active_single_job(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """全量执行时跳过已有活动单源任务的来源，避免并发抢占同一域名。"""
+    # Given
+    db_session.execute(update(DataSource).values(enabled=False))
+    source = _get_nmc_source(db_session)
+    source.enabled = True
+    db_session.add(
+        CollectionJob(
+            kind="single",
+            status="running",
+            source_id=source.id,
+            source_ids=[source.id],
+            total=1,
+        )
+    )
+    db_session.flush()
+    import app.signals.jobs as collection_jobs
+
+    def _deferred(session: Session, src: DataSource, adapter: object) -> None:
+        del session, src, adapter
+        raise CollectionDeferred("信息源域名冷却中")
+
+    monkeypatch.setattr(collection_jobs, "collect_source", _deferred)
+
+    # When
+    response = client.post("/api/v1/sources/run-all")
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    run_collection_job(db_session, job_id)
+
+    # Then
+    job = db_session.get(CollectionJob, job_id)
+    assert job is not None
+    body = job.result
+    assert body is not None
+    item = next(entry for entry in body["items"] if entry["code"] == "nmc-weather")
+    assert item["status"] == "skipped"
+    assert item["reason"] == "该信息源正在刷新"
 
 
 # ---------------------------------------------------------------------------

@@ -256,6 +256,74 @@ class CollectionRun(Base):
     source: Mapped[DataSource] = relationship(back_populates="runs")
 
 
+class CollectionJob(Base):
+    """手动触发的一次采集任务（单源或全量）。
+
+    请求只负责入队并立即返回 job id，实际采集在 API 进程的后台线程执行，
+    因此浏览器切页/断开连接不会中断采集。页面通过 GET 轮询本表状态。
+    ``status=queued/running`` 视为活动任务：单源按 source_id、全量按 kind
+    各只允许一个，避免重复触发抢占域名租约。
+    """
+
+    __tablename__ = "collection_jobs"
+    __table_args__ = (
+        CheckConstraint("kind IN ('single', 'all')", name="ck_collection_jobs_kind"),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'succeeded', 'failed', 'deferred', 'partial')",
+            name="ck_collection_jobs_status",
+        ),
+        CheckConstraint(
+            "total >= 0 AND completed >= 0 AND succeeded >= 0 AND failed >= 0 "
+            "AND skipped >= 0 AND deferred >= 0",
+            name="ck_collection_jobs_counts",
+        ),
+        Index("ix_collection_jobs_created", "created_at"),
+        Index("ix_collection_jobs_status_source", "status", "source_id"),
+        Index(
+            "uq_collection_jobs_active_single",
+            "source_id",
+            unique=True,
+            postgresql_where=text(
+                "kind = 'single' AND status IN ('queued', 'running') "
+                "AND source_id IS NOT NULL"
+            ),
+        ),
+        Index(
+            "uq_collection_jobs_active_all",
+            "kind",
+            unique=True,
+            postgresql_where=text(
+                "kind = 'all' AND status IN ('queued', 'running')"
+            ),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    # 单源任务指向该来源；全量任务为 NULL，由 source_ids 记录本次覆盖范围。
+    source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("data_sources.id", ondelete="CASCADE")
+    )
+    source_ids: Mapped[list[int]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb")
+    )
+    total: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    completed: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    succeeded: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    failed: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    skipped: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    deferred: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    # 终态结果：单源为计数字典，全量为 RunAllSourcesResult 的结构化副本。
+    result: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class SourceMemberState(Base):
     """名单成员状态：以 source_id + member_key 唯一跟踪成员生命周期。"""
 

@@ -44,7 +44,7 @@ from app.risks.models import (
     SupplierEventMatch,
 )
 from app.scheduler.runtime_models import SchedulerRuntimeState
-from app.signals.models import CollectionRun, DataSource, RawSignal
+from app.signals.models import CollectionJob, CollectionRun, DataSource, RawSignal
 from app.suppliers.importer import (
     SHEET_PRODUCTS,
     SHEET_SITES,
@@ -111,6 +111,7 @@ def db_session() -> Generator[Session]:
     session.execute(delete(AIAnalysisRecord))
     session.execute(delete(RawSignal))
     session.execute(delete(CollectionRun))
+    session.execute(delete(CollectionJob))
     session.execute(delete(ResearchTaskEvent))
     session.execute(delete(ResearchWorkerHeartbeat))
     session.execute(delete(ResearchScheduleConfig))

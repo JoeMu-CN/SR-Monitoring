@@ -1,8 +1,17 @@
-import React, {useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {motion} from 'motion/react';
 import {AlertTriangle, X} from 'lucide-react';
 import {Link} from 'react-router-dom';
-import {api, VALIDITY_MODE_LABELS, type DataSourceWritePayload, type SourceValidityPolicy, type ValidityMode} from '../api';
+import {
+  api,
+  VALIDITY_MODE_LABELS,
+  type CollectionJobRead,
+  type DataSourceWritePayload,
+  type RunAllSourcesResult,
+  type SingleCollectionResult,
+  type SourceValidityPolicy,
+  type ValidityMode,
+} from '../api';
 import {sourceSignalsPath} from '../routes';
 import {displaySourceName} from '../sourceDisplay';
 import {describeSourceSchedule} from '../sourceSchedule';
@@ -162,11 +171,53 @@ const SOURCE_LIST_DESKTOP_COLUMNS =
 // 表头与数据行的列间距共用同一常量，否则同一列的表头与内容会横向错位。
 const SOURCE_LIST_DESKTOP_GAP = 'xl:gap-3';
 
+// 手动采集已改为后端异步任务：页面只轮询 job 状态，切页/刷新后从 sessionStorage
+// 恢复同一 job，采集本身不依赖本页面存活。
+const RUN_JOB_STORAGE_KEY = 'sr-source-run-job';
+const RUN_JOB_POLL_MS = 1000;
+const RUN_JOB_MAX_POLL_FAILURES = 5;
+
+interface ActiveCollectionJob {
+  readonly id: number;
+  readonly kind: 'single' | 'all';
+  readonly sourceId: string | null;
+}
+
+const readStoredRunJob = (): ActiveCollectionJob | null => {
+  try {
+    const raw = window.sessionStorage.getItem(RUN_JOB_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveCollectionJob>;
+    if (typeof parsed.id !== 'number') return null;
+    if (parsed.kind !== 'single' && parsed.kind !== 'all') return null;
+    return {
+      id: parsed.id,
+      kind: parsed.kind,
+      sourceId: typeof parsed.sourceId === 'string' ? parsed.sourceId : null,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const writeStoredRunJob = (job: ActiveCollectionJob | null): void => {
+  try {
+    if (job) {
+      window.sessionStorage.setItem(RUN_JOB_STORAGE_KEY, JSON.stringify(job));
+    } else {
+      window.sessionStorage.removeItem(RUN_JOB_STORAGE_KEY);
+    }
+  } catch {
+    // 隐私模式等禁用 storage 时不影响采集：只失去跨页面恢复轮询的能力。
+  }
+};
+
 // 单来源刷新的业务化禁用原因；null 表示当前可触发采集。
 const refreshBlockedReason = (
   source: DataSource,
   role: 'viewer' | 'admin',
   refreshingId: string | null,
+  runAllLoading: boolean,
 ): string | null => {
   if (role !== 'admin') return '仅管理员可触发采集';
   if (source.type === 'external_tool' && source.code !== TYC_SOURCE_CODE) return '外部核查工具调用，不支持页面刷新';
@@ -179,6 +230,8 @@ const refreshBlockedReason = (
       : '该来源尚未完成适配器配置，暂不可刷新';
   }
   if (!source.enabled) return '信息源已停用，启用后可刷新';
+  // 全量任务期间后端会拒绝新的单源任务：提前禁用，避免点击后收到 409。
+  if (runAllLoading) return '全量刷新进行中，请稍候';
   if (refreshingId !== null && refreshingId !== source.id) return '正在刷新其他信息源，请稍候';
   return null;
 };
@@ -200,6 +253,8 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
     tone: 'ok' | 'err';
     text: string;
   } | null>(null);
+  // 当前等待轮询的采集任务；初始化时从 sessionStorage 恢复，页面切换/刷新后继续跟踪。
+  const [activeJob, setActiveJob] = useState<ActiveCollectionJob | null>(() => readStoredRunJob());
 
   // 编辑表单状态
   const [showForm, setShowForm] = useState(false);
@@ -329,56 +384,165 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
     }
   };
 
+  // 轮询在 App 重新渲染时不应重启：回调只经 ref 读取。
+  const onRefreshSourcesRef = useRef(onRefreshSources);
+  useEffect(() => {
+    onRefreshSourcesRef.current = onRefreshSources;
+  }, [onRefreshSources]);
+
+  const applySingleJobResult = useCallback(async (job: CollectionJobRead) => {
+    setRefreshingId(null);
+    const sourceId = job.source_id === null ? null : String(job.source_id);
+    if (sourceId === null) return;
+    if (job.status !== 'succeeded') {
+      setRefreshMsg({
+        sourceId,
+        tone: 'err',
+        text: job.error ?? (job.status === 'deferred' ? '采集受控延后，请稍后重试' : '刷新失败，请稍后重试'),
+      });
+      return;
+    }
+    const result = job.result as SingleCollectionResult | null;
+    setRefreshMsg({
+      sourceId,
+      tone: 'ok',
+      text: `刷新完成，新增 ${result?.created_count ?? 0} 条记录`,
+    });
+    // 采集已完成后再重载列表：重载失败不得改写已成功的操作结果，只追加次级提示。
+    // 成功后必须携带健康刷新意图：单源刷新改变来源新鲜度，诊断需立即重取而非等待 60 秒周期。
+    try {
+      await onRefreshSourcesRef.current({refreshMonitoringHealth: true});
+    } catch (caught) {
+      const reason = caught instanceof Error ? caught.message : '未知原因';
+      setRefreshMsg((current) => current && current.sourceId === sourceId
+        ? {...current, text: `${current.text}（列表刷新失败，请重新加载：${reason}）`}
+        : current);
+    }
+  }, []);
+
+  const applyRunAllJobResult = useCallback(async (job: CollectionJobRead) => {
+    setRunAllLoading(false);
+    if (job.result === null) {
+      setRunAllMsg({type: 'err', text: job.error ?? '全量刷新失败，请稍后重试'});
+      return;
+    }
+    const result = job.result as RunAllSourcesResult;
+    const failedItems = result.items.filter((item) => item.status === 'failed' || item.status === 'error');
+    setRunAllMsg({
+      type: 'ok',
+      text: `刷新完成：成功 ${result.succeeded}，失败 ${result.failed}，跳过 ${result.skipped}` +
+        (failedItems.length ? `（${failedItems.map((item) => item.code).join('、')}）` : ''),
+    });
+    try {
+      await onRefreshSourcesRef.current();
+    } catch (caught) {
+      const reason = caught instanceof Error ? caught.message : '未知原因';
+      setRunAllMsg((current) => current
+        ? {...current, text: `${current.text}（列表刷新失败，请重新加载：${reason}）`}
+        : current);
+    }
+  }, []);
+
+  const applyJobResult = useCallback(async (job: CollectionJobRead) => {
+    if (job.kind === 'single') {
+      await applySingleJobResult(job);
+    } else {
+      await applyRunAllJobResult(job);
+    }
+  }, [applySingleJobResult, applyRunAllJobResult]);
+
+  // 轮询任务直至终态；页面卸载只停止轮询，后台采集继续，job id 留在 storage 里。
+  useEffect(() => {
+    if (!activeJob) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let failures = 0;
+
+    const schedule = (delay: number) => {
+      timer = window.setTimeout(() => { void tick(); }, delay);
+    };
+
+    const tick = async (): Promise<void> => {
+      try {
+        const job = await api.collectionJob(activeJob.id);
+        if (cancelled) return;
+        failures = 0;
+        if (job.status === 'queued' || job.status === 'running') {
+          if (job.kind === 'single' && job.source_id !== null) {
+            setRefreshingId(String(job.source_id));
+          } else if (job.kind === 'all') {
+            setRunAllLoading(true);
+          }
+          schedule(RUN_JOB_POLL_MS);
+          return;
+        }
+        writeStoredRunJob(null);
+        setActiveJob(null);
+        await applyJobResult(job);
+      } catch (caught) {
+        if (cancelled) return;
+        failures += 1;
+        if (failures < RUN_JOB_MAX_POLL_FAILURES) {
+          schedule(RUN_JOB_POLL_MS * 2);
+          return;
+        }
+        // 连续查询失败：停止轮询并明确告知，任务仍可能在后台成功，可刷新页面重新核对。
+        writeStoredRunJob(null);
+        setActiveJob(null);
+        setRefreshingId(null);
+        setRunAllLoading(false);
+        const reason = caught instanceof Error ? caught.message : '未知原因';
+        if (activeJob.kind === 'single' && activeJob.sourceId !== null) {
+          setRefreshMsg({sourceId: activeJob.sourceId, tone: 'err', text: `刷新任务状态查询失败：${reason}`});
+        } else {
+          setRunAllMsg({type: 'err', text: `全量刷新任务状态查询失败：${reason}`});
+        }
+      }
+    };
+
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [activeJob, applyJobResult]);
+
   const handleRunAll = async () => {
+    if (refreshingId !== null) return;
     if (!window.confirm('确认全量刷新所有信息源？将依次触发各信源采集（跳过 5 分钟内已成功的），可能需要 1-3 分钟。')) return;
     setRunAllLoading(true);
     setRunAllMsg(null);
     try {
-      const result = await api.runAllSources();
-      const failedItems = result.items.filter((item) => item.status === 'failed' || item.status === 'error');
-      setRunAllMsg({
-        type: 'ok',
-        text: `刷新完成：成功 ${result.succeeded}，失败 ${result.failed}，跳过 ${result.skipped}` + (failedItems.length ? `（${failedItems.map((item) => item.code).join('、')}）` : ''),
-      });
-      await onRefreshSources();
+      const accepted = await api.runAllSources();
+      const job: ActiveCollectionJob = {id: accepted.job_id, kind: 'all', sourceId: null};
+      writeStoredRunJob(job);
+      setActiveJob(job);
     } catch (caught) {
-      setRunAllMsg({type: 'err', text: caught instanceof Error ? caught.message : '全量刷新失败'});
+      setRunAllLoading(false);
+      setRunAllMsg({type: 'err', text: caught instanceof Error ? caught.message : '全量刷新任务提交失败'});
     }
-    setRunAllLoading(false);
   };
 
   // 单来源刷新：仅管理员、且仅对已启用且可拉取的普通来源可用；失败原因按行反馈。
   // 天眼查不渲染通用刷新按钮，普通拉取式来源继续走通用 /run。
+  // POST 现在只入队并返回 job id，结果由轮询 effect 统一收敛。
   const handleRunSource = async (source: DataSource) => {
-    if (role !== 'admin' || refreshingId !== null) return;
+    if (role !== 'admin' || refreshingId !== null || runAllLoading) return;
     setRefreshingId(source.id);
     setRefreshMsg(null);
     setError(null);
-    let completed = false;
     try {
-      const run = await api.runSource(Number(source.id));
-      setRefreshMsg({sourceId: source.id, tone: 'ok', text: `刷新完成，新增 ${run.created_count} 条记录`});
-      completed = true;
+      const accepted = await api.runSource(Number(source.id));
+      const job: ActiveCollectionJob = {id: accepted.job_id, kind: 'single', sourceId: source.id};
+      writeStoredRunJob(job);
+      setActiveJob(job);
     } catch (caught) {
+      setRefreshingId(null);
       setRefreshMsg({
         sourceId: source.id,
         tone: 'err',
         text: caught instanceof Error ? caught.message : '刷新失败，请稍后重试',
       });
-    } finally {
-      setRefreshingId(null);
-    }
-    // 采集/核查已完成后再重载列表：重载失败不得改写已成功的操作结果，只追加次级提示。
-    // 成功后必须携带健康刷新意图：单源刷新改变来源新鲜度，诊断需立即重取而非等待 60 秒周期。
-    if (completed) {
-      try {
-        await onRefreshSources({refreshMonitoringHealth: true});
-      } catch (caught) {
-        const reason = caught instanceof Error ? caught.message : '未知原因';
-        setRefreshMsg((current) => current && current.sourceId === source.id
-          ? {...current, text: `${current.text}（列表刷新失败，请重新加载：${reason}）`}
-          : current);
-      }
     }
   };
 
@@ -525,7 +689,7 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
           <button
             type="button"
             onClick={() => void handleRunAll()}
-            disabled={runAllLoading}
+            disabled={runAllLoading || refreshingId !== null}
             className="flex items-center justify-center gap-1.5 rounded-xl border border-[#004782] bg-white/80 px-4 py-2 text-[12px] font-bold text-[#004782] shadow-sm backdrop-blur-md transition hover:bg-blue-50 disabled:opacity-50 dark:border-blue-400 dark:bg-slate-800/60 dark:text-blue-300 dark:hover:bg-slate-800"
           >
             <span className={`material-symbols-outlined text-[16px] ${runAllLoading ? 'animate-spin' : ''}`}>{runAllLoading ? 'sync' : 'refresh'}</span>
@@ -584,7 +748,7 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
             const isToggling = togglingId === source.id;
             const displayName = displaySourceName(source.name);
             const isRefreshing = refreshingId === source.id;
-            const refreshBlocked = refreshBlockedReason(source, role, refreshingId);
+            const refreshBlocked = refreshBlockedReason(source, role, refreshingId, runAllLoading);
             const runTitle = isRefreshing ? '正在触发采集，请稍候' : (refreshBlocked ?? '立即触发一次采集');
             const scheduleDisplay = describeSourceSchedule(source);
             return (

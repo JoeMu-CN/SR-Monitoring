@@ -845,7 +845,7 @@ export interface CollectionRunRead {
 export interface RunAllSourcesItem {
   source_id: number;
   code: string;
-  status: 'succeeded' | 'failed' | 'skipped' | 'error';
+  status: 'succeeded' | 'failed' | 'skipped' | 'error' | 'deferred';
   created_count: number;
   reason?: string | null;
 }
@@ -854,8 +854,53 @@ export interface RunAllSourcesResult {
   total: number;
   succeeded: number;
   failed: number;
+  deferred: number;
   skipped: number;
   items: RunAllSourcesItem[];
+}
+
+/** 单源采集任务的终态结果（后端 collection_jobs.result）。 */
+export interface SingleCollectionResult {
+  run_id: number;
+  fetched_count: number;
+  created_count: number;
+  duplicate_count: number;
+}
+
+export type CollectionJobStatus =
+  | 'queued'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'deferred'
+  | 'partial';
+
+/** POST /sources/{id}/run 与 /sources/run-all 的受理凭据：采集在后台执行。 */
+export interface CollectionJobAccepted {
+  job_id: number;
+  kind: 'single' | 'all';
+  status: CollectionJobStatus;
+  source_id: number | null;
+}
+
+/** GET /sources/collection-jobs/{id} 的轮询快照。 */
+export interface CollectionJobRead {
+  id: number;
+  kind: 'single' | 'all';
+  status: CollectionJobStatus;
+  source_id: number | null;
+  source_ids: number[];
+  total: number;
+  completed: number;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+  deferred: number;
+  result: SingleCollectionResult | RunAllSourcesResult | null;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
 }
 
 /** 天眼查逐工具五态计数（后端 ToolOutcomeCounts）。 */
@@ -2044,12 +2089,13 @@ export const api = {
     method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
   }),
   deleteSupplier: (id: number) => request<void>(`/api/v1/suppliers/${id}`, {method: 'DELETE'}),
-  runSource: (id: number) => request<CollectionRunRead>(`/api/v1/sources/${id}/run`, {method: 'POST'}),
+  runSource: (id: number) => request<CollectionJobAccepted>(`/api/v1/sources/${id}/run`, {method: 'POST'}),
   // 天眼查专用：同步核查单个启用供应商并返回逐工具计数（supplier_id 为后端必填查询参数）。
   runTycBatch: (id: number, supplierId: number) => request<TycBatchRunResult>(
     `/api/v1/sources/${id}/run-tyc-batch?supplier_id=${supplierId}`, {method: 'POST'},
   ),
-  runAllSources: () => request<RunAllSourcesResult>('/api/v1/sources/run-all', {method: 'POST'}),
+  runAllSources: () => request<CollectionJobAccepted>('/api/v1/sources/run-all', {method: 'POST'}),
+  collectionJob: (id: number) => request<CollectionJobRead>(`/api/v1/sources/collection-jobs/${id}`, {cache: 'no-store'}),
   toggleDimension: (key: string, enabled: boolean) => request<DimensionRead>(`/api/v1/rule-engine/dimensions/${key}/toggle`, {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({enabled}),
   }),

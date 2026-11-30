@@ -440,6 +440,40 @@ class CollectionRunListResponse(BaseModel):
     offset: int
 
 
+class CollectionJobAccepted(BaseModel):
+    """手动采集任务已入队（202）的受理凭据。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    job_id: int
+    kind: Literal["single", "all"]
+    status: str
+    source_id: int | None = None
+
+
+class CollectionJobRead(BaseModel):
+    """手动采集任务状态；页面按 id 轮询直到进入终态。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: str
+    status: str
+    source_id: int | None
+    source_ids: list[int]
+    total: int
+    completed: int
+    succeeded: int
+    failed: int
+    skipped: int
+    deferred: int
+    result: dict[str, object] | None
+    error: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
 class SignalImportSummary(BaseModel):
     run_id: int
     fetched_signals: int

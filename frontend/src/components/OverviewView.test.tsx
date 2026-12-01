@@ -540,6 +540,46 @@ describe('OverviewTrend 纵轴、悬停与拖动', () => {
   });
 });
 
+describe('OverviewView 实时风险流', () => {
+  const manyAlerts: RiskAlertRead[] = Array.from({length: 8}, (_value, index) => ({
+    ...alertRead,
+    id: 600 + index,
+  }));
+
+  const mountStream = async () => {
+    vi.mocked(api.dashboardSummary).mockResolvedValue(makeSummary({recent_alerts: manyAlerts}));
+    renderOverview();
+    await screen.findByText('供应链风险监控总览大屏');
+    const stream = document.querySelector('.overview-risk-stream');
+    const track = document.querySelector('.overview-risk-stream-track');
+    if (!(stream instanceof HTMLElement) || !(track instanceof HTMLElement)) {
+      throw new Error('实时风险流未渲染');
+    }
+    return {stream, track};
+  };
+
+  it('轨道为两段相同列表，复制段不进入无障碍树', async () => {
+    const {track} = await mountStream();
+
+    const segments = track.querySelectorAll(':scope > div');
+    expect(segments).toHaveLength(2);
+    expect(segments[1].getAttribute('aria-hidden')).toBe('true');
+    expect(segments[0].children).toHaveLength(8);
+    expect(segments[1].children).toHaveLength(8);
+  });
+
+  it('悬停后滚轮可手动推进与回退位移', async () => {
+    const {stream, track} = await mountStream();
+
+    fireEvent.pointerEnter(stream);
+    fireEvent.wheel(stream, {deltaY: 120});
+    expect(track.style.transform).toContain('-120');
+
+    fireEvent.wheel(stream, {deltaY: -40});
+    expect(track.style.transform).toContain('-80');
+  });
+});
+
 describe('OverviewView 导航回调', () => {
   it('点击"全部风险"触发 onViewAllRisks', async () => {
     const onViewAllRisks = vi.fn();

@@ -261,37 +261,19 @@ textarea {
   display: none;
 }
 
-/* 实时风险流：两段相同列表上下衔接，悬停或键盘聚焦时暂停，便于点击。 */
+/* 实时风险流：两段相同列表上下衔接，位移由 JS 逐帧推进，悬停暂停、滚轮接管。 */
 .overview-risk-stream {
   mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
 }
 
 .overview-risk-stream-track {
-  animation: overview-risk-stream-scroll 26s linear infinite;
-}
-
-.overview-risk-stream:hover .overview-risk-stream-track,
-.overview-risk-stream:focus-within .overview-risk-stream-track {
-  animation-play-state: paused;
-}
-
-@keyframes overview-risk-stream-scroll {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(-50%);
-  }
+  will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .overview-risk-stream {
     overflow-y: auto !important;
-  }
-
-  .overview-risk-stream-track {
-    animation: none;
   }
 
   .overview-risk-stream [aria-hidden="true"] {

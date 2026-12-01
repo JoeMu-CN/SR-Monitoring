@@ -132,6 +132,111 @@ const RiskStreamRow = ({
   </button>
 );
 
+/** 实时风险流：两段相同列表无缝循环；悬停暂停便于点击，滚轮可在暂停时手动浏览。 */
+const RiskStream = ({
+  items,
+  durationSeconds,
+  onSelect,
+}: {
+  readonly items: readonly RiskItem[];
+  readonly durationSeconds: number;
+  readonly onSelect: (item: RiskItem) => void;
+}) => {
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const pausedRef = useRef(false);
+  const offsetRef = useRef(0);
+  const halfRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const stream = streamRef.current;
+    const track = trackRef.current;
+    if (stream === null || track === null) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+
+    const measure = () => {
+      const first = track.firstElementChild;
+      halfRef.current = first instanceof HTMLElement ? first.offsetHeight : 0;
+    };
+    const wrap = () => {
+      const half = halfRef.current;
+      if (half <= 0) return;
+      while (offsetRef.current <= -half) offsetRef.current += half;
+      while (offsetRef.current > 0) offsetRef.current -= half;
+    };
+    const paint = () => {
+      track.style.transform = `translate3d(0, ${offsetRef.current.toFixed(2)}px, 0)`;
+    };
+
+    measure();
+    let last = performance.now();
+    const tick = (now: number) => {
+      const delta = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (!pausedRef.current && halfRef.current > 0) {
+        offsetRef.current -= (halfRef.current / durationSeconds) * delta;
+        wrap();
+        paint();
+      }
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+
+    const pause = () => { pausedRef.current = true; };
+    const resume = () => {
+      pausedRef.current = false;
+      last = performance.now();
+    };
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (halfRef.current <= 0) measure();
+      offsetRef.current -= event.deltaY;
+      wrap();
+      paint();
+    };
+    const onResize = () => {
+      measure();
+      wrap();
+      paint();
+    };
+
+    stream.addEventListener('pointerenter', pause);
+    stream.addEventListener('pointerleave', resume);
+    stream.addEventListener('focusin', pause);
+    stream.addEventListener('focusout', resume);
+    stream.addEventListener('wheel', onWheel, {passive: false});
+    window.addEventListener('resize', onResize);
+
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      stream.removeEventListener('pointerenter', pause);
+      stream.removeEventListener('pointerleave', resume);
+      stream.removeEventListener('focusin', pause);
+      stream.removeEventListener('focusout', resume);
+      stream.removeEventListener('wheel', onWheel);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [items, durationSeconds]);
+
+  return (
+    <div ref={streamRef} className="overview-risk-stream flex flex-1 flex-col overflow-hidden px-3.5">
+      <div ref={trackRef} className="overview-risk-stream-track flex flex-col">
+        <div className="divide-y divide-slate-200 dark:divide-sky-400/10">
+          {items.map((item) => (
+            <RiskStreamRow key={`main-${item.id}`} item={item} onSelect={onSelect} />
+          ))}
+        </div>
+        <div aria-hidden="true" className="pointer-events-none divide-y divide-slate-200 dark:divide-sky-400/10">
+          {items.map((item) => (
+            <RiskStreamRow key={`duplicate-${item.id}`} item={item} onSelect={onSelect} duplicate />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const OverviewView = ({onSelectRisk, onViewAllRisks, onViewRiskLevels, onViewSuppliers, onRequestError, monitoringHealth}: OverviewViewProps) => {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawDays = searchParams.get('days');
@@ -244,7 +349,8 @@ export const OverviewView = ({onSelectRisk, onViewAllRisks, onViewRiskLevels, on
     [summary],
   );
   const streamAutoScroll = recentRisks.length > 4;
-  const streamDuration = `${Math.max(16, recentRisks.length * 2.6)}s`;
+  // 行数越多滚得越快，与旧 CSS 动画的时长曲线一致。
+  const streamDurationSeconds = Math.max(16, recentRisks.length * 2.6);
 
   if (summary === null) {
     if (loadError !== null) return <OverviewLoadError message={loadError.message} onRetry={retry} />;
@@ -504,20 +610,7 @@ export const OverviewView = ({onSelectRisk, onViewAllRisks, onViewRiskLevels, on
                   <p className={`py-8 ${PANEL_HINT}`}>暂无当前风险提醒</p>
                 </div>
               ) : streamAutoScroll ? (
-                <div className="overview-risk-stream flex flex-1 flex-col overflow-hidden px-3.5">
-                  <div className="overview-risk-stream-track flex flex-col" style={{animationDuration: streamDuration}}>
-                    <div className="divide-y divide-slate-200 dark:divide-sky-400/10">
-                      {recentRisks.map((item) => (
-                        <RiskStreamRow key={`main-${item.id}`} item={item} onSelect={onSelectRisk} />
-                      ))}
-                    </div>
-                    <div aria-hidden="true" className="pointer-events-none divide-y divide-slate-200 dark:divide-sky-400/10">
-                      {recentRisks.map((item) => (
-                        <RiskStreamRow key={`duplicate-${item.id}`} item={item} onSelect={onSelectRisk} duplicate />
-                      ))}
-                    </div>
-                  </div>
-                </div>
+                <RiskStream items={recentRisks} durationSeconds={streamDurationSeconds} onSelect={onSelectRisk} />
               ) : (
                 <div className="flex flex-1 flex-col divide-y divide-slate-200 overflow-y-auto px-3.5 dark:divide-sky-400/10">
                   {recentRisks.map((item) => (

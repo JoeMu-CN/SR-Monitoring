@@ -64,9 +64,16 @@ class SignalAnalysisInput(BaseModel):
 
 
 class OrganizationReference(BaseModel):
+    """风险主体：文本中被处罚、被制裁、被调查或直接受损的具名组织。
+
+    发布机构、监管机关、政府部门与信源自身（气象台、交易所、法院等）不是主体。
+    """
+
     model_config = ConfigDict(extra="forbid")
 
-    name: NonEmptyText
+    name: NonEmptyText = Field(
+        description="具名主体名称；只填风险后果承担者，不含发布机构、监管机关、媒体或信源自身。"
+    )
     aliases: list[str] = Field(default_factory=list)
     registry_no: str | None = None
 
@@ -98,7 +105,13 @@ class SignalAnalysisResult(BaseModel):
     event_type: EventType
     event_subtype: EventSubtype | None = None
     suggested_severity: Severity
-    organizations: list[OrganizationReference] = Field(default_factory=list)
+    organizations: list[OrganizationReference] = Field(
+        default_factory=list,
+        description=(
+            "风险后果承担主体：被处罚、被制裁、被调查、发生事故或经营困难的具体组织。"
+            "不含发布机构、监管机关、政府部门、媒体与信源自身（如气象台）；没有具名主体时为空数组。"
+        ),
+    )
     locations: list[LocationReference] = Field(default_factory=list)
     affected_activities: list[AffectedActivity] = Field(default_factory=list)
     affected_products: list[str] = Field(default_factory=list)

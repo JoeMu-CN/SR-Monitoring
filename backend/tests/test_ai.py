@@ -19,6 +19,7 @@ from app.agent.tyc_report import build_risk_report
 from app.ai import service as ai_service
 from app.ai.models import AIAnalysisRecord
 from app.ai.providers import (
+    PROMPT_VERSION,
     AIProviderError,
     FakeAIProvider,
     OpenAICompatibleProvider,
@@ -150,6 +151,25 @@ def test_prompt_when_judicial_hearing_disclosed_then_requires_latest_fact_date()
         assert "end_at 用开庭、审结或判决日期中可获得的最晚日期" in prompt
         assert "必须把它写入 end_at" in prompt
         assert "不得只保留公告日期" in prompt
+
+
+def test_prompt_excludes_publisher_from_organizations() -> None:
+    """关联主体只收风险后果承担者：发布机构、监管机关与信源自身不得进 organizations。"""
+    assert PROMPT_VERSION == "signal-analysis-v11"
+    for prompt in (system_prompt(), supplier_profile_system_prompt()):
+        assert "organizations 只填文本明确点名的风险后果承担者" in prompt
+        assert "不得填入" in prompt
+        assert "气象台" in prompt
+
+
+def test_announcement_prompt_excludes_weather_bureau_from_organizations() -> None:
+    """气象公告的发布机构是信息来源，不是事件主体。"""
+    announcement = announcement_system_prompt()
+    assert "公告发布机构" in announcement
+    assert "不得写入 organizations" in announcement
+    schema = json.loads(announcement[announcement.index("{") :])
+    description = schema["properties"]["organizations"]["description"]
+    assert "不含发布机构" in description
 
 
 def test_analysis_content_kind_only_marks_adapter_announcements() -> None:

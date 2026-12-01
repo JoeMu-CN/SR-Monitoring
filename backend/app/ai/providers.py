@@ -15,7 +15,7 @@ from app.research.reporting import (
     ResearchReportGenerationInput,
 )
 
-PROMPT_VERSION = "signal-analysis-v10"
+PROMPT_VERSION = "signal-analysis-v11"
 
 
 class AIProviderError(RuntimeError):
@@ -341,6 +341,11 @@ _BASE_PROMPT_RULES = (
     "judicial 诉讼类事件：start_at 用公告、立案等较早日期，end_at 用开庭、审结或判决日期中"
     "可获得的最晚日期；原文披露「某年某月某日开庭」时必须把它写入 end_at（带时区 ISO 8601），"
     "不得只保留公告日期而丢掉较晚的开庭/审结日期。"
+    "organizations 只填文本明确点名的风险后果承担者：被处罚、被制裁、被调查、发生事故或"
+    "经营困难的具体企业或组织；"
+    "发布机构、监管机关、政府部门、行业协会、媒体与信源自身都不是主体，不得填入，"
+    "例如气象台、气象局、交易所、法院、海关、证监会等；"
+    "文本没有点名具体主体时 organizations 必须为空数组。"
 )
 
 # 仅天眼查画像上下文追加：直接写核心风险事实，不罗列案号、不描述核查流程，
@@ -388,6 +393,9 @@ _ANNOUNCEMENT_RULES = (
     "summary_zh 用 1 至 2 句写清何时、何地、何种天气、影响程度，"
     "并照抄原文的定量信息（风力等级、降雨量级、降温幅度）。"
     "affected_activities 按公告点到的影响面填写：production、logistics、trade、operations。"
+    "公告发布机构（中央气象台及各级气象台、气象局、气象站、预警中心）只是信息来源，"
+    "不得写入 organizations；只有在公告中被点名且具名的受影响单位才可填入，"
+    "没有这样的单位时 organizations 返回空数组。"
 )
 
 _SCHEMA_TAIL = (

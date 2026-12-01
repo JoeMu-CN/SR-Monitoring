@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ArrowLeft, Download, Info, MessageCircleQuestion, RefreshCw, ShieldAlert} from 'lucide-react';
-import {ApiError, api, mapRiskAlert, type EventDetailRead, type RiskAlertRead} from '../api';
+import {ApiError, api, mapRiskAlert, EVENT_TYPE_LABELS, type EventDetailRead, type RiskAlertRead} from '../api';
 import {riskLevelName} from '../riskLevels';
 import {splitSummarySentences} from '../summarySentences';
 import type {RiskItem} from '../types';
@@ -171,6 +171,7 @@ export const RiskDetailView = ({alertId, onAskAssistant, onClose, onExportReport
             <div className="flex flex-wrap items-center gap-2">
               <span className={`rounded-md px-2.5 py-0.5 text-[12px] font-bold text-white ${levelClassName[alert.level]}`}>{alert.level} {riskLevelName(alert.level)}</span>
               <span className="rounded-full border border-[#185fa5]/30 bg-[#185fa5]/5 px-2 py-0.5 text-[11px] font-semibold text-[#004782] dark:border-blue-400/30 dark:bg-blue-400/10 dark:text-blue-300">{alert.status === 'current' ? '当前有效' : '已失效'}</span>
+              <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">{EVENT_TYPE_LABELS[alert.event_type] ?? alert.event_type}</span>
               <ValidityStateBadge validityState={alert.validity_state} processingState={alert.processing_state} />
             </div>
             <h1 className="mt-3 text-xl font-black tracking-tight text-slate-900 dark:text-white lg:text-2xl">{alert.supplier_name}</h1>

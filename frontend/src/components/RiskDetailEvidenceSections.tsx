@@ -1,6 +1,7 @@
-import {Building2, CalendarDays, FileText, MapPin, ShieldCheck, Signal, Target} from 'lucide-react';
+import {Building2, MapPin, ShieldCheck, Signal, Target} from 'lucide-react';
 import {formatProcessingState, formatValidityState, type EventDetailRead, type EventLocationEvidence, type RiskAlertRead, type ValidityReasonRead} from '../api';
 import {ValidityStateBadge} from './ValidityStateBadge';
+import {ReportBody} from './SourceSignalReportModal';
 import {CERTAINTY_LABELS} from './ImpactCertaintyMatrix';
 
 interface RiskDetailEvidenceSectionsProps {
@@ -10,28 +11,10 @@ interface RiskDetailEvidenceSectionsProps {
 
 /* ── 局部中文映射：只覆盖常见枚举，未知值一律保留原文兜底 ─────────────── */
 
-const EVENT_TYPE_LABELS: Record<string, string> = {
-  weather: '天气', geological: '地质灾害', logistics: '物流', trade_policy: '贸易政策',
-  geopolitical: '地缘政治', corporate: '企业经营', judicial: '司法', compliance: '合规',
-  market: '市场行情', exchange_rate: '汇率波动', other: '其他',
-};
-
-const EVENT_SUBTYPE_LABELS: Record<string, string> = {
-  weather_alert: '天气预警', geological_hazard: '地质灾害', transport_disruption: '交通中断',
-  raw_material_shortage: '原材料短缺', trade_tariff: '贸易措施', export_control: '出口管制',
-  sanctions: '制裁', regulatory_change: '监管变更', political_instability: '政治动荡',
-  public_security: '公共安全', armed_conflict: '武装冲突', corporate_distress: '经营困难',
-  judicial_case: '司法案件', compliance_violation: '合规违规',
-  commodity_price_move: '大宗商品价格异动', industry_market_move: '行业行情异动', fx_volatility: '汇率波动',
-  other: '其他',
-};
-
-const SEVERITY_LABELS: Record<string, string> = {critical: '重大', high: '高', medium: '中', low: '低'};
-
 const MATCH_TYPE_LABELS: Record<string, string> = {
   registry_no: '注册编号', legal_name: '法人全称', alias: '供应商别名', site_text: '生产地点文本',
-  site_distance: '生产地点距离', product: '供应产品', industry: '供应行业', country: '国别',
-  currency: '结算币种',
+  site_distance: '生产地点距离', site_region: '省市区域', product: '供应产品', industry: '供应行业',
+  country: '国别', currency: '结算币种',
 };
 
 const EVIDENCE_KEY_LABELS: Record<string, string> = {
@@ -44,8 +27,8 @@ const EVIDENCE_KEY_LABELS: Record<string, string> = {
 
 const EVIDENCE_VALUE_LABELS: Record<string, string> = {
   supplier: '供应商', alias: '供应商别名', site: '生产地点', product: '产品',
-  industry: '行业', country: '国家', text: '文本精确匹配', district: '区县级',
-  currency: '结算币种',
+  industry: '行业', country: '国家', text: '文本精确匹配', region: '省级', city: '市级',
+  district: '区县级', currency: '结算币种',
 };
 
 const VALIDITY_REASON_LABELS: Record<string, string> = {
@@ -89,12 +72,6 @@ const formatOptionalValidityState = (value: string | null | undefined): string =
 
 const formatOptionalProcessingState = (value: string | null | undefined): string =>
   value ? formatProcessingState(value) : '未提供';
-
-const formatEventCategory = (event: EventDetailRead): string => {
-  const raw = event.event_subtype ?? event.event_type;
-  const map = event.event_subtype === null ? EVENT_TYPE_LABELS : EVENT_SUBTYPE_LABELS;
-  return label(map, raw);
-};
 
 /** `match_type` 可能是 `legal_name+site_text` 这类组合，逐段映射后再拼接。 */
 const formatMatchType = (value: string): string => value
@@ -213,7 +190,7 @@ const LEVEL_DETAIL_KEYS: readonly string[] = ['deterministic_level', 'llm_level'
 /** 分组即展示顺序：数组顺序 = 组顺序，keys 顺序 = 组内展示顺序；`levelRow` 走固定四列单行。 */
 const SCORE_DETAIL_GROUPS: ReadonlyArray<{title: string; keys: readonly string[]; levelRow?: boolean}> = [
   {title: '等级判定', keys: [...LEVEL_DETAIL_KEYS, 'level_cap'], levelRow: true},
-  {title: '双轴定档', keys: ['impact_level', 'certainty', 'certainty_ceiling', 'impact_mechanism', 'impact_facts']},
+  {title: '风险定档', keys: ['impact_level', 'certainty', 'certainty_ceiling', 'impact_mechanism', 'impact_facts']},
   // v1 五项仅历史记录存在；v2 记录走上方双轴组。
   {title: '评分构成', keys: ['severity', 'association', 'source_credibility', 'timeliness', 'product_relevance']},
   {title: 'LLM 建议采纳', keys: ['llm_adopted', 'llm_confidence', 'llm_theta', 'llm_rationale']},
@@ -228,7 +205,7 @@ const SCORE_DETAIL_GROUPS: ReadonlyArray<{title: string; keys: readonly string[]
  */
 const LEVEL_ROW_SCROLL_CLASS = 'min-w-0 overflow-x-auto';
 const LEVEL_ROW_CLASS = 'grid w-full min-w-[22rem] grid-cols-4 gap-x-3 gap-y-2 sm:min-w-0';
-const DEFAULT_ROW_CLASS = 'grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-3';
+const DEFAULT_ROW_CLASS = 'grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3';
 
 /** 维度键 → 中文名称；与后端维度配置（engine/dimensions）一致。 */
 const DIMENSION_LABELS: Record<string, string> = {
@@ -258,7 +235,7 @@ interface ScoreDetailGroup {
   readonly levelRow: boolean;
 }
 
-/** 按预定义分组切分明细：已知键按分组顺序排列，未知键兜底到「其他」。 */
+/** 按预定义分组切分明细：已知键按分组顺序排列；后端审计键不再兜底展示。 */
 function groupScoreDetail(detail: Record<string, unknown>): ScoreDetailGroup[] {
   // impact 代表分不再作为用户可见信息；明细只展示档位。
   const remaining = new Map<string, unknown>(
@@ -275,7 +252,8 @@ function groupScoreDetail(detail: Record<string, unknown>): ScoreDetailGroup[] {
     }
     if (entries.length > 0) groups.push({title, entries, levelRow});
   }
-  if (remaining.size > 0) groups.push({title: '其他', entries: [...remaining.entries()], levelRow: false});
+  // 未登记的键多为评分链审计数据（基础等级、影响来源、确定性依据等），
+  // 与上方等级判定/风险定档重复，不再以「其他」分组展示；后端 score_detail 原样保留。
   return groups;
 }
 
@@ -361,77 +339,61 @@ const MatchEvidenceList = ({evidence}: {readonly evidence: ReadonlyArray<Record<
     <ul className="space-y-2">
       {evidence.map((item, index) => (
         <li key={`match-evidence-${index}`} className="rounded-lg border border-[#c2c6d2]/60 bg-[#f7f9ff] px-3 py-2 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-          {Object.entries(item).map(([key, value]) => (
-            <p key={key} className="break-words">
-              <span className="font-semibold">{label(EVIDENCE_KEY_LABELS, key)}：</span>{formatEvidenceValue(key, value)}
-            </p>
-          ))}
+          {Object.entries(item)
+            // 后端内部编号不进入用户可见证据。
+            .filter(([key]) => key !== 'site_id' && key !== 'supplier_id')
+            .map(([key, value]) => (
+              <p key={key} className="break-words">
+                <span className="font-semibold">{label(EVIDENCE_KEY_LABELS, key)}：</span>{formatEvidenceValue(key, value)}
+              </p>
+            ))}
         </li>
       ))}
     </ul>
   );
 };
 
-const EventEvidence = ({alert, event}: RiskDetailEvidenceSectionsProps) => (
-  <div className="space-y-5">
-    <section className={PANEL_CLASS}>
-      <SectionTitle icon={<CalendarDays className="h-5 w-5 text-[#004782]" />}>事件与来源</SectionTitle>
-      <dl className={`grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 ${SUBTLE_PANEL_CLASS}`}>
-        <DetailField label="事件类型" value={formatEventCategory(event)} />
-        <DetailField label="严重性" value={label(SEVERITY_LABELS, event.severity)} />
-        <DetailField label="置信度" value={`${Math.round(event.confidence * 100)}%`} />
-        <DetailField label="开始时间" value={formatDateTime(event.start_at)} />
-        <DetailField label="结束时间" value={formatDateTime(event.end_at)} />
-        <DetailField label="创建时间" value={formatDateTime(event.created_at)} />
-      </dl>
-      <div className={SUBTLE_PANEL_CLASS}>
-        <p className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-          来源
-        </p>
-        <p className="mt-1 font-bold text-slate-900 dark:text-white">{alert.source_title || '来源未披露'}</p>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">发布时间：{formatDateTime(alert.published_at)}</p>
-        {alert.source_url !== null && <p className="mt-1.5"><ExternalLink href={alert.source_url}>查看来源原文</ExternalLink></p>}
-      </div>
-    </section>
-
-    <section className={PANEL_CLASS}>
-      <SectionTitle icon={<Signal className="h-5 w-5 text-[#004782]" />}>原始信号</SectionTitle>
-      {event.signals.length === 0 ? <EvidenceEmptyState label="原始信号" /> : (
-        <ul className="space-y-3">
-          {event.signals.map((signal) => (
-            <li key={signal.signal_id} className={SUBTLE_PANEL_CLASS}>
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <p className="min-w-0 break-words font-bold text-slate-900 dark:text-white">{signal.title}</p>
-                <ValidityStateBadge validityState={signal.validity_state} processingState={signal.processing_state} />
+const EventEvidence = ({event}: RiskDetailEvidenceSectionsProps) => (
+  <section className={PANEL_CLASS}>
+    <SectionTitle icon={<Signal className="h-5 w-5 text-[#004782]" />}>原始信号</SectionTitle>
+    {event.signals.length === 0 ? <EvidenceEmptyState label="原始信号" /> : (
+      <ul className="space-y-3">
+        {event.signals.map((signal) => (
+          <li key={signal.signal_id} className={signal.report ? '' : SUBTLE_PANEL_CLASS}>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <p className="min-w-0 break-words font-bold text-slate-900 dark:text-white">{signal.title}</p>
+              <ValidityStateBadge validityState={signal.validity_state} processingState={signal.processing_state} />
+            </div>
+            {signal.report ? (
+              <div className="mt-2">
+                <ReportBody report={signal.report} truncated={false} />
               </div>
-              {(signal.summary_items ?? []).length > 0 ? (
-                <ul className="mt-2 space-y-1.5">
-                  {(signal.summary_items ?? []).map((item, index) => (
-                    <li key={`${index}-${item.name}`} className="grid grid-cols-1 gap-0.5 text-xs sm:grid-cols-[7rem_minmax(0,1fr)] sm:gap-x-2">
-                      <span className="font-bold text-slate-900 dark:text-white">
-                        {item.name}
-                        {item.level !== null && (
-                          <span className="ml-1 font-medium text-amber-700 dark:text-amber-400">（{item.level}）</span>
-                        )}
-                      </span>
-                      <span className="line-clamp-2 break-words text-slate-600 dark:text-slate-300">{item.text}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : normalizeWhitespace(signal.title) !== normalizeWhitespace(signal.content) ? (
-                <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600 dark:text-slate-300">{signal.content}</p>
-              ) : null}
-              <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-                采集时间：{formatDateTime(signal.collected_at)}　发布时间：{formatDateTime(signal.published_at)}
-              </p>
-              {signal.url !== null && <p className="mt-1"><ExternalLink href={signal.url}>查看信号原文</ExternalLink></p>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  </div>
+            ) : (signal.summary_items ?? []).length > 0 ? (
+              <ul className="mt-2 space-y-1.5">
+                {(signal.summary_items ?? []).map((item, index) => (
+                  <li key={`${index}-${item.name}`} className="grid grid-cols-1 gap-0.5 text-xs sm:grid-cols-[7rem_minmax(0,1fr)] sm:gap-x-2">
+                    <span className="font-bold text-slate-900 dark:text-white">
+                      {item.name}
+                      {item.level !== null && (
+                        <span className="ml-1 font-medium text-amber-700 dark:text-amber-400">（{item.level}）</span>
+                      )}
+                    </span>
+                    <span className="whitespace-pre-wrap break-words text-slate-600 dark:text-slate-300">{item.text}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : normalizeWhitespace(signal.title) !== normalizeWhitespace(signal.content) ? (
+              <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600 dark:text-slate-300">{signal.content}</p>
+            ) : null}
+            <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+              采集时间：{formatDateTime(signal.collected_at)}　发布时间：{formatDateTime(signal.published_at)}
+            </p>
+            {signal.url !== null && <p className="mt-1"><ExternalLink href={signal.url}>查看信号原文</ExternalLink></p>}
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
 );
 
 const SupplierAssociation = ({alert, event}: RiskDetailEvidenceSectionsProps) => (
@@ -518,14 +480,16 @@ const ScoreDetailSection = ({alert}: {readonly alert: RiskAlertRead}) => (
               <dl className={group.levelRow ? LEVEL_ROW_CLASS : DEFAULT_ROW_CLASS}>
                 {group.entries.map(([key, value]) => {
                 // 辅助说明（level_cap/forced_rule）与长文一样整宽另起一行，不占四个等级的位。
-                const wide = key === 'level_cap' || key === 'forced_rule' || isLongScoreText(key, value);
+                // 规则与维度三字段在宽屏始终同列，版本号靠列宽保持单行。
+                const compact = key === 'dimension' || key === 'rule_version' || key === 'engine';
+                const wide = !compact && (key === 'level_cap' || key === 'forced_rule' || isLongScoreText(key, value));
                 return (
                   <div key={key} className={`min-w-0 ${wide ? (group.levelRow ? 'col-span-4' : 'sm:col-span-2 lg:col-span-3') : ''}`}>
                     <dt className={`text-[11px] font-semibold text-slate-500 dark:text-slate-400 ${group.levelRow ? 'whitespace-nowrap' : ''}`}>{label(SCORE_DETAIL_LABELS, key)}</dt>
                     {key === 'forced_rule' && value !== null && typeof value === 'object' ? (
                       <dd className="mt-1"><ForcedRuleDetail value={value as Record<string, unknown>} /></dd>
                     ) : (
-                      <dd className={`break-words text-[13px] font-medium text-slate-800 dark:text-slate-200 ${wide ? 'mt-1 whitespace-pre-wrap' : 'font-mono font-bold'}`}>
+                      <dd className={`break-words text-[13px] font-medium text-slate-800 dark:text-slate-200 ${wide ? 'mt-1 whitespace-pre-wrap' : 'font-mono font-bold'} ${key === 'rule_version' ? 'break-all sm:whitespace-nowrap' : ''}`}>
                         {formatScoreDetailValue(key, value)}
                       </dd>
                     )}

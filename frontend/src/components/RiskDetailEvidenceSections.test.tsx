@@ -75,45 +75,6 @@ const event = (overrides: Partial<EventDetailRead> = {}): EventDetailRead => ({
 const renderSections = (overrides: {alert?: Partial<RiskAlertRead>; event?: Partial<EventDetailRead>} = {}) =>
   render(<RiskDetailEvidenceSections alert={alert(overrides.alert)} event={event(overrides.event)} />);
 
-/** 事件类型字段所在 dd 的文本（「事件类型」是 dt，紧随其后的 dd 才是值）。 */
-const eventCategoryText = (): string => {
-  const dt = screen.getByText('事件类型');
-  return (dt.parentElement?.querySelector('dd') as HTMLElement).textContent ?? '';
-};
-
-describe('RiskDetailEvidenceSections 行情事件类型标签（todo 19）', () => {
-  it('event_type=market 且细类为空时显示「市场行情」', () => {
-    renderSections({event: {event_type: 'market', event_subtype: null}});
-
-    expect(eventCategoryText()).toBe('市场行情');
-  });
-
-  it('event_type=exchange_rate 且细类为空时显示「汇率波动」', () => {
-    renderSections({event: {event_type: 'exchange_rate', event_subtype: null}});
-
-    expect(eventCategoryText()).toBe('汇率波动');
-  });
-
-  it.each([
-    ['commodity_price_move', '大宗商品价格异动'],
-    ['industry_market_move', '行业行情异动'],
-    ['fx_volatility', '汇率波动'],
-  ] as const)('细类 %s 显示「%s」（细类优先于类型）', (subtype, label) => {
-    renderSections({event: {event_type: 'market', event_subtype: subtype}});
-
-    expect(eventCategoryText()).toBe(label);
-  });
-
-  it('未收录的事件类型/细类回退原始枚举值（对抗：不臆造中文）', () => {
-    renderSections({event: {event_type: 'market_exchange', event_subtype: null}});
-    expect(eventCategoryText()).toBe('market_exchange');
-
-    cleanup();
-    renderSections({event: {event_type: 'market', event_subtype: 'rate_shock'}});
-    expect(eventCategoryText()).toBe('rate_shock');
-  });
-});
-
 describe('RiskDetailEvidenceSections 币种关联标签（todo 19）', () => {
   it('match_type=currency 显示「结算币种」', () => {
     renderSections({alert: {match_type: 'currency'}});
@@ -127,6 +88,28 @@ describe('RiskDetailEvidenceSections 币种关联标签（todo 19）', () => {
 
     const matchType = screen.getByText('匹配类型').parentElement as HTMLElement;
     expect(within(matchType).getByText('结算币种 + 国别')).toBeInTheDocument();
+  });
+
+  it('match_type=site_region 显示「省市区域」，证据粒度中文且隐藏内部编号', () => {
+    renderSections({
+      alert: {
+        match_type: 'site_region',
+        match_evidence: [{
+          object_type: 'site',
+          site_id: 243,
+          supplier_id: 135,
+          site_name: '浙江宁波',
+          event_location: '临海市',
+          method: 'text',
+          precision: 'region',
+        }],
+      },
+    });
+
+    expect(screen.getByText('省市区域')).toBeInTheDocument();
+    expect(screen.getByText('省级')).toBeInTheDocument();
+    expect(screen.queryByText('生产地点编号')).not.toBeInTheDocument();
+    expect(screen.queryByText('供应商编号')).not.toBeInTheDocument();
   });
 
   it('匹配证据键 currency 显示「币种」，object_type=currency 显示「结算币种」', () => {

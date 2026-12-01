@@ -2,7 +2,7 @@ import {cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter, Route, Routes, useNavigate} from 'react-router-dom';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import type {EventDetailRead, RiskAlertRead} from '../api';
+import type {EventDetailRead, RiskAlertRead, TycRiskReport} from '../api';
 import {RiskRouteView} from '../RiskRouteView';
 
 interface MockResponse {
@@ -71,8 +71,21 @@ const event = (id: number, overrides: Partial<EventDetailRead> = {}): EventDetai
   ...overrides,
 });
 
-/** 关联地点只展示命中供应商地点的那些：按地点名构造对应的 site 匹配证据。 */
-const alertWithSiteMatch = (id: number, locationName: string): RiskAlertRead => ({
+const tycReport: TycRiskReport = {
+  report_kind: 'supplier_profile',
+  company_name: '宁波鸿腾精密制造有限公司',
+  supplier_code: 'SUP-0001',
+  credit_code: null,
+  reg_status: '存续',
+  generated_at: '2026-12-01T03:33:00Z',
+  period_key: 'tyc:SUP-0001:2026-W49',
+  dimensions: [
+    {key: 'get_judicial_case', name: '司法解析', status: 'success', risk_level: '警示', hit: true, summary: '买卖合同纠纷 · 被告 · 2025-12-10', evidence_refs: [], raw_ref: null},
+    {key: 'get_tax_arrears', name: '欠税记录', status: 'success', risk_level: null, hit: false, summary: '未发现欠税记录', evidence_refs: [], raw_ref: null},
+  ],
+};
+
+/** 关联地点只展示命中供应商地点的那些：按地点名构造对应的 site 匹配证据。 */const alertWithSiteMatch = (id: number, locationName: string): RiskAlertRead => ({
   ...alert(id),
   match_evidence: [
     ...alert(id).match_evidence,
@@ -268,15 +281,27 @@ describe('RiskDetailView', () => {
     renderAt('/risks/7');
 
     expect(await screen.findAllByText(sameText)).toHaveLength(1);
-    // 事件类型/严重性走局部中文映射
-    expect(screen.getByText('天气预警')).toBeInTheDocument();
-    expect(screen.getByText('重大')).toBeInTheDocument();
     const detail = screen.getByText((_, node) => node?.textContent === '第一行正文\n第二行正文');
     expect(detail).toBeInTheDocument();
     expect(detail).toHaveClass('whitespace-pre-wrap');
   });
 
-  it('来源与多个信号各自使用清晰链接文案，不铺满完整 URL', async () => {
+  it('原始信号带完整报告时复用采集记录报告版式', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(alert(7)))
+      .mockResolvedValueOnce(response(event(70, {
+        signals: [{...event(70).signals[0], summary_items: [], report: tycReport}],
+      })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderAt('/risks/7');
+
+    expect(await screen.findByText('核查主体')).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: '命中风险'})).toBeInTheDocument();
+    expect(screen.getAllByText('司法解析').length).toBeGreaterThan(0);
+  });
+
+  it('多个信号各自使用清晰链接文案，不铺满完整 URL', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response(alert(7)))
       .mockResolvedValueOnce(response(event(70, {
@@ -289,10 +314,7 @@ describe('RiskDetailView', () => {
 
     renderAt('/risks/7');
 
-    const sourceLink = await screen.findByRole('link', {name: '查看来源原文'});
-    expect(sourceLink).toHaveAttribute('href', 'https://example.test/source-7');
-    expect(sourceLink).not.toHaveTextContent('example.test');
-    const signalLinks = screen.getAllByRole('link', {name: '查看信号原文'});
+    const signalLinks = await screen.findAllByRole('link', {name: '查看信号原文'});
     expect(signalLinks.map((link) => link.getAttribute('href'))).toEqual(['https://example.test/first', 'https://example.test/second']);
   });
 
@@ -369,12 +391,12 @@ describe('RiskDetailView', () => {
     expect(forcedRow).toHaveTextContent('规则名称：主体制裁强制规则');
     expect(forcedRow).toHaveTextContent('原始等级：P2');
     expect(forcedRow).toHaveTextContent('原始分数：55');
-    // 维度与封顶原因走局部映射，未知键保留原文
+    // 维度与封顶原因走局部映射；未登记审计键不再兜底成「其他」组
     expect(screen.getByText('供应商主体')).toBeInTheDocument();
     expect(screen.getByText('弱关联，最高 P2')).toBeInTheDocument();
-    expect(screen.getByText('其他')).toBeInTheDocument();
-    expect(screen.getByText('future_unknown_key')).toBeInTheDocument();
-    expect(screen.getByText('未来键值')).toBeInTheDocument();
+    expect(screen.queryByText('其他')).not.toBeInTheDocument();
+    expect(screen.queryByText('future_unknown_key')).not.toBeInTheDocument();
+    expect(screen.queryByText('未来键值')).not.toBeInTheDocument();
     // 不添加无口径百分比条
     expect(container.querySelector('progress')).toBeNull();
   });
@@ -434,7 +456,7 @@ describe('RiskDetailView', () => {
 
     expect(await screen.findByRole('heading', {name: '供应商 7'})).toBeInTheDocument();
     const headings = screen.getAllByRole('heading').map((node) => node.textContent?.trim() ?? '');
-    const order = ['供应商 7', '事件与来源', '原始信号', '供应商关联', '关联主体', '关联地点', '规则评分'];
+    const order = ['供应商 7', '原始信号', '供应商关联', '关联主体', '关联地点', '规则评分'];
     const positions = order.map((name) => headings.indexOf(name));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((left, right) => left - right));
@@ -591,10 +613,10 @@ describe('RiskDetailView', () => {
     expect(forcedRow).toHaveTextContent('规则名称：主体制裁强制规则');
     expect(forcedRow).toHaveTextContent('registry_no 精确匹配');
 
-    // 未知键兜底组同样参与组间分隔，不被丢弃
-    expect(screen.getByText('其他')).toBeInTheDocument();
-    expect(screen.getByText('future_unknown_key')).toBeInTheDocument();
-    expect(screen.getByText('未来键值')).toBeInTheDocument();
+    // 未登记审计键不再兜底成「其他」组
+    expect(screen.queryByText('其他')).not.toBeInTheDocument();
+    expect(screen.queryByText('future_unknown_key')).not.toBeInTheDocument();
+    expect(screen.queryByText('未来键值')).not.toBeInTheDocument();
   });
 
   it('快速切换 alertId 时忽略旧提醒响应', async () => {

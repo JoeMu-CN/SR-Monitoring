@@ -656,7 +656,7 @@ const RiskOverview = ({
   );
 };
 
-const ReportBody = ({report, truncated}: {readonly report: TycRiskReport; readonly truncated: boolean}) => {
+export const ReportBody = ({report, truncated}: {readonly report: TycRiskReport; readonly truncated: boolean}) => {
   const allHitFindings = report.dimensions.filter((finding) => finding.hit);
   const hitFindings = allHitFindings.filter((finding) => finding.key !== OVERVIEW_KEY);
   const hitEntries = buildHitEntries(hitFindings);

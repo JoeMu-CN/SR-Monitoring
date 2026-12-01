@@ -307,6 +307,8 @@ export interface EventSignalEvidence {
   readonly processing_state?: ProcessingState | null;
   /** 画像报告按命中维度拆好的条目；旧后端缺失该字段时回落 content。 */
   readonly summary_items?: readonly EventSignalSummaryItem[];
+  /** 完整画像报告；存在时前端复用采集记录报告版式。 */
+  readonly report?: TycRiskReport | null;
 }
 
 export interface EventEntityEvidence {

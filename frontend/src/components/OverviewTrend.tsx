@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import type {PointerEvent as ReactPointerEvent} from 'react';
-import type {DashboardTrendPoint} from '../api';
+import type {DashboardTrendPoint, DashboardWindowDays} from '../api';
 import {useIsDarkTheme} from '../hooks/useIsDarkTheme';
 
 /** 总览大屏趋势：按日新增提醒的连续折线。
@@ -14,6 +14,7 @@ const MAX_VISIBLE_DAYS = 14;
 const AXIS_WIDTH = 30;
 const PLOT_PADDING = {top: 16, right: 10, bottom: 20};
 const X_INSET = 8;
+const TREND_WINDOWS = [7, 30, 90] as const;
 
 const formatDay = (value: string): string => value.length >= 10 ? value.slice(5) : value;
 
@@ -35,9 +36,12 @@ const niceMax = (value: number): number => {
 interface OverviewTrendProps {
   readonly points: readonly DashboardTrendPoint[];
   readonly loading?: boolean;
+  /** 趋势窗口；控件已移入卡片标题栏，仍写回 URL。 */
+  readonly days: DashboardWindowDays;
+  readonly onDaysChange: (days: DashboardWindowDays) => void;
 }
 
-export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => {
+export const OverviewTrend = ({points, loading = false, days, onDaysChange}: OverviewTrendProps) => {
   const isDark = useIsDarkTheme();
   const palette = isDark
     ? {
@@ -154,16 +158,31 @@ export const OverviewTrend = ({points, loading = false}: OverviewTrendProps) => 
 
   return (
     <section className="flex h-full min-h-0 flex-col rounded-xl border border-slate-200/80 bg-white shadow-sm dark:border-sky-400/15 dark:bg-transparent dark:bg-[linear-gradient(180deg,rgba(12,30,54,0.8),rgba(6,14,27,0.6))] dark:shadow-none">
-      <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-2 dark:border-sky-400/10">
-        <div className="flex items-baseline gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-2 dark:border-sky-400/10">
+        <div className="flex flex-wrap items-baseline gap-2">
           <h2 className="text-[13px] font-bold tracking-[0.1em] text-slate-900 dark:text-sky-100">风险新增趋势</h2>
           <span className="text-[9px] tracking-[0.16em] text-slate-400 dark:text-sky-500/70">DAILY NEW ALERTS</span>
-        </div>
-        <div className="flex items-center gap-2">
           {canDrag && !loading && (
             <span className="font-mono text-[9px] text-slate-400 dark:text-sky-500/60">← 拖动查看往期 →</span>
           )}
-          <span className="font-mono text-[10px] text-slate-600 dark:text-sky-300/80">
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[9px] font-semibold text-slate-500 dark:border-sky-400/15 dark:bg-sky-400/5 dark:text-sky-300/80">
+            {TREND_WINDOWS.map((range) => (
+              <button
+                key={range}
+                type="button"
+                aria-pressed={days === range}
+                onClick={() => onDaysChange(range)}
+                className={`rounded px-2 py-0.5 transition ${days === range
+                  ? 'bg-[#007aff] font-bold text-white shadow-sm dark:bg-sky-400 dark:text-[#04111f]'
+                  : 'hover:text-slate-900 dark:hover:text-sky-100'}`}
+              >
+                {range} 天
+              </button>
+            ))}
+          </div>
+          <span className="w-[64px] whitespace-nowrap text-right font-mono text-[10px] text-slate-600 dark:text-sky-300/80">
             {loading ? '同步中…' : `合计 ${total.toLocaleString('zh-CN')} 条`}
           </span>
         </div>

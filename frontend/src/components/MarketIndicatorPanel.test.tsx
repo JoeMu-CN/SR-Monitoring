@@ -689,6 +689,24 @@ describe('行情监控面板：AI 解读', () => {
     expect(suggestions).toHaveTextContent('复核采购锁价窗口');
   });
 
+  it('解读展开后不出现免责文案（已取消）', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
+    vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({
+      enabled: true,
+      items: [insightItem({code: 'fut-CU', label: '沪铜主力'})],
+    }));
+
+    renderPanel();
+
+    await screen.findByText('沪铜主力');
+    await user.click(screen.getByTestId('market-insight-toggle-fut-CU'));
+
+    expect(screen.getByTestId('market-insight-report-fut-CU')).toBeInTheDocument();
+    expect(screen.queryByTestId('market-insight-disclaimer-fut-CU')).not.toBeInTheDocument();
+    expect(screen.queryByText(/不等同于风险判定/)).not.toBeInTheDocument();
+  });
+
   it('pending：不渲染解读折叠区，只显示「暂无解读」', async () => {
     const pendingResponse = insightResponse({
       enabled: true,
@@ -738,13 +756,13 @@ describe('行情监控面板：AI 解读', () => {
     const error = await screen.findByTestId('market-insight-error-fut-CU');
     expect(error).toHaveTextContent('解读生成失败');
     expect(error).toHaveTextContent('模型超时');
-    expect(error).toHaveTextContent('重新生成');
+    expect(error).toHaveTextContent('刷新图标');
     // 截断：不会把整段后端原因原样铺进卡片。
     expect(error.textContent?.length ?? 0).toBeLessThan(240);
     expect(screen.getByTestId('market-indicator-value-fut-CU')).toHaveTextContent(expectedValue(78_450));
   });
 
-  it('provider=fake 时状态条给出「本地模拟」徽标，真实 provider 不给', async () => {
+  it('provider=fake 时页签行给出「本地模拟」徽标，真实 provider 不给', async () => {
     vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
     vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({
       enabled: true,
@@ -756,7 +774,9 @@ describe('行情监控面板：AI 解读', () => {
 
     await screen.findByText('沪铜主力');
     expect(screen.getByTestId('market-insight-fake-badge')).toHaveTextContent('本地模拟');
-    expect(screen.getByTestId('market-insight-status-bar')).toHaveTextContent('AI 解读基于本页采集读数生成，不等同于风险判定');
+    // 状态条卡片已取消：时间信息与免责文案都不再出现在页签区。
+    expect(screen.queryByTestId('market-insight-status-bar')).not.toBeInTheDocument();
+    expect(screen.queryByText('数据截至')).not.toBeInTheDocument();
 
     // 换一个真实 provider：徽标不应残留（新实例重新走一次 GET）。
     cleanup();
@@ -801,7 +821,7 @@ describe('行情监控面板：AI 解读', () => {
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
-  it('生成中：卡片显示骨架，重新生成按钮禁用并显示「生成中…」', async () => {
+  it('生成中：卡片给旋转图标与「生成中…」，刷新按钮禁用', async () => {
     let settle!: (value: MarketInsightResponse) => void;
     vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
     vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({
@@ -822,9 +842,8 @@ describe('行情监控面板：AI 解读', () => {
     renderPanel();
 
     await screen.findByTestId('market-insight-generating-fut-CU');
-    const refresh = screen.getByTestId('market-insight-refresh');
-    expect(refresh).toBeDisabled();
-    expect(refresh).toHaveTextContent('生成中…');
+    expect(screen.getByTestId('market-insight-generating-fut-CU')).toHaveTextContent('AI 解读中…');
+    expect(screen.getByTestId('market-insight-refresh')).toBeDisabled();
 
     settle(insightResponse({items: [insightItem({code: 'fut-CU', label: '沪铜主力'})]}));
     await waitFor(() => expect(screen.queryByTestId('market-insight-generating-fut-CU')).not.toBeInTheDocument());
@@ -854,7 +873,7 @@ describe('行情监控面板：AI 解读', () => {
     expect(screen.getByTestId('market-insight-report-fut-CU')).toHaveTextContent('重新生成后的报告');
   });
 
-  it('生成失败只影响状态条：给出失败文案，读数与解读照常展示', async () => {
+  it('生成失败只在页签区提示：给出失败文案，读数与解读照常展示', async () => {
     const user = userEvent.setup();
     vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
     vi.spyOn(api.market, 'insights').mockResolvedValue(insightResponse({
@@ -890,7 +909,7 @@ describe('行情监控面板：AI 解读', () => {
     expect(generate).not.toHaveBeenCalled();
   });
 
-  it('解读接口 403：状态条给出无权限文案，不透出后端消息，读数不受影响', async () => {
+  it('解读接口 403：页签区给出无权限文案，不透出后端消息，读数不受影响', async () => {
     vi.spyOn(api.market, 'indicators').mockResolvedValue(listResponse([copper]));
     vi.spyOn(api.market, 'insights').mockRejectedValue(new ApiError(403, 'forbidden detail'));
 
@@ -901,6 +920,7 @@ describe('行情监控面板：AI 解读', () => {
     expect(error).toHaveTextContent('无权查看行情解读');
     expect(error).not.toHaveTextContent('forbidden detail');
     expect(screen.getByTestId('market-indicator-value-fut-CU')).toHaveTextContent(expectedValue(78_450));
-    expect(screen.getByTestId('market-insight-generated-at')).toHaveTextContent('尚未生成');
+    expect(screen.queryByTestId('market-insight-status-bar')).not.toBeInTheDocument();
+    expect(screen.queryByText('数据截至')).not.toBeInTheDocument();
   });
 });

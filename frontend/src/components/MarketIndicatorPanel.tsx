@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {createPortal} from 'react-dom';
-import {AlertTriangle, BarChart3, ChevronDown, Lightbulb, Sparkles, X} from 'lucide-react';
+import {AlertTriangle, BarChart3, ChevronDown, Lightbulb, RefreshCw, Sparkles, X} from 'lucide-react';
 import {
   api,
   ApiError,
@@ -205,17 +205,23 @@ const Sparkline = ({indicator}: {readonly indicator: MarketIndicatorItem}) => {
   );
 };
 
-/** 生成中的骨架：沿用面板现有的 animate-pulse + motion-reduce:animate-none 风格。 */
-const InsightSkeleton = ({code}: {readonly code: string}) => (
-  <div
-    role="status"
-    data-testid={`market-insight-generating-${code}`}
-    className="space-y-1.5 rounded-xl bg-slate-50 p-3 dark:bg-slate-900/50"
-  >
-    <span className="sr-only">AI 解读生成中…</span>
-    <div aria-hidden="true" className="h-2 w-4/5 animate-pulse rounded bg-slate-200 motion-reduce:animate-none dark:bg-slate-700" />
-    <div aria-hidden="true" className="h-2 w-full animate-pulse rounded bg-slate-200 motion-reduce:animate-none dark:bg-slate-700" />
-    <div aria-hidden="true" className="h-2 w-3/5 animate-pulse rounded bg-slate-200 motion-reduce:animate-none dark:bg-slate-700" />
+/**
+ * 生成中的行内动效：单行「⟳ Sparkles + AI 解读中…」。
+ * 行高与折叠态一致，替换前后卡片不会跳动；prefers-reduced-motion 时图标静止。
+ */
+const InsightGenerating = ({code}: {readonly code: string}) => (
+  <div className="border-t border-slate-200/70 pt-2 dark:border-slate-700/60">
+    <div
+      role="status"
+      data-testid={`market-insight-generating-${code}`}
+      className="flex min-h-7 w-full items-center gap-1.5 px-1 text-[12px] font-bold text-slate-600 dark:text-slate-300"
+    >
+      <Sparkles
+        aria-hidden="true"
+        className="h-3.5 w-3.5 shrink-0 animate-spin text-[#004782] motion-reduce:animate-none dark:text-blue-300"
+      />
+      AI 解读中…
+    </div>
   </div>
 );
 
@@ -232,7 +238,7 @@ interface MarketInsightBlockProps {
 const MarketInsightBlock = ({code, insight, generating}: MarketInsightBlockProps) => {
   const [expanded, setExpanded] = useState(false);
 
-  if (generating) return <InsightSkeleton code={code} />;
+  if (generating) return <InsightGenerating code={code} />;
   if (insight === null) return null;
 
   if (insight.status === 'pending') {
@@ -249,7 +255,7 @@ const MarketInsightBlock = ({code, insight, generating}: MarketInsightBlockProps
         <p className="text-[11px] font-semibold text-red-600 dark:text-red-400">
           解读生成失败{insight.error === null ? '' : `：${truncate(insight.error, 120)}`}
         </p>
-        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">可在页签顶部点「重新生成」重试。</p>
+        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">点页签右侧的刷新图标可重试。</p>
       </div>
     );
   }
@@ -934,73 +940,41 @@ const useMarketInsights = (active: boolean): MarketInsightsHookState => {
   return {response, loading, error, generating, generateError, refresh};
 };
 
-interface MarketInsightStatusBarProps {
-  readonly dataGeneratedAt: string | null;
-  readonly response: MarketInsightResponse | null;
-  readonly error: Error | null;
+interface MarketInsightControlsProps {
+  readonly provider: string | null;
   readonly generating: boolean;
-  readonly generateError: Error | null;
   readonly onRefresh: () => void;
 }
 
-/** 面板顶部状态条：数据截至 / 解读生成时间 / 重新生成 / 免责说明 / 本地模拟徽标。 */
-const MarketInsightStatusBar = ({
-  dataGeneratedAt,
-  response,
-  error,
-  generating,
-  generateError,
-  onRefresh,
-}: MarketInsightStatusBarProps) => (
-  <div
-    data-testid="market-insight-status-bar"
-    className="rounded-2xl border border-slate-200/80 bg-slate-50/80 px-4 py-3 shadow-sm backdrop-blur-md dark:border-slate-700/60 dark:bg-slate-800/60"
-  >
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-        数据截至
-        <span data-testid="market-insight-data-asof" className="ml-1 font-mono">
-          {formatDateTime(dataGeneratedAt)}
-        </span>
-      </p>
-      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-        解读生成时间
-        <span data-testid="market-insight-generated-at" className="ml-1 font-mono">
-          {response?.generated_at == null ? '尚未生成' : formatDateTime(response.generated_at)}
-        </span>
-      </p>
-      {response?.provider === 'fake' ? (
-        <span
-          data-testid="market-insight-fake-badge"
-          className="inline-flex items-center rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-700/60 dark:text-slate-300"
-        >
-          本地模拟
-        </span>
-      ) : null}
-      <button
-        type="button"
-        data-testid="market-insight-refresh"
-        disabled={generating}
-        onClick={onRefresh}
-        className="ml-auto inline-flex min-h-8 items-center rounded-xl border border-slate-200/80 bg-white px-3 py-1 text-[12px] font-bold text-[#004782] transition-colors hover:bg-slate-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004782] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none dark:border-slate-600 dark:bg-slate-700/60 dark:text-blue-300 dark:hover:bg-slate-700 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-slate-800"
+/**
+ * 页签行右侧的解读控制：本地模拟徽标 + 重新生成图标按钮。
+ * 不放数据截至/生成时间与免责文案——时间信息已移除，免责下沉到每张卡片的解读展开区。
+ */
+const MarketInsightControls = ({provider, generating, onRefresh}: MarketInsightControlsProps) => (
+  <>
+    {provider === 'fake' ? (
+      <span
+        data-testid="market-insight-fake-badge"
+        className="inline-flex items-center rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-700/60 dark:text-slate-300"
       >
-        {generating ? '生成中…' : '重新生成'}
-      </button>
-    </div>
-    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-      AI 解读基于本页采集读数生成，不等同于风险判定
-    </p>
-    {error !== null ? (
-      <p data-testid="market-insight-load-error" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-        {error instanceof ApiError && error.status === 403 ? '无权查看行情解读' : error.message}
-      </p>
+        本地模拟
+      </span>
     ) : null}
-    {generateError !== null ? (
-      <p data-testid="market-insight-generate-error" className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-        解读生成失败：{truncate(generateError.message, 120)}
-      </p>
-    ) : null}
-  </div>
+    <button
+      type="button"
+      data-testid="market-insight-refresh"
+      aria-label="重新生成 AI 解读"
+      title="重新生成 AI 解读"
+      disabled={generating}
+      onClick={onRefresh}
+      className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#004782] transition-colors hover:bg-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004782] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none dark:text-blue-300 dark:hover:bg-slate-700/60 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-slate-800"
+    >
+      <RefreshCw
+        aria-hidden="true"
+        className={`h-3.5 w-3.5 ${generating ? 'animate-spin motion-reduce:animate-none' : ''}`}
+      />
+    </button>
+  </>
 );
 
 /**
@@ -1126,63 +1100,77 @@ export const MarketIndicatorPanel = ({active}: {readonly active: boolean}) => {
         </div>
       ) : (
         <div className="space-y-4">
-          {/* 关闭态不渲染状态条；只有 GET 失败时例外，错误必须可见而不是被吞掉。 */}
-          {insightsEnabled || insights.error !== null ? (
-            <MarketInsightStatusBar
-              dataGeneratedAt={data?.generated_at ?? null}
-              response={insights.response}
-              error={insights.error}
-              generating={insights.generating}
-              generateError={insights.generateError}
-              onRefresh={insights.refresh}
-            />
-          ) : null}
           {/*
-            内层分类切换（分段控件）：外层是「政策/行业/行情」下划线页签，这里改为分组页签，
-            一次只渲染当前分类，避免三组长列表把关键读数淹没。
+            分类切换与解读控制同一行：状态条卡片已取消，只保留「本地模拟」徽标与刷新图标；
+            数据截至/生成时间不再展示，免责文案下沉到每张卡片的解读展开区底部。
           */}
-          <div
-            role="tablist"
-            aria-label="指标分类"
-            data-testid="market-indicator-group-tabs"
-            className="flex flex-wrap gap-1 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-1 dark:border-slate-700/60 dark:bg-slate-800/60"
-          >
-            {groups.map((group, index) => {
-              const selected = group.key === activeKey;
-              return (
-                <button
-                  key={group.key}
-                  id={`market-group-tab-${group.key}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  aria-label={group.label}
-                  aria-controls={`market-group-panel-${group.key}`}
-                  tabIndex={selected ? 0 : -1}
-                  data-testid={`market-group-tab-${group.key}`}
-                  ref={(node) => {
-                    tabRefs.current[group.key] = node;
-                  }}
-                  onClick={() => setSelectedKey(group.key)}
-                  onKeyDown={(event) => handleGroupKeyDown(event, index)}
-                  className={`inline-flex min-h-9 items-center whitespace-nowrap rounded-xl px-3 py-1.5 text-[12px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004782] focus-visible:ring-offset-1 focus-visible:ring-offset-slate-50 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-slate-800 ${
-                    selected
-                      ? 'bg-white text-[#004782] shadow-sm ring-1 ring-slate-200/70 dark:bg-slate-700 dark:text-blue-300 dark:ring-slate-600'
-                      : 'text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700/60 dark:hover:text-white'
-                  }`}
-                >
-                  <span>{group.label}</span>
-                  <span
-                    data-testid={`market-group-count-${group.key}`}
-                    aria-hidden="true"
-                    className="ml-1 font-mono text-[11px] font-semibold text-slate-400 dark:text-slate-500"
+          <div className="flex flex-wrap items-center gap-2">
+            {/*
+              内层分类切换（分段控件）：外层是「政策/行业/行情」下划线页签，这里改为分组页签，
+              一次只渲染当前分类，避免三组长列表把关键读数淹没。
+            */}
+            <div
+              role="tablist"
+              aria-label="指标分类"
+              data-testid="market-indicator-group-tabs"
+              className="flex flex-wrap gap-1 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-1 dark:border-slate-700/60 dark:bg-slate-800/60"
+            >
+              {groups.map((group, index) => {
+                const selected = group.key === activeKey;
+                return (
+                  <button
+                    key={group.key}
+                    id={`market-group-tab-${group.key}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-label={group.label}
+                    aria-controls={`market-group-panel-${group.key}`}
+                    tabIndex={selected ? 0 : -1}
+                    data-testid={`market-group-tab-${group.key}`}
+                    ref={(node) => {
+                      tabRefs.current[group.key] = node;
+                    }}
+                    onClick={() => setSelectedKey(group.key)}
+                    onKeyDown={(event) => handleGroupKeyDown(event, index)}
+                    className={`inline-flex min-h-9 items-center whitespace-nowrap rounded-xl px-3 py-1.5 text-[12px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004782] focus-visible:ring-offset-1 focus-visible:ring-offset-slate-50 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-slate-800 ${
+                      selected
+                        ? 'bg-white text-[#004782] shadow-sm ring-1 ring-slate-200/70 dark:bg-slate-700 dark:text-blue-300 dark:ring-slate-600'
+                        : 'text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700/60 dark:hover:text-white'
+                    }`}
                   >
-                    {group.items.length}
-                  </span>
-                </button>
-              );
-            })}
+                    <span>{group.label}</span>
+                    <span
+                      data-testid={`market-group-count-${group.key}`}
+                      aria-hidden="true"
+                      className="ml-1 font-mono text-[11px] font-semibold text-slate-400 dark:text-slate-500"
+                    >
+                      {group.items.length}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {insightsEnabled ? (
+              <div className="ml-auto flex items-center gap-1.5">
+                <MarketInsightControls
+                  provider={insights.response?.provider ?? null}
+                  generating={insights.generating}
+                  onRefresh={insights.refresh}
+                />
+              </div>
+            ) : null}
           </div>
+          {insights.error !== null ? (
+            <p data-testid="market-insight-load-error" className="text-[11px] text-red-600 dark:text-red-400">
+              {insights.error instanceof ApiError && insights.error.status === 403 ? '无权查看行情解读' : insights.error.message}
+            </p>
+          ) : null}
+          {insights.generateError !== null ? (
+            <p data-testid="market-insight-generate-error" className="text-[11px] text-red-600 dark:text-red-400">
+              解读生成失败：{truncate(insights.generateError.message, 120)}
+            </p>
+          ) : null}
 
           {/* 三个分类面板都常驻挂载、非当前项 hidden：与外层页签同一套 aria 关联，`aria-controls` 始终指向存在的元素。 */}
           {groups.map((group) => {

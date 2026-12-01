@@ -643,13 +643,25 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
         <div className="flex flex-wrap items-center justify-end gap-2">
           <span className="text-xs text-slate-500 mr-1">当前权限：{role === 'admin' ? '风险运营管理' : '只读'}</span>
           {role === 'admin' && (
-            <button
-              type="button"
-              onClick={() => void loadAudit()}
-              className="border border-[#c2c6d2] dark:border-slate-700 bg-white dark:bg-slate-900 rounded-lg px-3 py-2 text-xs font-bold hover:bg-[#ecf4ff] dark:hover:bg-slate-800"
-            >
-              修改日志
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => void loadAudit()}
+                className="border border-[#c2c6d2] dark:border-slate-700 bg-white dark:bg-slate-900 rounded-lg px-3 py-2 text-xs font-bold hover:bg-[#ecf4ff] dark:hover:bg-slate-800"
+              >
+                修改日志
+              </button>
+              {/* 页面级动作统一放页头最右侧：过滤配置是低频全局设置，与审计入口同区，
+                  下方操作行只保留全量刷新与运行结果，避免右侧被消息挤占。 */}
+              <button
+                type="button"
+                onClick={() => setShowFilterConfig(true)}
+                className="flex items-center gap-1.5 border border-[#c2c6d2] dark:border-slate-700 bg-white dark:bg-slate-900 rounded-lg px-3 py-2 text-xs font-bold hover:bg-[#ecf4ff] dark:hover:bg-slate-800"
+              >
+                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">filter_alt</span>
+                信号过滤配置
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -723,14 +735,6 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
             >
               <span className={`material-symbols-outlined text-[16px] ${runAllLoading ? 'animate-spin' : ''}`}>{runAllLoading ? 'sync' : 'refresh'}</span>
               {runAllLoading ? '全量刷新中…（串行采集，请稍候）' : '全量刷新所有信息源'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowFilterConfig(true)}
-              className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white/80 px-4 py-2 text-[12px] font-bold text-[#424751] shadow-sm backdrop-blur-md transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">filter_alt</span>
-              信号过滤配置
             </button>
           </div>
           {runAllMsg && (

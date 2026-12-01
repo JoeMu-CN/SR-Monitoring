@@ -1531,7 +1531,7 @@ describe('信息源列表信息架构与操作区', () => {
     expect(onRefreshSources).toHaveBeenCalledWith();
   });
 
-  it('管理员可从刷新按钮同一行打开信号过滤配置弹窗，viewer 无该入口', async () => {
+  it('管理员可从页头最右侧打开信号过滤配置弹窗，viewer 无该入口', async () => {
     vi.spyOn(api.filterConfig, 'get').mockResolvedValue({
       high_impact: ['cbam'],
       priority_countries: ['JP'],
@@ -1541,7 +1541,18 @@ describe('信息源列表信息架构与操作区', () => {
     const {unmount} = renderView([source], 'admin');
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole('button', {name: '信号过滤配置'}));
+    const auditButton = screen.getByRole('button', {name: '修改日志'});
+    const filterButton = screen.getByRole('button', {name: '信号过滤配置'});
+    // 与「修改日志」同处页头右侧，且位于其后（页面最右）；不再与全量刷新同一行。
+    expect(filterButton.parentElement).toBe(auditButton.parentElement);
+    expect(
+      auditButton.compareDocumentPosition(filterButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(filterButton.parentElement).not.toBe(
+      screen.getByRole('button', {name: /全量刷新所有信息源/}).parentElement,
+    );
+
+    await user.click(filterButton);
 
     expect(await screen.findByRole('dialog', {name: '信号过滤配置'})).toBeInTheDocument();
     expect(

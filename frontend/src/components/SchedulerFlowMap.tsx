@@ -137,6 +137,39 @@ const roundedPath = (points: readonly Point[], radius = 8): string => {
   return d;
 };
 
+const polylineLength = (points: readonly Point[]): number => {
+  const pts = dedupePoints(points);
+  let total = 0;
+  for (let i = 1; i < pts.length; i += 1) {
+    total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  }
+  return total;
+};
+
+const sampleCubic = (start: Point, controlA: Point, controlB: Point, end: Point, steps = 28): Point[] => {
+  const points: Point[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const mt = 1 - t;
+    points.push({
+      x: mt ** 3 * start.x + 3 * mt ** 2 * t * controlA.x + 3 * mt * t ** 2 * controlB.x + t ** 3 * end.x,
+      y: mt ** 3 * start.y + 3 * mt ** 2 * t * controlA.y + 3 * mt * t ** 2 * controlB.y + t ** 3 * end.y,
+    });
+  }
+  return points;
+};
+
+/** 单段平滑曲线：两端水平进入，避免折线在节点前合并成硬拐角。 */
+const smoothCurve = (start: Point, end: Point): {d: string; points: Point[]} => {
+  const handle = Math.max(28, Math.abs(end.x - start.x) * 0.55);
+  const controlA = {x: start.x + handle, y: start.y};
+  const controlB = {x: end.x - handle, y: end.y};
+  return {
+    d: `M ${start.x} ${start.y} C ${controlA.x} ${controlA.y}, ${controlB.x} ${controlB.y}, ${end.x} ${end.y}`,
+    points: sampleCubic(start, controlA, controlB, end),
+  };
+};
+
 const pointAtProgress = (points: readonly Point[], t: number): Point => {
   const pts = dedupePoints(points);
   if (pts.length === 0) return {x: 0, y: 0};
@@ -220,10 +253,6 @@ export const buildFlowLayout = (
 
   const hubCenterY = hub.top + hub.height / 2;
   const consumeCenterY = consume.top + consume.height / 2;
-  const mergeGap = Math.max(20, hub.left - (sourceRects[0].rect.left + sourceRects[0].rect.width));
-  const fanGap = Math.max(20, outputRects[0].rect.left - (consume.left + consume.width));
-  const mergeBusX = sourceRects[0].rect.left + sourceRects[0].rect.width + mergeGap / 2;
-  const fanBusX = consume.left + consume.width + fanGap / 2;
   const mergeState: FlowNodeStatus = sourceRects.some((item) => item.node.status === 'running')
     ? 'running'
     : sourceRects.some((item) => item.node.status === 'error')
@@ -239,57 +268,68 @@ export const buildFlowLayout = (
   const ports: (Point & {state: FlowNodeStatus})[] = [];
   const routes: ParticleRoute[] = [];
 
-  // 汇合：每个来源画一条完整折线（经过总线再进入池），圆角由 roundedPath 统一处理。
-  for (const item of sourceRects) {
+  // 来源到信号池：每条线独立进入池左缘，中间线水平，上下线对称。
+  const orderedSources = [...sourceRects].sort((left, right) => left.rect.top - right.rect.top);
+  const middleSource = orderedSources[Math.floor((orderedSources.length - 1) / 2)];
+  const middleY = middleSource === undefined
+    ? hubCenterY
+    : middleSource.rect.top + middleSource.rect.height / 2;
+  const sourceAnchorOffsets = orderedSources.length <= 1
+    ? [0]
+    : orderedSources.length === 2
+      ? [-16, 16]
+      : [-24, 0, 24];
+  orderedSources.forEach((item, index) => {
     const right = item.rect.left + item.rect.width;
     const y = item.rect.top + item.rect.height / 2;
-    const points = dedupePoints([
-      {x: right, y},
-      {x: mergeBusX, y},
-      {x: mergeBusX, y: hubCenterY},
-      {x: hub.left, y: hubCenterY},
-    ]);
-    basePaths.push({id: `merge-${item.key}`, d: roundedPath(points), state: mergeState});
+    const anchorY = middleY + (sourceAnchorOffsets[index] ?? 0);
+    const start = {x: right, y};
+    const end = {x: hub.left, y: anchorY};
+    const curve = smoothCurve(start, end);
+    basePaths.push({id: `merge-${item.key}`, d: curve.d, state: mergeState});
     ports.push({x: right, y, state: item.node.status});
-    routes.push({id: `source-${item.key}`, points, sourceKey: item.key, targetKey: 'hub'});
-  }
-  ports.push({x: hub.left, y: hubCenterY, state: mergeState});
-  ports.push({x: hub.left + hub.width, y: hubCenterY, state: consumeState});
+    ports.push({x: hub.left, y: anchorY, state: mergeState});
+    routes.push({id: `source-${item.key}`, points: curve.points, sourceKey: item.key, targetKey: 'hub'});
+  });
 
   const hubRight = hub.left + hub.width;
   const consumeLeft = consume.left;
-  const hubConsumePoints = dedupePoints([
+  const hubConsumePoints = smoothCurve(
     {x: hubRight, y: hubCenterY},
     {x: consumeLeft, y: consumeCenterY},
-  ]);
-  basePaths.push({id: 'hub-consume', d: roundedPath(hubConsumePoints), state: consumeState});
+  );
+  basePaths.push({id: 'hub-consume', d: hubConsumePoints.d, state: consumeState});
+  ports.push({x: hubRight, y: hubCenterY, state: consumeState});
   ports.push({x: consumeLeft, y: consumeCenterY, state: consumeState});
-  routes.push({id: 'hub-consume', points: hubConsumePoints, sourceKey: 'hub', targetKey: 'consume'});
+  routes.push({id: 'hub-consume', points: hubConsumePoints.points, sourceKey: 'hub', targetKey: 'consume'});
 
-  // 分叉：每个产出画一条完整折线（从消费节点经过总线），分支拐角为圆角。
+  // 消费到产出：每条线从消费节点右缘的不同锚点出发，独立进入目标；中间线水平。
   const consumeRight = consume.left + consume.width;
-  for (const item of outputRects) {
+  const orderedOutputs = [...outputRects].sort((left, right) => left.rect.top - right.rect.top);
+  const outputStartOffsets = orderedOutputs.length <= 1
+    ? [0]
+    : orderedOutputs.length === 2
+      ? [-14, 14]
+      : [-18, 0, 18];
+  orderedOutputs.forEach((item, index) => {
     const y = item.rect.top + item.rect.height / 2;
-    const points = dedupePoints([
-      {x: consumeRight, y: consumeCenterY},
-      {x: fanBusX, y: consumeCenterY},
-      {x: fanBusX, y},
-      {x: item.rect.left, y},
-    ]);
-    basePaths.push({id: `fan-${item.key}`, d: roundedPath(points), state: consumeState});
-    ports.push({x: item.rect.left, y, state: item.node.status});
-    routes.push({id: `output-${item.key}`, points, sourceKey: 'consume', targetKey: item.key});
-  }
-  ports.push({x: consumeRight, y: consumeCenterY, state: consumeState});
+    const start = {x: consumeRight, y: consumeCenterY + (outputStartOffsets[index] ?? 0)};
+    const end = {x: item.rect.left, y};
+    const curve = smoothCurve(start, end);
+    basePaths.push({id: `fan-${item.key}`, d: curve.d, state: consumeState});
+    ports.push({x: start.x, y: start.y, state: consumeState});
+    ports.push({x: end.x, y: end.y, state: item.node.status});
+    routes.push({id: `output-${item.key}`, points: curve.points, sourceKey: 'consume', targetKey: item.key});
+  });
 
   // 第 5 行：三个主独立排期任务的关联线。节点缺失时不画线，也不产生光点路线。
   const auxByKey = new Map(auxNodes.map((node) => [node.key, node]));
-  const addAuxPath = (key: string, points: readonly Point[], port: Point, sourceKey: string): void => {
+  const addAuxPath = (key: string, points: readonly Point[], port: Point, sourceKey: string, path?: string): void => {
     const auxNode = auxByKey.get(key);
     if (auxNode === undefined) return;
     const pts = dedupePoints(points);
     if (pts.length < 2) return;
-    basePaths.push({id: `aux-${key}`, d: roundedPath(pts), state: auxNode.status, aux: true});
+    basePaths.push({id: `aux-${key}`, d: path ?? roundedPath(pts), state: auxNode.status, aux: true});
     ports.push({x: port.x, y: port.y, state: auxNode.status});
     routes.push({id: `aux-${key}`, points: pts, sourceKey, targetKey: key});
   };
@@ -309,16 +349,17 @@ export const buildFlowLayout = (
   const monthlyRect = rectOf('monthly');
   const notifyRect = rectOf('notify');
   if (monthlyRect !== null && notifyRect !== null) {
-    // 走 03/04 列间隙：从提醒推送左侧出发，下到月报卡片，再横向进入卡片左侧。
+    // 从提醒推送左侧出发，在 03/04 列间隙内走一条浅弧，避免大 C 形和直角拐点。
     const notifyY = notifyRect.top + notifyRect.height / 2;
     const monthY = monthlyRect.top + monthlyRect.height / 2;
-    const laneX = monthlyRect.left - 14;
-    addAuxPath('monthly', [
-      {x: notifyRect.left, y: notifyY},
-      {x: laneX, y: notifyY},
-      {x: laneX, y: monthY},
-      {x: monthlyRect.left, y: monthY},
-    ], {x: monthlyRect.left, y: monthY}, 'notify');
+    const start = {x: notifyRect.left, y: notifyY};
+    const end = {x: monthlyRect.left, y: monthY};
+    const bend = 32;
+    const controlA = {x: start.x - bend, y: start.y};
+    const controlB = {x: end.x - bend, y: end.y};
+    const points = sampleCubic(start, controlA, controlB, end);
+    const d = `M ${start.x} ${start.y} C ${controlA.x} ${controlA.y}, ${controlB.x} ${controlB.y}, ${end.x} ${end.y}`;
+    addAuxPath('monthly', points, end, 'notify', d);
   }
 
   return {width, height, basePaths, ports, routes};
@@ -352,8 +393,8 @@ interface FlowParticlesProps {
 }
 
 const AMBIENT_INTERVAL_SECONDS = 3.2;
-const AMBIENT_SPEED = 1 / 3.6;
-const TRIGGER_SPEED = 1 / 2.4;
+/** 所有光点共用同一像素速度；路程越长，耗时按比例增加。 */
+const PARTICLE_PX_PER_SECOND = 90;
 
 const FlowParticles = ({
   layout,
@@ -376,11 +417,12 @@ const FlowParticles = ({
   }, [onArrive]);
 
   const spawnParticle = useCallback((route: ParticleRoute, kind: ParticleKind) => {
+    const length = Math.max(1, polylineLength(route.points));
     particlesRef.current.push({
       route,
       kind,
       t: 0,
-      speed: kind === 'trigger' ? TRIGGER_SPEED : AMBIENT_SPEED,
+      speed: PARTICLE_PX_PER_SECOND / length,
       arrived: false,
     });
     if (particlesRef.current.length > 28) particlesRef.current.shift();
@@ -403,9 +445,12 @@ const FlowParticles = ({
 
     let nextAmbientAt = performance.now() / 1000 + 1.1;
     let ambientIndex = 0;
+    let lastFrameAt = performance.now();
 
     const draw = (frameNow: number) => {
       const seconds = frameNow / 1000;
+      const deltaSeconds = Math.min(0.05, Math.max(0, (frameNow - lastFrameAt) / 1000));
+      lastFrameAt = frameNow;
       context.clearRect(0, 0, layout.width, layout.height);
 
       const routes = routesRef.current;
@@ -416,31 +461,42 @@ const FlowParticles = ({
       }
 
       particlesRef.current = particlesRef.current.filter((particle) => particle.t < 1);
+      const isDark = document.documentElement.classList.contains('dark');
       for (const particle of particlesRef.current) {
-        particle.t = Math.min(1.01, particle.t + (1 / 60) * particle.speed);
+        particle.t = Math.min(1.01, particle.t + deltaSeconds * particle.speed);
         if (!particle.arrived && particle.t >= 0.985) {
           particle.arrived = true;
           onArriveRef.current(particle.route.targetKey, particle.kind);
         }
         const point = pointAtProgress(particle.route.points, particle.t);
         const isTrigger = particle.kind === 'trigger';
-        const color = isTrigger ? '#ffd60a' : '#e8f0fb';
+        const color = isTrigger
+          ? (isDark ? '#ffd60a' : '#b45309')
+          : (isDark ? '#9bd7ff' : '#005f9e');
+        const haloColor = isTrigger
+          ? (isDark ? '#6e5510' : '#f0b45c')
+          : (isDark ? '#2d6589' : '#8bc4ee');
+        context.globalAlpha = isTrigger ? 0.26 : 0.16;
+        context.fillStyle = haloColor;
+        context.beginPath();
+        context.arc(point.x, point.y, isTrigger ? 8 : 6, 0, Math.PI * 2);
+        context.fill();
         if (isTrigger) {
           for (const offset of [0.02, 0.042]) {
             const trailPoint = pointAtProgress(particle.route.points, Math.max(0, particle.t - offset));
             context.beginPath();
-            context.globalAlpha = 0.2;
+            context.globalAlpha = 0.18;
             context.fillStyle = color;
             context.arc(trailPoint.x, trailPoint.y, 2.4, 0, Math.PI * 2);
             context.fill();
           }
         }
-        context.globalAlpha = isTrigger ? 0.98 : 0.7;
+        context.globalAlpha = isTrigger ? 0.98 : 0.82;
         context.beginPath();
         context.fillStyle = color;
-        context.shadowColor = color;
-        context.shadowBlur = isTrigger ? 10 : 5;
-        context.arc(point.x, point.y, isTrigger ? 4 : 2.2, 0, Math.PI * 2);
+        context.shadowColor = haloColor;
+        context.shadowBlur = isTrigger ? 10 : 6;
+        context.arc(point.x, point.y, isTrigger ? 3.4 : 2.2, 0, Math.PI * 2);
         context.fill();
         context.shadowBlur = 0;
         context.globalAlpha = 1;
@@ -722,7 +778,7 @@ const NodeDetail = ({
 };
 
 export const SchedulerFlowMap = ({model, asOf, live}: SchedulerFlowMapProps) => {
-  const [selectedKey, setSelectedKey] = useState('consume');
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [layout, setLayout] = useState<FlowLayout>(EMPTY_LAYOUT);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const nodeRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -761,6 +817,7 @@ export const SchedulerFlowMap = ({model, asOf, live}: SchedulerFlowMapProps) => 
     setFlashes(next);
     const existing = flashTimers.current.get(key);
     if (existing !== undefined) window.clearTimeout(existing);
+    const duration = color === 'yellow' ? 950 : 700;
     const timer = window.setTimeout(() => {
       if (flashRef.current[key] !== color) return;
       const copy = {...flashRef.current};
@@ -768,7 +825,7 @@ export const SchedulerFlowMap = ({model, asOf, live}: SchedulerFlowMapProps) => 
       flashRef.current = copy;
       setFlashes(copy);
       flashTimers.current.delete(key);
-    }, 700);
+    }, duration);
     flashTimers.current.set(key, timer);
   }, []);
 
@@ -778,8 +835,9 @@ export const SchedulerFlowMap = ({model, asOf, live}: SchedulerFlowMapProps) => 
   }, []);
 
   useEffect(() => {
+    if (selectedKey === null) return;
     const nodes = [...model.nodes, ...model.aux];
-    if (!nodes.some((node) => node.key === selectedKey)) setSelectedKey('hub');
+    if (!nodes.some((node) => node.key === selectedKey)) setSelectedKey(null);
   }, [model, selectedKey]);
 
   useEffect(() => {
@@ -865,9 +923,12 @@ export const SchedulerFlowMap = ({model, asOf, live}: SchedulerFlowMapProps) => 
     return () => observer.disconnect();
   }, [measure]);
 
-  const selectedNode = [...model.nodes, ...model.aux].find((node) => node.key === selectedKey)
-    ?? model.nodes.find((node) => node.key === 'hub')
-    ?? model.nodes[0];
+  const selectNode = useCallback((key: string) => {
+    setSelectedKey((current) => (current === key ? null : key));
+  }, []);
+  const selectedNode = selectedKey === null
+    ? undefined
+    : [...model.nodes, ...model.aux].find((node) => node.key === selectedKey);
   return (
     <section className="sflow" data-testid="scheduler-flow-map" data-live={live ? 'true' : 'false'}>
       <div className="sflow-toolbar">
@@ -886,9 +947,6 @@ export const SchedulerFlowMap = ({model, asOf, live}: SchedulerFlowMapProps) => 
             <div className="sflow-label sflow-label--signal"><b>02</b> 信号池 <span /></div>
             <div className="sflow-label sflow-label--process"><b>03</b> 信号处理 <span /></div>
             <div className="sflow-label sflow-label--output"><b>04</b> 产出 <span /></div>
-
-            {/* 只扫网络底板：位于连线之上、卡片之下，不覆盖任何文字。 */}
-            <div className="sflow-scanline" aria-hidden="true" />
 
             <svg className="sflow-edges" width={layout.width || '100%'} height={layout.height || '100%'} aria-hidden="true">
               {layout.basePaths.map((path) => (
@@ -933,7 +991,7 @@ export const SchedulerFlowMap = ({model, asOf, live}: SchedulerFlowMapProps) => 
                     live={live}
                     selected={node.key === selectedKey}
                     flash={flashes[node.key]}
-                    onSelect={setSelectedKey}
+                    onSelect={selectNode}
                     registerRef={registerRef}
                     testId={auxSlot === undefined ? undefined : `scheduler-flow-aux-${node.key}`}
                   />
@@ -950,7 +1008,7 @@ export const SchedulerFlowMap = ({model, asOf, live}: SchedulerFlowMapProps) => 
                   type="button"
                   data-testid={`scheduler-flow-aux-${node.key}`}
                   aria-pressed={node.key === selectedKey}
-                  onClick={() => setSelectedKey(node.key)}
+                  onClick={() => selectNode(node.key)}
                   className={`sflow-aux-chip sflow-state--${node.status} ${node.key === selectedKey ? 'is-selected' : ''} ${flashes[node.key] === undefined ? '' : `is-flash-${flashes[node.key]}`}`}
                 >
                   <span className="sflow-node-dot" />

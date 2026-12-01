@@ -185,11 +185,11 @@ describe('调度器实况页外壳', () => {
     expect(screen.getByTestId('scheduler-flow-node-hub')).toHaveTextContent('42');
   });
 
-  it('网络节点状态来自快照：source 执行中、tyc 错过、notify 无近期记录', () => {
+  it('网络节点状态来自快照：source 执行中、tyc 错过、notify 无执行记录', () => {
     renderLive(readySnapshot());
     expect(screen.getByTestId('scheduler-flow-node-source')).toHaveTextContent('执行中');
     expect(screen.getByTestId('scheduler-flow-node-tyc')).toHaveTextContent('错过执行');
-    expect(screen.getByTestId('scheduler-flow-node-notify')).toHaveTextContent('无近期记录');
+    expect(screen.getByTestId('scheduler-flow-node-notify')).toHaveTextContent('无执行记录');
     expect(screen.getByTestId('scheduler-flow-node-consume')).toHaveTextContent('执行中');
   });
 
@@ -235,6 +235,13 @@ describe('调度器实况页外壳', () => {
 });
 
 describe('节点最近执行', () => {
+  it('进入页面不默认选中节点，也不提前请求执行历史', () => {
+    const spy = vi.spyOn(api, 'schedulerJobRuns');
+    renderLive(readySnapshot());
+    expect(screen.queryByTestId('scheduler-flow-detail')).not.toBeInTheDocument();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it('选中单任务节点时按需请求最近 5 次执行，并替换重复的下次/上次字段', async () => {
     const spy = vi.spyOn(api, 'schedulerJobRuns').mockResolvedValue({
       job_id: 'collect',
@@ -320,8 +327,8 @@ describe('节点最近执行', () => {
     const detail = screen.getByTestId('scheduler-flow-detail');
     expect(within(detail).getByText('工信部 采集')).toBeInTheDocument();
     expect(within(detail).getByText('抓取 20 条，新增 5 条')).toBeInTheDocument();
-    // 默认选中的单任务会请求一次；聚合节点不为 19 个成员逐个请求。
-    expect(spy.mock.calls.map((call) => call[0])).toEqual(['signal-consume']);
+    // 不再默认选中，聚合节点也不为成员逐个请求。
+    expect(spy.mock.calls.map((call) => call[0])).toEqual([]);
   });
 
   it('切换节点中止上一请求，且不把上一节点的结果显示在新节点下', async () => {
@@ -338,11 +345,9 @@ describe('节点最近执行', () => {
     fireEvent.click(screen.getByTestId('scheduler-flow-node-collect'));
     const detail = screen.getByTestId('scheduler-flow-detail');
     expect(await within(detail).findByText('采集完成')).toBeInTheDocument();
-    expect(signals[0].aborted).toBe(true);
-
     fireEvent.click(screen.getByTestId('scheduler-flow-node-notify'));
-    expect(signals[1].aborted).toBe(true);
-    expect(signals[2].aborted).toBe(false);
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
     expect(within(detail).queryByText('采集完成')).not.toBeInTheDocument();
     expect(within(detail).getByText('正在读取最近执行…')).toBeInTheDocument();
   });
@@ -459,10 +464,8 @@ describe('独立排期卫星节点', () => {
     expect(auxPaths[0].d).toBe('M 378 232 L 378 310');
     // 垂直连接：消费底部中心 -> 优先级老化顶部中心。
     expect(auxPaths[1].d).toBe('M 641 206 L 641 310');
-    // 正交连接：提醒推送左侧 -> 03/04 列间隙 -> 月报左侧（不穿卡）。
-    expect(auxPaths[2].d.startsWith('M 794 78')).toBe(true);
-    expect(auxPaths[2].d.endsWith('L 794 348')).toBe(true);
-    expect(auxPaths[2].d).toContain('780');
+    // 内侧弧线：提醒推送左侧 -> 向 03/04 列间隙鼓出 32px -> 月报左侧。
+    expect(auxPaths[2].d).toBe('M 794 78 C 762 78, 762 348, 794 348');
 
     const auxRoutes = layout.routes.filter((route) => route.id.startsWith('aux-'));
     expect(auxRoutes.map((route) => route.targetKey)).toEqual(['cleanup', 'aging', 'monthly']);

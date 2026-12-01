@@ -1294,8 +1294,10 @@ export interface MonitoringSchedulerHealth {
   readonly current_work: readonly MonitoringSchedulerWork[];
   /** 已注册的计划任务及下一次触发时间；[] 表示暂无排期。 */
   readonly scheduled_jobs: readonly MonitoringScheduledJob[];
-  /** 最近执行记录（已落库事实）；[] 表示暂无历史。 */
+  /** 最近执行记录（已落库事实）；最多 30 条，供近期执行/诊断使用。 */
   readonly recent_runs: readonly MonitoringScheduledRun[];
+  /** 每个 job 的最新一条执行记录；用于节点“上次”，不受 30 条窗口和 notify 排除影响。 */
+  readonly latest_runs?: readonly MonitoringScheduledRun[];
 }
 
 export interface MonitoringProcessingRun {

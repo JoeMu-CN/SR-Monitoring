@@ -214,6 +214,29 @@ def _run_read(row: SchedulerJobRun) -> SchedulerJobRunRead | None:
     )
 
 
+def _latest_runs(session: Session) -> list[SchedulerJobRunRead]:
+    """每个 job 的最新一条执行历史（包含 notify），用于节点卡片“上次”。
+
+    ``recent_runs`` 是全局 30 条诊断窗口，会被高频任务挤占；节点卡片不能拿它
+    推断某个任务是否从未执行。这里按 job_id 取最新一条，避免 N+1 查询。
+    """
+    rows = session.scalars(
+        select(SchedulerJobRun)
+        .distinct(SchedulerJobRun.job_id)
+        .order_by(
+            SchedulerJobRun.job_id,
+            SchedulerJobRun.scheduled_run_at.desc(),
+            SchedulerJobRun.id.desc(),
+        )
+    )
+    items: list[SchedulerJobRunRead] = []
+    for row in rows:
+        item = _run_read(row)
+        if item is not None:
+            items.append(item)
+    return items
+
+
 def _recent_runs(session: Session) -> list[SchedulerJobRunRead]:
     """最新 ``RECENT_RUN_LIMIT`` 条调度执行历史：按调度时间倒序，同刻按 id 倒序。
 
@@ -263,6 +286,7 @@ def _heartbeat(
     current_work: list[CurrentWorkRead],
     scheduled_jobs: list[ScheduledJobRead],
     recent_runs: list[SchedulerJobRunRead],
+    latest_runs: list[SchedulerJobRunRead],
 ) -> SchedulerHealthRead:
     last = _as_utc(row.heartbeat_at) if row is not None else None
     status: HeartbeatStatus
@@ -281,6 +305,7 @@ def _heartbeat(
         current_work=current_work,
         scheduled_jobs=scheduled_jobs,
         recent_runs=recent_runs,
+        latest_runs=latest_runs,
     )
 
 
@@ -599,6 +624,7 @@ def build_monitoring_health(
         current_work=_current_work(session, runtime),
         scheduled_jobs=_scheduled_jobs(session),
         recent_runs=_recent_runs(session),
+        latest_runs=_latest_runs(session),
     )
     processing = _pending(session, runtime, moment)
     sources = _source_health(session, runtime, moment)

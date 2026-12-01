@@ -71,9 +71,10 @@
   width: 100%;
   border-top: 2px solid var(--sch-board-line);
   border-bottom: 2px solid var(--sch-board-line);
-  /* 纯色底板：不再铺网格或渐变。 */
+  /* 纯色底板：不再铺网格或渐变；底部留出呼吸空间。 */
   background-color: var(--sch-board);
   background-image: none;
+  padding-bottom: 18px;
 }
 
 /* 低对比角标：落在标签行的空白带与底边，回字形太满，这里只用 12×4 的拐角裁切记号。 */
@@ -104,10 +105,11 @@
 .sflow-grid {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(210px, 1.05fr) minmax(220px, 1.1fr) minmax(190px, 0.95fr) minmax(240px, 1.2fr);
-  grid-template-rows: 24px repeat(3, 76px) 76px;
-  column-gap: 58px;
-  row-gap: 14px;
+  grid-template-columns: 140px 160px 130px 145px;
+  grid-template-rows: 24px repeat(3, 64px) 64px;
+  column-gap: 165px;
+  row-gap: 12px;
+  justify-content: space-between;
   min-width: 1080px;
   padding: 0 2px;
 }
@@ -183,39 +185,6 @@
 .sflow-particles { z-index: 1; }
 .sflow-ports { z-index: 3; overflow: visible; }
 
-/* 超慢水平扫描线：只在网络底板上走一条 1px，卡片与文字在其上方。 */
-.sflow-scanline {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.sflow-scanline::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(
-    180deg,
-    var(--sch-scanline) 0,
-    var(--sch-scanline) 1px,
-    rgba(125, 211, 252, 0) 1px
-  );
-  opacity: 0;
-  animation: sflow-scanline-sweep 9s linear infinite;
-}
-
-@keyframes sflow-scanline-sweep {
-  0% { transform: translateY(-100%); opacity: 0; }
-  7% { opacity: 1; }
-  90% { opacity: 1; }
-  100% { transform: translateY(100%); opacity: 0; }
-}
-
 .sflow-edge {
   fill: none;
   stroke: var(--sch-edge);
@@ -224,12 +193,10 @@
   stroke-linejoin: round;
 }
 
-/* 活动边：更亮、更粗，并叠加一条 1.4s 的流动虚线；静止（减少动效）时仍是可读虚线。 */
+/* 主流程运行中只加亮、加粗，保持实线；移动由光点表达。 */
 .sflow-edge--active {
   stroke: var(--sch-edge-active);
   stroke-width: 2;
-  stroke-dasharray: 4 5;
-  animation: sflow-edge-flow 1.4s linear infinite;
 }
 
 .sflow-edge--warn { stroke: var(--sch-edge-warn); stroke-width: 2; }
@@ -248,7 +215,6 @@
   stroke: var(--sch-edge-active);
   stroke-width: 1.8;
   stroke-dasharray: 3 6;
-  animation: sflow-edge-flow 2.6s linear infinite;
 }
 
 .sflow-edge--aux.sflow-edge--warn {
@@ -394,10 +360,9 @@
 
 /* 选中只加外轮廓，不改变纯色底，也不再使用左侧状态条。 */
 .sflow-node.is-selected {
+  border-width: 3px;
   border-color: var(--sflow-line);
   background-color: var(--sflow-fill);
-  outline: 2px solid rgb(var(--sflow-accent-rgb) / 0.85);
-  outline-offset: 1px;
 }
 
 /* 未注册：整块降为中性纯色，虚线表达停用。 */
@@ -409,10 +374,9 @@
 }
 
 .sflow-node.is-unregistered.is-selected {
+  border-width: 3px;
   border-color: var(--sch-node-muted-border);
   background-color: var(--sch-node-muted-bg);
-  outline: 2px solid var(--sch-fg-muted);
-  outline-offset: 1px;
 }
 
 .sflow-node.is-unregistered .sflow-node-name {
@@ -650,7 +614,7 @@
   justify-content: center;
   gap: 3px;
   width: 100%;
-  height: 192px;
+  height: 160px;
   max-height: 100%;
   padding: 12px 14px;
   overflow: hidden;
@@ -676,10 +640,9 @@
 }
 
 .sflow-hub.is-selected {
+  border-width: 3px;
   border-color: var(--sch-node-hub-border);
   background-color: var(--sch-node-hub-bg);
-  outline: 2px solid rgb(var(--sflow-accent-rgb) / 0.85);
-  outline-offset: 1px;
 }
 
 .sflow-hub-tag {
@@ -838,10 +801,23 @@
 .sflow-node.is-flash-yellow,
 .sflow-hub.is-flash-yellow,
 .sflow-aux-chip.is-flash-yellow {
-  border-color: var(--sch-flash-warn);
-  outline: 2px solid var(--sch-flash-warn);
-  outline-offset: 1px;
-  box-shadow: none;
+  animation: sflow-gold-diffuse 950ms ease-out;
+}
+
+@keyframes sflow-gold-diffuse {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(var(--sch-flash-gold-rgb) / 0); }
+  28% {
+    box-shadow:
+      0 0 0 5px rgb(var(--sch-flash-gold-rgb) / 0.1),
+      0 0 24px rgb(var(--sch-flash-gold-rgb) / 0.65),
+      0 0 50px rgb(var(--sch-flash-gold-rgb) / 0.22);
+  }
+  68% {
+    box-shadow:
+      0 0 0 10px rgb(var(--sch-flash-gold-rgb) / 0.04),
+      0 0 34px rgb(var(--sch-flash-gold-rgb) / 0.28),
+      0 0 64px rgb(var(--sch-flash-gold-rgb) / 0.1);
+  }
 }
 
 /* 选中节点明细。 */
@@ -1091,12 +1067,6 @@
   50% { transform: translateX(215%); opacity: 0.8; }
 }
 
-/* dasharray 周期为 9，整周期位移保证无缝循环。 */
-@keyframes sflow-edge-flow {
-  from { stroke-dashoffset: 0; }
-  to { stroke-dashoffset: -9; }
-}
-
 @media (max-width: 720px) {
   .sflow-toolbar {
     align-items: flex-start;
@@ -1125,14 +1095,7 @@
     animation: none;
   }
 
-  /* 减少动效：活动边保留可读虚线，不再流动。 */
-  .sflow-edge--active,
-  .sflow-edge--aux.sflow-edge--active {
-    animation: none;
-  }
-
-  .sflow-node.sflow-state--running .sflow-node-dot::after,
-  .sflow-scanline::before {
+  .sflow-node.sflow-state--running .sflow-node-dot::after {
     animation: none;
     opacity: 0;
   }
@@ -1144,8 +1107,6 @@
 }
 
 /* 页面隐藏时暂停本组件新增的循环动画（页面级类由 SchedulerLiveView 控制）。 */
-.scheduler-live-paused .sflow-scanline::before,
-.scheduler-live-paused .sflow-node.sflow-state--running .sflow-node-dot::after,
-.scheduler-live-paused .sflow-edge--aux {
+.scheduler-live-paused .sflow-node.sflow-state--running .sflow-node-dot::after {
   animation-play-state: paused !important;
 }

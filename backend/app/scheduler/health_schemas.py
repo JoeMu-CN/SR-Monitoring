@@ -91,6 +91,7 @@ class SchedulerHealthRead(BaseModel):
     current_work: list[CurrentWorkRead]
     scheduled_jobs: list[ScheduledJobRead]
     recent_runs: list[SchedulerJobRunRead]
+    latest_runs: list[SchedulerJobRunRead]
 
 
 class ProcessingRunRead(BaseModel):

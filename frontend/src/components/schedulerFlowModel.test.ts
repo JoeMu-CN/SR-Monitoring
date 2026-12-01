@@ -133,6 +133,26 @@ describe('buildSchedulerFlowModel 分组与状态', () => {
     expect(notify?.nextRunAt).toBe('2026-10-25T12:15:00Z');
   });
 
+  it('latest_runs 中的 notify 会补全节点上次执行，即使它不在 30 条窗口内', () => {
+    const scheduler = richScheduler();
+    const model = buildSchedulerFlowModel({
+      ...scheduler,
+      latest_runs: [
+        run({
+          id: 99,
+          job_id: 'notify',
+          name: '风险提醒推送',
+          status: 'completed',
+          started_at: '2026-10-25T12:11:00Z',
+          finished_at: '2026-10-25T12:11:02Z',
+        }),
+      ],
+    }, processing);
+    const notify = model.nodes.find((node) => node.key === 'notify');
+    expect(notify?.status).toBe('completed');
+    expect(notify?.latestRun?.id).toBe(99);
+  });
+
   it('内部维护任务不进入业务图，未知 job_id 归入其他任务', () => {
     const scheduler = richScheduler();
     const model = buildSchedulerFlowModel({
@@ -184,7 +204,7 @@ describe('展示口径', () => {
     expect(nodeStatusLabel('running', true)).toBe('执行中');
     expect(nodeStatusLabel('running', false)).toBe('执行中（快照）');
     expect(nodeStatusLabel('completed', true)).toBe('执行完成');
-    expect(nodeStatusLabel('no_record', true)).toBe('无近期记录');
+    expect(nodeStatusLabel('no_record', true)).toBe('无执行记录');
   });
 
   it('短时间格式按快照日期判断今天', () => {

@@ -79,6 +79,7 @@
   --sch-ok: #15803d;
   --sch-flash: rgba(0, 102, 204, 0.55);
   --sch-flash-warn: rgba(154, 52, 18, 0.8);
+  --sch-flash-gold-rgb: 180 83 9;
   --sch-refresh-sheen: rgba(0, 102, 204, 0.45);
 
   /* 卡片所属列的光色（rgb 三元组，供 rgb(var(--…)) 使用） */
@@ -209,6 +210,7 @@
   --sch-ok: #34c759;
   --sch-flash: rgba(232, 240, 251, 0.78);
   --sch-flash-warn: rgba(255, 214, 10, 0.85);
+  --sch-flash-gold-rgb: 255 214 10;
   --sch-refresh-sheen: rgba(125, 211, 252, 0.6);
 
   --sch-collect-rgb: 59 130 246;

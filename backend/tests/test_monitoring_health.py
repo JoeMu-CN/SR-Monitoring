@@ -1881,6 +1881,64 @@ def test_recent_runs_excludes_notify_but_keeps_other_jobs(db_session: Session) -
     assert [item.job_id for item in recent] == ["collect"]
 
 
+def test_latest_runs_include_notify_and_jobs_outside_recent_window(
+    db_session: Session,
+) -> None:
+    _disable_all_sources(db_session)
+    _clear_observability_rows(db_session)
+    rows = [
+        SchedulerJobRun(
+            job_id="notify",
+            name="风险提醒推送",
+            status="completed",
+            scheduled_run_at=NOW,
+            started_at=NOW,
+            finished_at=NOW,
+        ),
+        SchedulerJobRun(
+            job_id="collect",
+            name="定时采集与处理",
+            status="completed",
+            scheduled_run_at=NOW - timedelta(minutes=50),
+            started_at=NOW - timedelta(minutes=50),
+            finished_at=NOW - timedelta(minutes=49),
+        ),
+        SchedulerJobRun(
+            job_id="expire",
+            name="风险有效期物化",
+            status="completed",
+            scheduled_run_at=NOW - timedelta(hours=2),
+            started_at=NOW - timedelta(hours=2),
+            finished_at=NOW - timedelta(hours=2),
+        ),
+    ]
+    rows.extend(
+        SchedulerJobRun(
+            job_id="signal-consume",
+            name="待分析信号消费",
+            status="completed",
+            scheduled_run_at=NOW - timedelta(minutes=index),
+            started_at=NOW - timedelta(minutes=index),
+            finished_at=NOW - timedelta(minutes=index),
+        )
+        for index in range(1, 34)
+    )
+    db_session.add_all(rows)
+    db_session.flush()
+
+    scheduler = build_monitoring_health(db_session, now=NOW).scheduler
+    latest = {item.job_id: item for item in scheduler.latest_runs}
+    recent_ids = {item.job_id for item in scheduler.recent_runs}
+
+    assert set(latest) == {"notify", "collect", "expire", "signal-consume"}
+    assert latest["notify"].scheduled_run_at == NOW
+    assert latest["collect"].scheduled_run_at == NOW - timedelta(minutes=50)
+    assert "notify" not in recent_ids
+    assert "collect" not in recent_ids
+    assert "expire" not in recent_ids
+    assert "signal-consume" in recent_ids
+
+
 def test_recent_runs_projects_valid_result_and_nulls_invalid_summary(
     db_session: Session,
 ) -> None:

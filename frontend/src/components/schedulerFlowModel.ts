@@ -249,7 +249,10 @@ export const buildSchedulerFlowModel = (
   for (const job of selectRegisteredJobs(scheduler)) {
     jobs.set(job.job_id, job);
   }
-  const latestRuns = latestRunByJob(scheduler.recent_runs);
+  const latestRuns = latestRunByJob([
+    ...scheduler.recent_runs,
+    ...(scheduler.latest_runs ?? []),
+  ]);
 
   const workByJob = new Map<string, MonitoringSchedulerWork[]>();
   for (const work of scheduler.current_work) {
@@ -451,7 +454,7 @@ export const nodeStatusLabel = (status: FlowNodeStatus, live: boolean): string =
   if (status === 'missed') return '错过执行';
   if (status === 'max_instances') return '并发上限跳过';
   if (status === 'completed') return '执行完成';
-  if (status === 'no_record') return '无近期记录';
+  if (status === 'no_record') return '无执行记录';
   if (status === 'unregistered') return '未注册';
   return '数据节点';
 };

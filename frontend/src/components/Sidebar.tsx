@@ -51,7 +51,7 @@ const SidebarItem = ({
         compact ? 'justify-center p-2' : 'justify-between px-3 py-2.5'
       } ${
         isActive
-          ? 'bg-[#185fa5] text-white shadow-sm'
+          ? 'bg-[#0A5DBA] text-white shadow-sm'
           : 'text-slate-700 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800/70'
       }`}
     >
@@ -167,7 +167,7 @@ export const Sidebar = ({
       <div className={`flex items-center rounded-xl border border-black/5 bg-white/70 shadow-sm dark:border-white/5 dark:bg-slate-800/60 ${
         compact ? 'justify-center px-1.5 py-2' : 'gap-2.5 px-2.5 py-2'
       }`}>
-        <img src="/logo.svg" alt="供应商风险监控平台" className="h-8 w-8 shrink-0 rounded-lg object-cover" />
+        <img src="/logo.svg" alt="供应商风险监控平台" className="h-[34px] w-[34px] shrink-0 rounded-[10px] object-cover" />
         {!compact && (
           <div className="min-w-0">
             <div className="truncate text-[13px] font-extrabold leading-tight text-slate-900 dark:text-white">SR Risk Studio</div>

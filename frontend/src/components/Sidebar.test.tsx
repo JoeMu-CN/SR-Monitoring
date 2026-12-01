@@ -42,7 +42,7 @@ describe('Sidebar 桌面导航两段折叠', () => {
     renderSidebar(0, onAdvanceStage);
 
     expect(screen.getByText('风险总览')).toBeInTheDocument();
-    expect(screen.getByRole('link', {name: '风险总览'})).toHaveClass('bg-[#185fa5]');
+    expect(screen.getByRole('link', {name: '风险总览'})).toHaveClass('bg-[#0A5DBA]');
     expect(screen.getByRole('button', {name: '设置'})).toHaveTextContent('设置');
     expect(screen.getByRole('button', {name: '帮助'})).toHaveTextContent('帮助');
     expect(screen.getByRole('button', {name: '打开账户菜单'})).toHaveTextContent('个人中心');

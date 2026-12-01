@@ -1555,6 +1555,26 @@ describe('信息源列表信息架构与操作区', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('带 source 参数进入时把目标信源滚到画面正中并高亮', async () => {
+    const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    render(
+      <MemoryRouter initialEntries={['/sources?source=OFFICIAL-17']}>
+        <DataSourcesView
+          dataSources={[source]}
+          role="admin"
+          onUpdateSource={vi.fn()}
+          onRefreshSources={vi.fn().mockResolvedValue(undefined)}
+          monitoringHealth={{status: 'hidden'}}
+        />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+    expect(scrollSpy.mock.calls[0]?.[0]).toMatchObject({behavior: 'smooth'});
+    const row = screen.getByText('官方风险源').closest('[role="listitem"]');
+    expect(row).toHaveClass('ring-[#0A5DBA]');
+  });
+
   it('未启用来源的刷新按钮为禁用态并说明启用后可用', () => {
     renderView([{...source, enabled: false, status: 'disabled', latency: '已停用'}], 'admin');
 

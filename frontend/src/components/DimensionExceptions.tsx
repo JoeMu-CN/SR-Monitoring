@@ -30,7 +30,7 @@ export const DimensionExceptions: React.FC<DimensionExceptionsProps> = ({
     className="space-y-2.5"
   >
     <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
-      {dimensionName} 的例外规则：命中时突破关联确定性上限，直接按规则等级定级。
+      {dimensionName} 的例外规则
     </p>
     {rules.length === 0 ? (
       <p className="text-[12px] text-slate-500 dark:text-slate-400">

@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {motion} from 'motion/react';
 import {AlertTriangle, X} from 'lucide-react';
-import {Link} from 'react-router-dom';
+import {Link, useSearchParams} from 'react-router-dom';
 import {
   api,
   VALIDITY_MODE_LABELS,
@@ -244,6 +244,10 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
   const [warningDismissed, setWarningDismissed] = useState(false);
   const [showAudit, setShowAudit] = useState(false);
   const [showFilterConfig, setShowFilterConfig] = useState(false);
+  const [searchParams] = useSearchParams();
+  const targetSourceCode = searchParams.get('source');
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  const [highlightCode, setHighlightCode] = useState<string | null>(null);
   const [auditText, setAuditText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [runAllLoading, setRunAllLoading] = useState(false);
@@ -257,6 +261,28 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
   } | null>(null);
   // 当前等待轮询的采集任务；初始化时从 sessionStorage 恢复，页面切换/刷新后继续跟踪。
   const [activeJob, setActiveJob] = useState<ActiveCollectionJob | null>(() => readStoredRunJob());
+
+  // 从规则引擎信源链接进入时，把目标信源滚到画面正中并短暂高亮。
+  useEffect(() => {
+    if (!targetSourceCode) return;
+    const node = rowRefs.current.get(targetSourceCode);
+    if (!node) return;
+    setHighlightCode(targetSourceCode);
+    const scrollToCenter = () => {
+      const rect = node.getBoundingClientRect();
+      const top = window.scrollY + rect.top + rect.height / 2 - window.innerHeight / 2;
+      window.scrollTo({top: Math.max(0, top), behavior: 'smooth'});
+    };
+    // 首次在下一帧定位；路由恢复滚动位置后再补一次，确保稳定居中。
+    const frame = window.requestAnimationFrame(scrollToCenter);
+    const settle = window.setTimeout(scrollToCenter, 280);
+    const timer = window.setTimeout(() => setHighlightCode(null), 2600);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(settle);
+      window.clearTimeout(timer);
+    };
+  }, [targetSourceCode, dataSources]);
 
   // 编辑表单状态
   const [showForm, setShowForm] = useState(false);
@@ -766,8 +792,16 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
             return (
               <motion.div
                 key={source.id}
+                ref={(node) => {
+                  if (node) rowRefs.current.set(source.code, node);
+                  else rowRefs.current.delete(source.code);
+                }}
                 role="listitem"
-                className={`p-4 transition-colors sm:px-5 hover:bg-[#185fa5]/5 dark:hover:bg-slate-800/50 ${statusStyle.row}`}
+                className={`p-4 transition-colors sm:px-5 ${
+                  highlightCode === source.code
+                    ? 'bg-[#eef5ff] ring-2 ring-inset ring-[#0A5DBA] dark:bg-slate-800/80 dark:ring-blue-400'
+                    : `${statusStyle.row} hover:bg-[#185fa5]/5 dark:hover:bg-slate-800/50`
+                }`}
               >
                 {/* 与表头共用同一套六列模板与间距；窄于 xl 时退回两列分组布局，
                     因此单元格保留 col-span-6/12 的窄屏跨度，并在 xl 覆盖为单轨。 */}

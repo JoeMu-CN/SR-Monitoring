@@ -105,10 +105,10 @@ export function resolveCeiling(
 }
 
 const LEVEL_CLASS: Record<string, string> = {
-  P1: 'bg-red-100 text-red-600 dark:bg-red-950/40 dark:text-red-300',
-  P2: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
-  P3: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
-  P4: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
+  P1: 'bg-red-100 text-red-600 dark:bg-[#4A1D1F] dark:text-[#FFB4AB]',
+  P2: 'bg-amber-100 text-amber-700 dark:bg-[#4A3417] dark:text-[#F7C66B]',
+  P3: 'bg-blue-50 text-blue-700 dark:bg-[#17345C] dark:text-[#A9C8FF]',
+  P4: 'bg-slate-100 text-slate-500 dark:bg-[#1B2740] dark:text-[#9FB0C8]',
 };
 
 export interface ImpactCertaintyMatrixProps {
@@ -144,7 +144,7 @@ export const ImpactCertaintyMatrix: React.FC<ImpactCertaintyMatrixProps> = ({
 
       <div className="mt-4 overflow-x-auto">
         <div
-          className="grid min-w-[620px] gap-1"
+          className="grid min-w-[660px] gap-2"
           style={{gridTemplateColumns: '76px repeat(5, minmax(0, 1fr))'}}
         >
           <div aria-hidden="true" />
@@ -187,7 +187,7 @@ export const ImpactCertaintyMatrix: React.FC<ImpactCertaintyMatrixProps> = ({
                       key={`${impact}-${certainty}`}
                       data-testid={`impact-cell-${impact}-${certainty}`}
                       aria-label={`${impactLabel(impact)} × ${CERTAINTY_LABELS[certainty]} = ${level}`}
-                      className={`flex items-center justify-center rounded-[2px] py-2.5 text-center font-mono text-[12px] font-semibold ${
+                      className={`flex items-center justify-center rounded-lg py-3 text-center font-mono text-[12px] font-semibold ${
                         LEVEL_CLASS[level]
                       }`}
                     >

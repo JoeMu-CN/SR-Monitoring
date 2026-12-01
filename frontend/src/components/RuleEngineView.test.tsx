@@ -1,5 +1,6 @@
 import React from 'react';
 import {cleanup, fireEvent, render, screen, within} from '@testing-library/react';
+import {MemoryRouter} from 'react-router-dom';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import type {MonitoringDimension} from '../types';
 import {RuleEngineView} from './RuleEngineView';
@@ -84,11 +85,13 @@ const renderView = (
   onToggleDimension = vi.fn().mockResolvedValue(undefined),
 ) =>
   render(
-    <RuleEngineView
-      dimensions={dimensions}
-      onToggleDimension={onToggleDimension}
-      role={role}
-    />,
+    <MemoryRouter>
+      <RuleEngineView
+        dimensions={dimensions}
+        onToggleDimension={onToggleDimension}
+        role={role}
+      />
+    </MemoryRouter>,
   );
 
 describe('规则引擎单页', () => {
@@ -100,10 +103,19 @@ describe('规则引擎单页', () => {
     expect(screen.queryByTestId('rule-engine-config')).not.toBeInTheDocument();
     expect(screen.queryByTestId('rule-engine-tabpanel-global')).not.toBeInTheDocument();
 
-    expect(screen.getByTestId('rule-engine-dimension-chips')).toBeInTheDocument();
-    expect(screen.getByTestId('impact-mechanism-table')).toBeInTheDocument();
+    expect(screen.getByText('监控维度')).toBeInTheDocument();
+    expect(screen.getByTestId('rule-engine-dimension-card-natural')).toBeInTheDocument();
+    const mechanismTable = screen.getByTestId('impact-mechanism-table');
+    expect(mechanismTable).toBeInTheDocument();
+    expect(within(mechanismTable).getByRole('columnheader', {name: '机制'})).toBeInTheDocument();
+    expect(within(mechanismTable).getByRole('columnheader', {name: '档位'})).toBeInTheDocument();
+    expect(within(mechanismTable).getByRole('columnheader', {name: '条件'})).toBeInTheDocument();
     expect(screen.getByRole('heading', {name: '自然环境'})).toBeInTheDocument();
     expect(screen.getByTestId('rule-engine-source-strip')).toHaveTextContent('中央气象台');
+    expect(screen.getByTestId('rule-engine-source-link-nmc-weather')).toHaveAttribute(
+      'href',
+      '/sources?source=nmc-weather',
+    );
     expect(screen.getByTestId('rule-engine-source-strip')).toHaveTextContent('已停用');
   });
 

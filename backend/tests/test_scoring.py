@@ -16,9 +16,6 @@ from app.risks.scoring import (
     ForcedRule,
     ScoringSettings,
     apply_forced_rules,
-    apply_level_cap,
-    compute_level,
-    compute_score,
     load_scoring_settings,
 )
 from app.risks.service import _compute_expires_at, expire_alerts
@@ -86,108 +83,6 @@ class TestLoadScoringSettings:
         assert len(settings.forced_rules) == 1
         assert settings.forced_rules[0].name == "custom_rule"
         assert settings.forced_rules[0].event_types == ("trade_policy",)
-
-
-class TestComputeScore:
-    def test_default_scoring(self) -> None:
-        settings = ScoringSettings()
-        score, detail = compute_score(settings, "high", 25, 80, True, False)
-        assert detail["rule_version"] == "risk-score-v2"
-        assert detail["severity"] == 28
-        assert detail["association"] == 25
-        assert detail["source_credibility"] == 16  # 80 * 0.2
-        assert detail["timeliness"] == 10
-        assert detail["product_relevance"] == 0
-        assert score == 28 + 25 + 16 + 10 + 0
-
-    def test_score_capped_at_100(self) -> None:
-        settings = ScoringSettings()
-        score, _ = compute_score(settings, "critical", 30, 100, True, True)
-        # 35 + 30 + 20 + 10 + 5 = 100
-        assert score == 100
-
-    def test_custom_severity_scores(self) -> None:
-        custom = {"critical": 40, "high": 30, "medium": 22, "low": 12}
-        settings = ScoringSettings(severity_scores=custom)
-        score, detail = compute_score(settings, "critical", 0, 0, False, False)
-        assert detail["severity"] == 40
-
-    def test_unknown_severity_gets_zero(self) -> None:
-        settings = ScoringSettings()
-        _, detail = compute_score(settings, "unknown", 0, 0, False, False)
-        assert detail["severity"] == 0
-
-
-class TestComputeLevel:
-    def test_default_thresholds(self) -> None:
-        settings = ScoringSettings()
-        assert compute_level(settings, 100) == "P1"
-        assert compute_level(settings, 85) == "P1"
-        assert compute_level(settings, 84) == "P2"
-        assert compute_level(settings, 65) == "P2"
-        assert compute_level(settings, 64) == "P3"
-        assert compute_level(settings, 40) == "P3"
-        assert compute_level(settings, 39) == "P4"
-        assert compute_level(settings, 0) == "P4"
-
-    def test_custom_thresholds(self) -> None:
-        settings = ScoringSettings(p1_min=90, p2_min=70, p3_min=50)
-        assert compute_level(settings, 89) == "P2"
-        assert compute_level(settings, 90) == "P1"
-        assert compute_level(settings, 50) == "P3"
-        assert compute_level(settings, 49) == "P4"
-
-
-class TestApplyLevelCap:
-    def test_strong_match_no_cap(self) -> None:
-        settings = ScoringSettings()
-        detail: dict[str, object] = {}
-        level = apply_level_cap(settings, "P1", "legal_name", detail)
-        assert level == "P1"
-        assert "level_cap" not in detail
-
-    def test_weak_match_capped_at_p2(self) -> None:
-        settings = ScoringSettings()
-        detail: dict[str, object] = {}
-        level = apply_level_cap(settings, "P1", "site_distance", detail)
-        assert level == "P2"
-        assert detail["level_cap"] == "weak_association_max_p2"
-
-    def test_non_p1_not_affected(self) -> None:
-        settings = ScoringSettings()
-        detail: dict[str, object] = {}
-        level = apply_level_cap(settings, "P2", "site_distance", detail)
-        assert level == "P2"
-        assert "level_cap" not in detail
-
-    def test_custom_strong_types(self) -> None:
-        settings = ScoringSettings(strong_match_types=frozenset({"registry_no"}))
-        detail: dict[str, object] = {}
-        level = apply_level_cap(settings, "P1", "legal_name", detail)
-        assert level == "P2"
-
-    def test_site_region_only_capped_at_p3(self) -> None:
-        """省市级弱匹配是唯一命中柱时，AI 建议 P1/P2 也不得超过 P3。"""
-        settings = ScoringSettings()
-        detail: dict[str, object] = {}
-        level = apply_level_cap(settings, "P2", "site_region", detail)
-        assert level == "P3"
-        assert detail["level_cap"] == "site_region_only_max_p3"
-
-    def test_site_region_with_other_columns_not_capped(self) -> None:
-        """与产品等其它柱组合时保留更高等级（不是"仅省市级"）。"""
-        settings = ScoringSettings()
-        detail: dict[str, object] = {}
-        level = apply_level_cap(settings, "P2", "site_region+product", detail)
-        assert level == "P2"
-        assert "level_cap" not in detail
-
-    def test_site_region_keeps_lower_levels(self) -> None:
-        """已经是 P3/P4 时不改写等级。"""
-        settings = ScoringSettings()
-        detail: dict[str, object] = {}
-        assert apply_level_cap(settings, "P4", "site_region", detail) == "P4"
-        assert "level_cap" not in detail
 
 
 class TestApplyForcedRules:

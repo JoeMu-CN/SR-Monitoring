@@ -35,7 +35,6 @@ from app.risks.models import RuleDimensionConfig
 from app.risks.scoring import (
     ForcedRule,
     ScoringSettings,
-    coerce_llm_adopt_threshold,
     load_scoring_settings,
 )
 
@@ -51,7 +50,6 @@ _OVERRIDABLE_SCORING_KEYS = {
     "p1_min",
     "p2_min",
     "p3_min",
-    "llm_adopt_threshold",
     "alert_expiry_days",
 }
 
@@ -115,12 +113,6 @@ def _apply_scoring_overrides(
     for key in _OVERRIDABLE_SCORING_KEYS:
         if key not in overrides:
             continue
-        if key == "llm_adopt_threshold":
-            # 类型安全合并：仅接受 [0, 1] 数值，非法值忽略并保持 base。
-            threshold = coerce_llm_adopt_threshold(overrides[key])
-            if threshold is not None:
-                kwargs[key] = threshold
-            continue
         kwargs[key] = overrides[key]
     for dict_key in ("severity_scores", "association_scores"):
         if dict_key in kwargs and isinstance(kwargs[dict_key], dict):
@@ -161,77 +153,6 @@ def _apply_scoring_overrides(
     return dataclasses.replace(base, **kwargs)  # type: ignore[arg-type]
 
 
-def load_global_scoring_config(session: Session) -> dict[str, object] | None:
-    """读取全局覆盖行（key=__global_scoring__）的 config。
-
-    行不存在或 enabled 非真时返回 None（回退代码默认）。只查一次库，由调用方
-    显式传入 build_scoring，避免逐维度 N 次查询与在 build_scoring 内隐式查库。
-    """
-    row = session.scalar(
-        select(RuleDimensionConfig).where(
-            RuleDimensionConfig.key == GLOBAL_SCORING_CONFIG_KEY
-        )
-    )
-    if row is None or not row.enabled:
-        return None
-    config = dict(row.config or {})
-    # v2：全局层不再接受强制规则；旧行遗留键读时忽略，不删数据。
-    config.pop("forced_rules", None)
-    return config
-
-
-@dataclass(frozen=True)
-class GlobalForcedRuleDefaults:
-    """全局层强制规则默认值：可全局化的规则 + 被排除的维度规则披露。"""
-
-    rules: tuple[ForcedRule, ...]
-    dropped: tuple[dict[str, object], ...]
-
-
-def global_forced_rule_defaults() -> GlobalForcedRuleDefaults:
-    """代码默认（含环境变量）∪ 各维度 forced_rules_add，作为全局层默认列表。
-
-    维度规则的空 event_types 物化为该维度声明的事件类型（空元组在
-    apply_forced_rules 中表示匹配所有事件类型，直接全局化会造成过度升级）；
-    物化后仍为空（维度本身未声明事件类型，如 policy）的规则被排除，通过
-    dropped 披露（含 dimension 字段），供 UI 提示保存后不再生效。
-
-    名称去重策略：按名称**确定性去重、保留首次出现**，代码默认（含
-    RISK_SCORING_CONFIG 环境变量）优先于维度 forced_rules_add。PUT 拒绝重复
-    名称，GET 返回的默认列表必须自身无重复，用户才能将其原样 PUT 回存。
-    """
-    rules: list[ForcedRule] = []
-    dropped: list[dict[str, object]] = []
-    seen: set[str] = set()
-    for rule in load_scoring_settings().forced_rules:
-        if rule.name in seen:
-            continue
-        seen.add(rule.name)
-        rules.append(rule)
-    for dim in default_dimensions():
-        for rule in dim.forced_rules_add:
-            if rule.name in seen:
-                continue
-            seen.add(rule.name)
-            event_types = rule.event_types
-            if not event_types:
-                dropped.append({"dimension": dim.key, **dataclasses.asdict(rule)})
-                continue
-            rules.append(dataclasses.replace(rule, event_types=tuple(event_types)))
-    return GlobalForcedRuleDefaults(rules=tuple(rules), dropped=tuple(dropped))
-
-
-def effective_global_forced_rules(
-    global_config: dict[str, object] | None,
-) -> tuple[ForcedRule, ...]:
-    """全局层当前生效的强制规则（v2：只含维度声明的例外）。
-
-    全局层不再接受 forced_rules；参数保留以兼容既有调用方，值被忽略。
-    """
-    del global_config
-    return global_forced_rule_defaults().rules
-
-
 def build_scoring(
     dim: DimensionConfig,
     db_overrides: dict[str, object],
@@ -266,7 +187,6 @@ def build_scoring(
         "p1_min": scoring.p1_min,
         "p2_min": scoring.p2_min,
         "p3_min": scoring.p3_min,
-        "llm_adopt_threshold": scoring.llm_adopt_threshold,
         "strong_match_types": sorted(scoring.strong_match_types),
         "alert_expiry_days": scoring.alert_expiry_days,
         "forced_rules": [dataclasses.asdict(rule) for rule in scoring.forced_rules],

@@ -10,7 +10,6 @@ import {
   type DataSourceRead,
   type DimensionRead,
   type DimensionTraceRead,
-  type GlobalScoringConfigRead,
   type MarketConfigRead,
   type MarketConfigUpdatePayload,
   type MarketIndicatorListResponse,
@@ -407,121 +406,6 @@ describe('供应商删除影响 API 请求契约', () => {
     expect(impact.blocked_reason).toBe('supplier_has_risk_history');
     vi.unstubAllGlobals();
   });
-});
-
-describe('规则引擎全局配置与轨迹 API 请求契约', () => {
-  const okJson = (payload: unknown) => ({ok: true, status: 200, json: async () => payload});
-
-  /**
-   * 完整响应夹具，类型锚定 `api.ts` 导出的真实读模型：
-   * 字段缺失、改名或类型不符都会让 `npm run typecheck` 失败。
-   */
-  const globalConfigFixture = {
-    source: 'configured',
-    enabled: true,
-    effective: {
-      severity_scores: {critical: 40, high: 25, medium: 12, low: 4},
-      association_scores: {strong: 35, medium: 20, weak: 8},
-      p1_min: 85,
-      p2_min: 65,
-      p3_min: 40,
-      alert_expiry_days: 90,
-      forced_rules: [{name: 'sanctions_entity_hit', dimension_key: 'sanctions'}],
-    },
-    defaults: {
-      severity_scores: {critical: 35, high: 20, medium: 10, low: 3},
-      p1_min: 80,
-      p2_min: 60,
-      p3_min: 40,
-    },
-    shadowed_by: {severity_scores: ['geopolitical']},
-    forced_rules_shadowed_by: ['geopolitical'],
-    dropped_dimension_rules: [{dimension_key: 'geopolitical', name: 'policy_industry_hit'}],
-  } satisfies GlobalScoringConfigRead;
-
-
-  it('GET /global-config 是只读请求：携带会话、不带 CSRF，并解析完整读模型', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okJson(globalConfigFixture));
-    vi.stubGlobal('fetch', fetchMock);
-
-    const config = await api.globalConfig.get();
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/v1/rule-engine/global-config',
-      expect.objectContaining({credentials: 'include'}),
-    );
-    const [, options] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(options.method ?? 'GET').toBe('GET');
-    expect(new Headers(options.headers).has('X-CSRF-Token')).toBe(false);
-
-    // 响应契约：返回 `{}`、字段改名或嵌套值被丢弃时，以下断言必须失败
-    expect(config.source).toBe('configured');
-    expect(config.enabled).toBe(true);
-    expect(config.effective.severity_scores).toEqual({critical: 40, high: 25, medium: 12, low: 4});
-    expect(config.effective.p1_min).toBe(85);
-    expect(config.defaults.p2_min).toBe(60);
-    expect(config.shadowed_by).toEqual({severity_scores: ['geopolitical']});
-    expect(config.forced_rules_shadowed_by).toEqual(['geopolitical']);
-    expect(config.dropped_dimension_rules).toEqual([
-      {dimension_key: 'geopolitical', name: 'policy_industry_hit'},
-    ]);
-    vi.unstubAllGlobals();
-  });
-
-  it('PUT /global-config 只发送传入字段、带 CSRF，未确认时不追加确认参数', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okJson(globalConfigFixture));
-    vi.stubGlobal('fetch', fetchMock);
-    vi.stubGlobal('document', {cookie: 'srm_session_csrf=csrf-global'});
-
-    const config = await api.globalConfig.update({severity_scores: {critical: 30}});
-
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/v1/rule-engine/global-config');
-    const [, options] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(options.method).toBe('PUT');
-    expect(JSON.parse(String(options.body))).toEqual({severity_scores: {critical: 30}});
-    expect(new Headers(options.headers).get('X-CSRF-Token')).toBe('csrf-global');
-    expect(config.effective.alert_expiry_days).toBe(90);
-    expect(config.defaults.p3_min).toBe(40);
-    vi.unstubAllGlobals();
-  });
-
-  it('移除当前生效强制规则时确认标记走查询参数而不是请求体', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okJson(globalConfigFixture));
-    vi.stubGlobal('fetch', fetchMock);
-    vi.stubGlobal('document', {cookie: 'srm_session_csrf=csrf-global'});
-
-    const config = await api.globalConfig.update({forced_rules: []}, true);
-
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
-      '/api/v1/rule-engine/global-config?confirm_disable_forced_rules=true',
-    );
-    const [, options] = fetchMock.mock.calls[0] as [string, RequestInit];
-    const body = JSON.parse(String(options.body)) as Record<string, unknown>;
-    expect(body).toEqual({forced_rules: []});
-    expect(Object.keys(body)).not.toContain('confirm_disable_forced_rules');
-    expect(new Headers(options.headers).get('X-CSRF-Token')).toBe('csrf-global');
-    expect(config.forced_rules_shadowed_by).toEqual(['geopolitical']);
-    vi.unstubAllGlobals();
-  });
-
-  it('DELETE /global-config 恢复默认：确认标记走查询参数、无请求体', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okJson(globalConfigFixture));
-    vi.stubGlobal('fetch', fetchMock);
-    vi.stubGlobal('document', {cookie: 'srm_session_csrf=csrf-global'});
-
-    const config = await api.globalConfig.reset(true);
-
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
-      '/api/v1/rule-engine/global-config?confirm_disable_forced_rules=true',
-    );
-    const [, options] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(options.method).toBe('DELETE');
-    expect(options.body).toBeUndefined();
-    expect(config.source).toBe('configured');
-    vi.unstubAllGlobals();
-  });
-
-
 });
 
 describe('行情指标只读视图与运行配置 API 请求契约', () => {

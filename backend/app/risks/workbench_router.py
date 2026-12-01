@@ -6,7 +6,7 @@
 """
 
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, cast
 
@@ -23,15 +23,9 @@ from app.auth.security import (
     write_audit,
 )
 from app.database import get_session
-from app.risks.engine.dimensions import default_dimensions
 from app.risks.engine.registry import (
-    GLOBAL_SCORING_CONFIG_KEY,
-    GLOBAL_SCORING_LABEL,
     RuntimeDimension,
-    effective_global_forced_rules,
-    global_forced_rule_defaults,
     load_dimensions,
-    load_global_scoring_config,
     merge_scoring_config,
 )
 from app.risks.models import (
@@ -45,7 +39,6 @@ from app.risks.query_validity import (
     current_alert_condition,
     valid_signal_condition,
 )
-from app.risks.scoring import load_scoring_settings
 from app.risks.workbench_schemas import (
     DimensionInputSourceRead,
     DimensionInputsRead,
@@ -54,8 +47,6 @@ from app.risks.workbench_schemas import (
     DimensionToggle,
     DimensionTraceRead,
     DimensionUpdate,
-    GlobalScoringConfigRead,
-    GlobalScoringPatch,
     TraceEventRead,
     TraceMatchRead,
     TraceRoutingRead,
@@ -99,7 +90,6 @@ def _scoring_summary(
         "p1_min": s.p1_min,
         "p2_min": s.p2_min,
         "p3_min": s.p3_min,
-        "llm_adopt_threshold": s.llm_adopt_threshold,
         "strong_match_types": sorted(s.strong_match_types),
         "alert_expiry_days": s.alert_expiry_days,
         "forced_rules": [
@@ -271,63 +261,6 @@ def _load_state(
     return dimensions, override_keys, counts, source_map, mechanism_counts
 
 
-def _shadowed_score_keys() -> dict[str, list[str]]:
-    """维度增量会覆盖全局层的 severity/association 子键 → 维度 key 列表。
-
-    口径为全部**声明维度**（default_dimensions 的代码声明，含未启用者如
-    policy），不含维度 DB 行：未启用维度重新启用后会按此遮蔽全局层。
-    """
-    shadowed: dict[str, list[str]] = {}
-    for dim in default_dimensions():
-        for dict_key in ("severity_scores", "association_scores"):
-            values = dim.scoring_overrides.get(dict_key)
-            if isinstance(values, dict):
-                for sub_key in values:
-                    shadowed.setdefault(str(sub_key), []).append(dim.key)
-    return {key: sorted(keys) for key, keys in sorted(shadowed.items())}
-
-
-def _global_config_read(session: Session) -> GlobalScoringConfigRead:
-    """组装 GET/PUT/DELETE 共用的全局层读模型（只含全局层，不含维度增量）。"""
-    settings = load_scoring_settings()
-    forced_defaults = global_forced_rule_defaults()
-    defaults: dict[str, object] = {
-        "severity_scores": dict(settings.severity_scores),
-        "association_scores": dict(settings.association_scores),
-        "impact_scores": dict(settings.impact_scores),
-        "certainty_ceilings": dict(settings.certainty_ceilings),
-        "credibility_weight": settings.credibility_weight,
-        "timeliness_with_date": settings.timeliness_with_date,
-        "timeliness_without_date": settings.timeliness_without_date,
-        "product_relevance_score": settings.product_relevance_score,
-        "p1_min": settings.p1_min,
-        "p2_min": settings.p2_min,
-        "p3_min": settings.p3_min,
-        "llm_adopt_threshold": settings.llm_adopt_threshold,
-        "strong_match_types": sorted(settings.strong_match_types),
-        "alert_expiry_days": settings.alert_expiry_days,
-        "forced_rules": [asdict(rule) for rule in forced_defaults.rules],
-    }
-    global_config = load_global_scoring_config(session)
-    declared_keys = {dim.key for dim in default_dimensions()}
-    forced_shadowed_by = sorted(
-        row.key
-        for row in session.scalars(select(RuleDimensionConfig))
-        if row.key in declared_keys
-        and isinstance(row.config, dict)
-        and "forced_rules" in row.config
-    )
-    return GlobalScoringConfigRead(
-        source="configured" if global_config is not None else "default",
-        enabled=global_config is not None,
-        effective=merge_scoring_config(defaults, global_config or {}),
-        defaults=defaults,
-        shadowed_by=_shadowed_score_keys(),
-        forced_rules_shadowed_by=forced_shadowed_by,
-        dropped_dimension_rules=list(forced_defaults.dropped),
-    )
-
-
 def _ensure_forced_rules_confirmed(
     *, old_names: Iterable[str], new_names: Iterable[str], confirmed: bool
 ) -> None:
@@ -376,7 +309,7 @@ def _validate_merged_thresholds(
 
 
 def _patch_forced_rule_names(patch: dict[str, object]) -> list[str]:
-    """取出 patch 中强制规则名称（GlobalScoringPatch/DimensionConfigPatch 已校验）。"""
+    """取出 patch 中强制规则名称（DimensionConfigPatch 已校验）。"""
     return [
         str(item["name"])
         for item in cast(list[dict[str, object]], patch["forced_rules"])
@@ -403,122 +336,6 @@ def get_dimension(
     if dim is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="维度不存在")
     return _to_read(dim, override_keys, counts, source_map, mechanism_counts)
-
-
-@router.get("/global-config", response_model=GlobalScoringConfigRead)
-def get_global_config(
-    session: SessionDependency, _user: RuleSummaryView
-) -> GlobalScoringConfigRead:
-    """读取全局评分配置（仅全局层：代码默认 + 全局行 + 遮蔽披露）。"""
-    return _global_config_read(session)
-
-
-@router.put("/global-config", response_model=GlobalScoringConfigRead)
-def update_global_config(
-    payload: GlobalScoringPatch,
-    session: SessionDependency,
-    _user: RuleManage,
-    _csrf: CsrfGuard,
-    confirm_disable_forced_rules: Annotated[bool, Query()] = False,
-) -> GlobalScoringConfigRead:
-    """合并写入全局配置行（key=__global_scoring__，写入时 enabled=True）。
-
-    只更新传入字段（severity/association 按键级深合并）；forced_rules 整体替换
-    且此时跳过维度追加（见 registry 合成语义）。PUT 总会启用该行，因此确认门
-    不依赖 patch 是否显式包含 forced_rules：始终比较"操作起始状态"与"结果状态"
-    的全局层生效强制规则名称差集，非空时必须显式
-    confirm_disable_forced_rules=true，否则 422。起始状态按当前 enabled 计算：
-    停用行视为全局层缺席（回退默认列表），避免"仅 PUT p1_min 就把停用行里旧的
-    forced_rules=[] 连带启用并静默清空默认规则"。阈值顺序按 stored ∪ patch
-    合并结果校验（含停用行的遗留值）。
-    """
-    patch = payload.model_dump(exclude_none=True)
-    row = session.scalar(
-        select(RuleDimensionConfig).where(
-            RuleDimensionConfig.key == GLOBAL_SCORING_CONFIG_KEY
-        )
-    )
-    stored: dict[str, object] = dict(row.config or {}) if row is not None else {}
-    effective_before: dict[str, object] | None = (
-        stored if row is not None and row.enabled else None
-    )
-    next_config = merge_scoring_config(stored, patch)
-    settings = load_scoring_settings()
-    _validate_merged_thresholds(
-        defaults={
-            "p1_min": settings.p1_min,
-            "p2_min": settings.p2_min,
-            "p3_min": settings.p3_min,
-        },
-        stored=stored,
-        patch=patch,
-    )
-    _ensure_forced_rules_confirmed(
-        old_names=[
-            rule.name for rule in effective_global_forced_rules(effective_before)
-        ],
-        new_names=[
-            rule.name for rule in effective_global_forced_rules(next_config)
-        ],
-        confirmed=confirm_disable_forced_rules,
-    )
-    if row is None:
-        row = RuleDimensionConfig(
-            key=GLOBAL_SCORING_CONFIG_KEY, label=GLOBAL_SCORING_LABEL, enabled=True
-        )
-        session.add(row)
-    else:
-        row.enabled = True
-    row.config = next_config
-    write_audit(
-        session,
-        action="rule_global_config_update",
-        resource_type="rule_engine",
-        resource_id=GLOBAL_SCORING_CONFIG_KEY,
-        actor_user_id=_user.id,
-        detail=f"更新全局评分与强制规则配置，字段：{sorted(patch)}",
-    )
-    session.commit()
-    session.expire_all()
-    return _global_config_read(session)
-
-
-@router.delete("/global-config", response_model=GlobalScoringConfigRead)
-def delete_global_config(
-    session: SessionDependency,
-    _user: RuleManage,
-    _csrf: CsrfGuard,
-    confirm_disable_forced_rules: Annotated[bool, Query()] = False,
-) -> GlobalScoringConfigRead:
-    """删除全局配置行并回退代码默认；会移除当前生效强制规则时需确认。"""
-    row = session.scalar(
-        select(RuleDimensionConfig).where(
-            RuleDimensionConfig.key == GLOBAL_SCORING_CONFIG_KEY
-        )
-    )
-    if row is not None:
-        _ensure_forced_rules_confirmed(
-            old_names=[
-                rule.name
-                for rule in effective_global_forced_rules(
-                    load_global_scoring_config(session)
-                )
-            ],
-            new_names=[rule.name for rule in global_forced_rule_defaults().rules],
-            confirmed=confirm_disable_forced_rules,
-        )
-        session.delete(row)
-        write_audit(
-            session,
-            action="rule_global_config_delete",
-            resource_type="rule_engine",
-            resource_id=GLOBAL_SCORING_CONFIG_KEY,
-            actor_user_id=_user.id,
-            detail="删除全局评分与强制规则配置，回退代码默认",
-        )
-        session.commit()
-        session.expire_all()
-    return _global_config_read(session)
 
 
 @router.get("/dimensions/{key}/inputs", response_model=DimensionInputsRead)

@@ -55,12 +55,6 @@ vi.mock('./api', async (importOriginal) => {
       sourcesAdmin: vi.fn(),
       collectionRuns: vi.fn(),
       dimensions: vi.fn(),
-      globalConfig: {
-        ...actual.api.globalConfig,
-        get: vi.fn(),
-        update: vi.fn(),
-        reset: vi.fn(),
-      },
       filterConfig: {
         ...actual.api.filterConfig,
         get: vi.fn(),

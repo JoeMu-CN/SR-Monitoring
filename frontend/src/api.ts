@@ -970,41 +970,6 @@ export interface ForcedRuleRead {
   reason: string;
 }
 
-/**
- * 全局评分与强制规则草稿（对应后端 GlobalScoringPatch；PUT 为合并语义）。
- * 只包含全局层可写字段：不含 match_columns/event_types（那是维度层）。
- */
-export interface GlobalScoringPatchPayload {
-  severity_scores?: Record<string, number>;
-  association_scores?: Record<string, number>;
-  credibility_weight?: number;
-  timeliness_with_date?: number;
-  timeliness_without_date?: number;
-  product_relevance_score?: number;
-  p1_min?: number;
-  p2_min?: number;
-  p3_min?: number;
-  strong_match_types?: string[];
-  alert_expiry_days?: number;
-  forced_rules?: ForcedRuleRead[];
-}
-
-
-/**
- * 全局评分与强制规则配置读模型（GET/PUT/DELETE /rule-engine/global-config）。
- * 只描述全局层：effective = 代码默认 + 全局行；defaults = 代码默认（forced_rules
- * 含可全局化的维度追加）。维度增量造成的遮蔽通过 shadowed_by 披露。
- */
-export interface GlobalScoringConfigRead {
-  source: 'configured' | 'default';
-  enabled: boolean;
-  effective: Record<string, unknown>;
-  defaults: Record<string, unknown>;
-  shadowed_by: Record<string, string[]>;
-  forced_rules_shadowed_by: string[];
-  dropped_dimension_rules: Array<Record<string, unknown>>;
-}
-
 export interface DimensionTraceEventRead {
   event_type: string;
   event_subtype: string | null;
@@ -1903,19 +1868,6 @@ export const api = {
   collectionRuns: () => request<{items: CollectionRunRead[]; total: number}>('/api/v1/collection-runs?limit=100'),
   dimensions: () => request<DimensionRead[]>('/api/v1/rule-engine/dimensions'),
   // 维度运行轨迹（观察态真实数据）；alert_id 为空时取该维度最近一条 current 提醒
-  globalConfig: {
-    get: () => request<GlobalScoringConfigRead>('/api/v1/rule-engine/global-config'),
-    // PUT 为合并语义：只更新传入字段；移除当前生效强制规则时须显式确认
-    update: (payload: GlobalScoringPatchPayload, confirmDisableForcedRules = false) => request<GlobalScoringConfigRead>(
-      `/api/v1/rule-engine/global-config${confirmDisableForcedRules ? '?confirm_disable_forced_rules=true' : ''}`,
-      {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)},
-    ),
-    // DELETE 删除全局行、回退代码默认；会移除当前生效强制规则时须显式确认
-    reset: (confirmDisableForcedRules = false) => request<GlobalScoringConfigRead>(
-      `/api/v1/rule-engine/global-config${confirmDisableForcedRules ? '?confirm_disable_forced_rules=true' : ''}`,
-      {method: 'DELETE'},
-    ),
-  },
   filterConfig: {
     get: () => request<SignalFilterConfig>('/api/v1/signals/filter-config'),
     update: (payload: SignalFilterConfigUpdate) => request<SignalFilterConfig>('/api/v1/signals/filter-config', {

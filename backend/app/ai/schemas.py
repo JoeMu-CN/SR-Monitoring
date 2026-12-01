@@ -212,3 +212,36 @@ class AIReviewItemRead(BaseModel):
     status: str
     started_at: datetime
     review_reason: str | None
+
+
+class LlmCallCountsRead(BaseModel):
+    today: int
+    today_succeeded: int
+    total: int
+    total_succeeded: int
+
+
+class LlmTokenUsageRead(BaseModel):
+    input_tokens: int
+    output_tokens: int
+    scope: str
+
+
+class LlmBalanceRead(BaseModel):
+    is_available: bool
+    currency: str
+    total_balance: str
+    granted_balance: str
+    topped_up_balance: str
+
+
+class LlmUsageRead(BaseModel):
+    """顶栏模型标签的用量快照：官方余额 + 本地调用次数与已记录 token。"""
+
+    provider: str
+    model: str
+    as_of: datetime
+    calls: LlmCallCountsRead
+    tokens: LlmTokenUsageRead
+    balance: LlmBalanceRead | None = None
+    balance_error: str | None = None

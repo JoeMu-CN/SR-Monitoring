@@ -1,9 +1,11 @@
+from dataclasses import asdict
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.ai.balance import fetch_provider_balance
 from app.ai.models import AIAnalysisRecord
 from app.ai.providers import AIConfigurationError, AIProviderError
 from app.ai.schemas import (
@@ -12,8 +14,13 @@ from app.ai.schemas import (
     AIReviewItemRead,
     AIReviewSummaryRead,
     AIStatusRead,
+    LlmBalanceRead,
+    LlmCallCountsRead,
+    LlmTokenUsageRead,
+    LlmUsageRead,
 )
 from app.ai.service import analyze_raw_signal
+from app.ai.usage import build_llm_usage
 from app.auth.models import User
 from app.auth.security import (
     PERM_ANALYSIS_RUN,
@@ -41,6 +48,24 @@ def ai_status(_user: RiskView) -> AIStatusRead:
     )
     model = "fake-deterministic-v1" if settings.provider == "fake" else settings.model
     return AIStatusRead(provider=settings.provider, model=model, configured=configured)
+
+
+@router.get("/ai/usage", response_model=LlmUsageRead)
+def ai_usage(session: SessionDependency, _user: RiskView) -> LlmUsageRead:
+    """顶栏模型标签：官方余额 + 本地调用次数与已记录 token。"""
+    settings = get_ai_settings()
+    snapshot = build_llm_usage(session)
+    balance, balance_error = fetch_provider_balance(settings)
+    model = "fake-deterministic-v1" if settings.provider == "fake" else settings.model
+    return LlmUsageRead(
+        provider=settings.provider,
+        model=model,
+        as_of=snapshot.as_of,
+        calls=LlmCallCountsRead(**asdict(snapshot.calls)),
+        tokens=LlmTokenUsageRead(**asdict(snapshot.tokens)),
+        balance=LlmBalanceRead(**asdict(balance)) if balance is not None else None,
+        balance_error=balance_error,
+    )
 
 
 @router.get("/ai-analysis-records", response_model=AIAnalysisRecordListResponse)

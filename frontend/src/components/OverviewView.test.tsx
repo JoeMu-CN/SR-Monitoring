@@ -2,7 +2,7 @@ import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-libr
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter, Route, Routes, useLocation, useNavigate} from 'react-router-dom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {api, ApiError, type DashboardAnalytics, type DashboardSummary, type MonitoringHealthRead, type RiskAlertRead} from '../api';
+import {api, ApiError, type DashboardAnalytics, type DashboardSummary, type LlmUsage, type MonitoringHealthRead, type RiskAlertRead} from '../api';
 import type {RiskItem} from '../types';
 import type {MonitoringHealthSnapshot} from '../useMonitoringHealth';
 import {OverviewView} from './OverviewView';
@@ -12,7 +12,7 @@ vi.mock('../api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api')>();
   return {
     ...actual,
-    api: {...actual.api, dashboardSummary: vi.fn(), dashboardAnalytics: vi.fn()},
+    api: {...actual.api, dashboardSummary: vi.fn(), dashboardAnalytics: vi.fn(), llmUsage: vi.fn()},
   };
 });
 
@@ -171,6 +171,16 @@ const renderOverview = (options: RenderOptions = {}) => {
 beforeEach(() => {
   vi.mocked(api.dashboardSummary).mockResolvedValue(makeSummary());
   vi.mocked(api.dashboardAnalytics).mockResolvedValue(makeAnalytics());
+  const llmUsage: LlmUsage = {
+    provider: 'openai-compatible',
+    model: 'deepseek-v4-flash',
+    as_of: '2026-12-01T02:00:00Z',
+    calls: {today: 1, today_succeeded: 1, total: 2, total_succeeded: 2},
+    tokens: {input_tokens: 0, output_tokens: 0, scope: 'research_only'},
+    balance: null,
+    balance_error: null,
+  };
+  vi.mocked(api.llmUsage).mockResolvedValue(llmUsage);
 });
 
 afterEach(() => {
@@ -577,6 +587,30 @@ describe('OverviewView 实时风险流', () => {
 
     fireEvent.wheel(stream, {deltaY: -40});
     expect(track.style.transform).toContain('-80');
+  });
+});
+
+describe('OverviewView 时间窗口控件', () => {
+  it('控件位于趋势卡标题栏，页头不再重复', async () => {
+    renderOverview();
+
+    const trend = (await screen.findByText('风险新增趋势')).closest('section');
+    if (trend === null) throw new Error('趋势卡未渲染');
+
+    expect(within(trend).getByRole('button', {name: '7 天'})).toBeInTheDocument();
+    expect(within(trend).getByRole('button', {name: '30 天'})).toBeInTheDocument();
+    expect(within(trend).getByRole('button', {name: '90 天'})).toBeInTheDocument();
+    expect(screen.getAllByRole('button', {name: '7 天'})).toHaveLength(1);
+  });
+
+  it('刷新占位固定在时钟左侧且宽度固定', async () => {
+    renderOverview();
+
+    const slot = await screen.findByTestId('overview-refreshing-slot');
+    const clock = screen.getByTestId('overview-clock');
+
+    expect(slot).toHaveClass('w-[52px]');
+    expect(slot.nextElementSibling).toBe(clock);
   });
 });
 

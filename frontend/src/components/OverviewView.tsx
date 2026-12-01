@@ -8,6 +8,7 @@ import type {RiskItem, RiskLevel} from '../types';
 import type {MonitoringHealthSnapshot} from '../useMonitoringHealth';
 import {useIsDarkTheme} from '../hooks/useIsDarkTheme';
 import {MonitoringHealthIndicator} from './MonitoringHealthBanner';
+import {LlmUsageTag} from './LlmUsageTag';
 import {OverviewMap} from './OverviewMap';
 import {OverviewTrend} from './OverviewTrend';
 
@@ -22,7 +23,6 @@ interface OverviewViewProps {
 }
 
 // 时间窗口白名单：仅 7/90 写入 URL query，缺省 30 不落 query，其他值一律规范化回 30。
-const DAY_WINDOWS = [7, 30, 90] as const;
 const DEFAULT_WINDOW: DashboardWindowDays = 30;
 const REFRESH_INTERVAL_MS = 60_000;
 
@@ -434,27 +434,24 @@ export const OverviewView = ({onSelectRisk, onViewAllRisks, onViewRiskLevels, on
 
           <div className="flex flex-wrap items-center gap-3">
             <MonitoringHealthIndicator snapshot={monitoringHealth} hasCurrentRisks={summary.total_current > 0} />
+            <LlmUsageTag />
             <div className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] text-slate-500 shadow-sm dark:border-sky-400/15 dark:bg-sky-400/5 dark:text-sky-300/80 dark:shadow-none">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500 dark:bg-emerald-400" />
               实时监测
               <span className="h-2.5 w-px bg-slate-200 dark:bg-sky-400/20" />
               数据截至：<span className="font-mono text-slate-900 dark:text-sky-100">{formatAsOf(summary.as_of)}</span>
             </div>
-            <span className="font-mono text-sm tracking-[0.08em] text-slate-700 dark:text-sky-200">{formatClock(clock)}</span>
-            {isFetching && !refreshFailed && <span role="status" className="text-[10px] text-slate-500 dark:text-sky-400/70">更新中…</span>}
-              <div className="flex items-center rounded-lg border border-slate-200 bg-white p-1 text-[11px] font-semibold text-slate-500 shadow-sm dark:border-sky-400/15 dark:bg-sky-400/5 dark:text-sky-300/80 dark:shadow-none">
-              {DAY_WINDOWS.map((range) => (
-                <button
-                  key={range}
-                  type="button"
-                  aria-pressed={days === range}
-                  onClick={() => selectWindow(range)}
-                  className={`rounded-md px-3 py-1 transition ${days === range ? 'bg-[#007aff] font-bold text-white shadow-[0_0_14px_rgba(0,122,255,0.3)] dark:bg-sky-400 dark:text-[#04111f] dark:shadow-[0_0_14px_rgba(56,189,248,0.35)]' : 'hover:text-slate-900 dark:hover:text-sky-100'}`}
-                >
-                  {range} 天
-                </button>
-              ))}
-            </div>
+            {/* 固定占位：刷新时只切换文字，不参与宽度计算，避免整组左右跳动。 */}
+            <span
+              role="status"
+              aria-live="polite"
+              data-testid="overview-refreshing-slot"
+              className="w-[52px] shrink-0 text-right text-[10px] text-slate-500 dark:text-sky-400/70"
+              style={{marginLeft: -7}}
+            >
+              {isFetching && !refreshFailed ? '更新中…' : ''}
+            </span>
+            <span data-testid="overview-clock" className="font-mono text-sm tracking-[0.08em] text-slate-700 dark:text-sky-200">{formatClock(clock)}</span>
           </div>
         </header>
 
@@ -590,7 +587,7 @@ export const OverviewView = ({onSelectRisk, onViewAllRisks, onViewRiskLevels, on
               />
             </div>
             <div className="h-[170px] flex-none">
-              <OverviewTrend points={trendPoints} loading={isAnalyticsFetching} />
+              <OverviewTrend points={trendPoints} loading={isAnalyticsFetching} days={days} onDaysChange={selectWindow} />
             </div>
           </section>
 

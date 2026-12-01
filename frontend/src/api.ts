@@ -599,6 +599,39 @@ export interface DashboardGeoRiskSitePoint {
   readonly max_level: RiskLevel | null;
 }
 
+/** GET /api/v1/ai/usage：顶栏模型标签的余额与调用用量。 */
+export interface LlmUsageBalance {
+  readonly is_available: boolean;
+  readonly currency: string;
+  readonly total_balance: string;
+  readonly granted_balance: string;
+  readonly topped_up_balance: string;
+}
+
+export interface LlmUsageCalls {
+  readonly today: number;
+  readonly today_succeeded: number;
+  readonly total: number;
+  readonly total_succeeded: number;
+}
+
+export interface LlmUsageTokens {
+  readonly input_tokens: number;
+  readonly output_tokens: number;
+  /** research_only：仅研究报告任务有 token 记录。 */
+  readonly scope: string;
+}
+
+export interface LlmUsage {
+  readonly provider: string;
+  readonly model: string;
+  readonly as_of: string;
+  readonly calls: LlmUsageCalls;
+  readonly tokens: LlmUsageTokens;
+  readonly balance: LlmUsageBalance | null;
+  readonly balance_error: string | null;
+}
+
 /** 供应商站点城市聚合点；仅统计启用供应商且有完整坐标的站点。 */
 export interface DashboardGeoSupplierPoint {
   readonly city: string;
@@ -1821,6 +1854,7 @@ export const api = {
   ),
   // 事件簇汇总固定当前口径，用于统计条与总览主 KPI。
   riskEventClusterSummary: () => request<RiskEventClusterSummary>('/api/v1/risk-event-clusters/summary'),
+  llmUsage: () => request<LlmUsage>('/api/v1/ai/usage'),
   intelligence: (tab: IntelligenceCategory, limit = 20, offset = 0) => request<IntelligenceReportListResponse>(
     `/api/v1/intelligence?tab=${tab}&limit=${limit}&offset=${offset}`,
   ),

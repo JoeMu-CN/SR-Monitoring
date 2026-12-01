@@ -1,5 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import ReactMarkdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   api,
   type AgentAnswerRead,
@@ -49,6 +51,303 @@ const CONCLUSION_KIND_CLASS: Record<string, string> = {
   fact: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
   inference: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
   prediction: 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300',
+};
+
+const SAFE_MARKDOWN_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+
+// 只允许 http/https/mailto 与站内锚点；其余协议返回空字符串，由链接组件降级为纯文本。
+const safeMarkdownUrl = (url: string): string => {
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('#')) return trimmed;
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    return SAFE_MARKDOWN_PROTOCOLS.has(parsed.protocol) ? trimmed : '';
+  } catch {
+    return '';
+  }
+};
+
+const MARKDOWN_COMPONENTS: Components = {
+  h1: ({children}) => (
+    <h1 className="mb-1.5 mt-3 text-[16px] font-extrabold leading-snug text-[#101d28] first:mt-0 dark:text-white">
+      {children}
+    </h1>
+  ),
+  h2: ({children}) => (
+    <h2 className="mb-1.5 mt-3 text-[15px] font-extrabold leading-snug text-[#101d28] first:mt-0 dark:text-white">
+      {children}
+    </h2>
+  ),
+  h3: ({children}) => (
+    <h3 className="mb-1 mt-2.5 text-[14px] font-extrabold leading-snug text-[#101d28] first:mt-0 dark:text-white">
+      {children}
+    </h3>
+  ),
+  p: ({children}) => <p className="mb-2 last:mb-0">{children}</p>,
+  strong: ({children}) => (
+    <strong className="font-bold text-[#101d28] dark:text-white">{children}</strong>
+  ),
+  em: ({children}) => <em className="italic">{children}</em>,
+  ul: ({children}) => (
+    <ul className="my-1.5 list-disc space-y-1 pl-5">{children}</ul>
+  ),
+  ol: ({children}) => (
+    <ol className="my-1.5 list-decimal space-y-1 pl-5">{children}</ol>
+  ),
+  li: ({children}) => <li className="pl-0.5">{children}</li>,
+  blockquote: ({children}) => (
+    <blockquote className="my-2 rounded-r-lg border-l-[3px] border-[#d6e4f3] bg-[#eef6ff] px-2.5 py-1.5 text-[#424751] dark:border-blue-900 dark:bg-blue-950/40 dark:text-slate-300">
+      {children}
+    </blockquote>
+  ),
+  code: ({className, children}) => {
+    const isBlock = Boolean(className) || String(children).includes('\n');
+    return isBlock ? (
+      <code className="font-mono text-[12px]">{children}</code>
+    ) : (
+      <code className="rounded border border-slate-200 bg-slate-100 px-1 py-0.5 font-mono text-[12px] text-[#101d28] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+        {children}
+      </code>
+    );
+  },
+  pre: ({children}) => (
+    <pre className="my-2 overflow-x-auto rounded-lg bg-slate-900 p-3 text-[12px] leading-relaxed text-slate-100">
+      {children}
+    </pre>
+  ),
+  a: ({href, children}) => (
+    href ? (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-medium text-[#004782] underline underline-offset-2 dark:text-blue-300"
+      >
+        {children}
+      </a>
+    ) : (
+      <span>{children}</span>
+    )
+  ),
+  table: ({children}) => (
+    <div className="my-2 overflow-x-auto">
+      <table className="w-full border-collapse text-[12px] leading-relaxed">
+        {children}
+      </table>
+    </div>
+  ),
+  thead: ({children}) => (
+    <thead className="bg-slate-50 dark:bg-slate-800">{children}</thead>
+  ),
+  th: ({children}) => (
+    <th className="border border-slate-200 px-1.5 py-1 text-left font-bold dark:border-slate-700">
+      {children}
+    </th>
+  ),
+  td: ({children}) => (
+    <td className="border border-slate-200 px-1.5 py-1 dark:border-slate-700">
+      {children}
+    </td>
+  ),
+  hr: () => <hr className="my-3 border-slate-200 dark:border-slate-700" />,
+  img: ({alt}) => (
+    <span className="text-[12px] text-slate-500 dark:text-slate-400">
+      [图片{alt ? `：${alt}` : ''}]
+    </span>
+  ),
+};
+
+interface AskTemplateCategory {
+  title: string;
+  items: string[];
+}
+
+// 常用提问模板；点击只填入输入框，保留【】占位符，不自动发送。
+const ASK_TEMPLATES: AskTemplateCategory[] = [
+  {
+    title: '当前风险速览',
+    items: [
+      '列出当前所有 P1、P2 风险提醒，按等级和更新时间排序。',
+      '当前有哪些 P1 风险？只显示供应商、事件摘要和有效期。',
+      '查询【城市】当前有效的 P1–P4 提醒。',
+      '筛选供应【产品/物料】的供应商当前有哪些风险提醒。',
+      '当前风险里，哪些供应商同时命中了两条以上提醒？',
+    ],
+  },
+  {
+    title: '单条风险解释',
+    items: [
+      '为什么【供应商】当前是 P1？列出评分明细、匹配理由和来源链接。',
+      '解释【供应商】最新一条 P2 提醒：事件是什么、为什么匹配到它、证据有哪些。',
+      '这条提醒的有效期和复核时间是什么？到期后会自动失效吗？',
+      '把这条提醒的评分拆开讲：严重性、关联强度、来源可信度、时效性、产品相关性各占多少。',
+      '这条提醒有哪些原始来源？给出标题和链接。',
+    ],
+  },
+  {
+    title: '供应商全景',
+    items: [
+      '查一下【供应商】的完整档案：站点、产品、当前告警和近期事件。',
+      '【供应商】有哪些生产地点？分别在哪个城市/区县？',
+      '【供应商】供应哪些产品？对应的风险提醒有哪些？',
+      '【供应商】最近 90 天发生过哪些风险事件？',
+      '【供应商】最近一次天眼查核查证据是什么？只读展示，不要写告警。',
+    ],
+  },
+  {
+    title: '地区/产品影响',
+    items: [
+      '如果【地区】发生【台风/地震/出口管制/罢工】事件，哪些供应商和站点可能受影响？按行政区近似，列出覆盖率和缺口。',
+      '【城市】有哪些供应商站点？当前有哪些风险提醒覆盖这些站点？',
+      '供应【产品】的供应商分布在哪些地区？哪些地区当前风险最集中？',
+      '对比【地区A】和【地区B】的当前风险数量和等级分布。',
+    ],
+  },
+  {
+    title: '趋势与对比',
+    items: [
+      '最近 30 天当前有效提醒的按天趋势是什么？按 P 等级拆开。',
+      '最近 90 天风险提醒在地区上的分布有什么变化？',
+      '按事件类型统计当前提醒，哪类事件最多？',
+      '对比【供应商A】和【供应商B】当前的风险等级、站点和产品，说明差异证据。',
+      '本周和上周相比，P1/P2 提醒是变多还是变少？',
+    ],
+  },
+  {
+    title: '政策/行业情报',
+    items: [
+      '最近有哪些关于【主题】的政策情报？只列已生成的报告。',
+      '查询【行业】相关的行业情报，给出事件摘要和建议。',
+      '最近政策情报里，哪些可能影响【产品/原材料】的供应？',
+      '把【主题】的情报报告按时间倒序列出，最多 10 条。',
+    ],
+  },
+  {
+    title: '研究报告',
+    items: [
+      '有没有关于【供应商/主题】的研究报告？列出标题、时间和引用数量。',
+      '打开第 1 份研究报告，给我事实、推断、预测和引用要点。',
+      '这份研究里哪些结论有引用支持？哪些只是推断？',
+      '把研究报告和当前风险提醒对照，哪些结论能互相印证？',
+      '研究报告里提到的风险，有没有已经进入正式 P1–P4 提醒？',
+    ],
+  },
+  {
+    title: '系统运行状态',
+    items: [
+      '今天为什么没有新提醒？查一下来源健康、待处理队列和调度器最近执行。',
+      '哪些信息源最近采集失败了？失败原因是什么？',
+      '当前待处理信号有多少？最久的一条等了多久？',
+      '调度器最近一次执行是什么时候？成功了吗？',
+      '天眼查今天和本月还剩多少额度？',
+    ],
+  },
+  {
+    title: '外部企业核查',
+    items: [
+      '核查【清单外公司全称】的工商信息、登记状态和风险记录。',
+      '查一下【公司】的统一社会信用代码和经营状态，并列出匹配候选。',
+      '【清单内供应商】最近一次天眼查证据是什么？如果要实时完整核查，应该去哪里确认？',
+    ],
+  },
+  {
+    title: '多轮追问',
+    items: [
+      '第二家呢？',
+      '把上面三条按等级排序。',
+      '只看广东的。',
+      '第一条提醒的来源链接是什么？',
+      '换成最近 90 天再看一次。',
+      '这个结论有哪些证据？没有证据的部分标出来。',
+    ],
+  },
+  {
+    title: '组合分析',
+    items: [
+      '先列出当前 P1/P2，再对前两家做供应商全景，最后按地区汇总。',
+      '查【供应商】当前风险，再解释最高等级那条提醒的证据链。',
+      '如果【地区】发生【事件】，列出受影响供应商；对第一家说明当前风险和站点分布。',
+      '对比【供应商A】和【供应商B】的当前告警、站点和产品，给出下一步核查建议。',
+    ],
+  },
+];
+
+interface TemplatePanelProps {
+  onPick: (text: string) => void;
+  onClose?: () => void;
+  className?: string;
+  variant?: 'panel' | 'sheet';
+}
+
+const TemplatePanel: React.FC<TemplatePanelProps> = ({onPick, onClose, className, variant = 'panel'}) => {
+  const [closedCategories, setClosedCategories] = useState<Record<number, boolean>>({});
+  const shell = variant === 'sheet'
+    ? 'rounded-none border-0 shadow-none'
+    : 'rounded-2xl border border-slate-200/80 shadow-sm dark:border-slate-800';
+
+  return (
+    <div className={`flex min-h-0 flex-col overflow-hidden bg-white dark:bg-[#101d28] ${shell} ${className ?? ''}`}>
+      <div className="flex-shrink-0 border-b border-[#c2c6d2] bg-[#ecf4ff] px-4 py-3 dark:border-slate-800 dark:bg-slate-900/80">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[13px] font-extrabold leading-none text-[#101d28] dark:text-white">
+            提问模板
+          </h2>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭提问模板"
+              className="text-[#424751] transition-colors hover:text-[#004782] dark:text-slate-300 dark:hover:text-blue-300"
+            >
+              <span className="material-symbols-outlined text-[18px]">close</span>
+            </button>
+          )}
+        </div>
+        <p className="mt-1 text-[10px] text-[#727782] dark:text-slate-400">
+          点击填入输入框，不自动发送
+        </p>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+        {ASK_TEMPLATES.map((category, index) => {
+          const isOpen = !(closedCategories[index] ?? false);
+          return (
+            <div
+              key={category.title}
+              className="border-b border-slate-100 last:border-b-0 dark:border-slate-800/80"
+            >
+              <button
+                type="button"
+                onClick={() => setClosedCategories((prev) => ({...prev, [index]: isOpen}))}
+                aria-expanded={isOpen}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[13px] font-bold text-[#424751] transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <span className="min-w-0 flex-1 truncate">{category.title}</span>
+                <span className={`material-symbols-outlined text-[16px] text-[#727782] transition-transform dark:text-slate-400 ${isOpen ? 'rotate-90' : ''}`}>
+                  chevron_right
+                </span>
+              </button>
+              {isOpen && (
+                <div className="pb-1">
+                  {category.items.map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => onPick(item)}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-[13px] leading-relaxed text-[#424751] transition-colors hover:bg-[#ecf4ff] hover:text-[#004782] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-blue-300"
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 };
 
 // 额度徽标复用与 RISK_LEVEL_BADGE_CLASS 相同的「状态 → 文案 + 样式」映射模式。
@@ -110,8 +409,10 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const consumedPendingQueryRef = useRef<string | null>(null);
   const activeRunTokenRef = useRef<string | null>(null);
   // 运行期真实步骤时间线：轮询、合并与逐行展开全部由该控制器收口，
@@ -333,6 +634,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
       sender: 'assistant',
       timestamp: new Date().toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}),
       content: '',
+      streaming: true,
     }]);
 
     try {
@@ -491,6 +793,13 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
     }
   };
 
+  const applyTemplate = (text: string) => {
+    setInput(text);
+    setTemplatesOpen(false);
+    // 只填入，不自动发送；聚焦后用户可以直接修改【】占位符。
+    inputRef.current?.focus();
+  };
+
   useEffect(() => {
     const query = pendingQuery?.trim();
     if (!query) {
@@ -519,8 +828,9 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
 
   return (
     <div className="flex w-full flex-col gap-5 lg:h-[calc(100vh-120px)] lg:min-h-[600px]">
-      {/* MAIN COLUMN: Chat Assistant (full width) */}
-      <div className="flex h-[calc(100dvh-150px)] min-h-[520px] flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-[#101d28] lg:h-full">
+      <div className="grid min-h-0 gap-5 lg:h-full lg:grid-cols-[minmax(0,1fr)_300px]">
+        {/* MAIN COLUMN: Chat Assistant */}
+        <div className="flex min-w-0 h-[calc(100dvh-150px)] min-h-[520px] flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-[#101d28] lg:h-full">
         {/* Assistant Top Banner */}
         <div className="relative bg-[#ecf4ff] dark:bg-slate-900/80 px-4 py-3 border-b border-[#c2c6d2] dark:border-slate-800 flex items-center justify-between gap-3 flex-shrink-0">
           <div className="flex items-center gap-3">
@@ -627,7 +937,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
 
                 {/* Message Bubble */}
                 <div
-                  className={`p-4 rounded-2xl text-[14px] leading-relaxed shadow-xs max-w-[92%] sm:max-w-[85%] ${
+                  className={`p-4 rounded-2xl text-[13px] leading-relaxed shadow-xs max-w-[92%] sm:max-w-[85%] ${
                     msg.sender === 'user'
                       ? 'bg-[#185fa5] text-white rounded-tr-none'
                       : 'bg-white dark:bg-slate-900 border border-[#c2c6d2] dark:border-slate-800 text-[#101d28] dark:text-slate-100 rounded-tl-none'
@@ -651,21 +961,19 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
                   )}
 
                   {/* Formatted Text Content */}
-                  <div className="whitespace-pre-wrap space-y-2">
-                    {msg.content.split('\n\n').map((paragraph, pIdx) => (
-                      <p key={pIdx}>
-                        {paragraph.split('**').map((part, bIdx) =>
-                          bIdx % 2 === 1 ? (
-                            <strong key={bIdx} className="font-bold text-[#004782] dark:text-blue-300">
-                              {part}
-                            </strong>
-                          ) : (
-                            part
-                          )
-                        )}
-                      </p>
-                    ))}
-                  </div>
+                  {msg.sender === 'assistant' && !msg.streaming ? (
+                    <div className="markdown-answer break-words">
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={MARKDOWN_COMPONENTS}
+                        urlTransform={safeMarkdownUrl}
+                      >
+                        {msg.content}
+                      </ReactMarkdown>
+                    </div>
+                  ) : (
+                    <div className="whitespace-pre-wrap">{msg.content}</div>
+                  )}
 
                   {msg.sender === 'assistant' && msg.answerDetail && (
                     <div className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50/80 p-3 text-[12px] dark:border-slate-800 dark:bg-slate-950/60">
@@ -1050,6 +1358,19 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
 
         {/* Chat Input Bar */}
         <div className="p-3 bg-white dark:bg-[#101d28] border-t border-[#c2c6d2] dark:border-slate-800 flex-shrink-0">
+          <div className="pb-2 lg:hidden">
+            <button
+              type="button"
+              onClick={() => setTemplatesOpen(true)}
+              aria-haspopup="dialog"
+              aria-expanded={templatesOpen}
+              aria-label="打开提问模板"
+              className="inline-flex items-center gap-1 rounded-full border border-[#c2c6d2] bg-white px-3 py-1 text-[11px] font-bold text-[#004782] shadow-xs transition-colors hover:bg-[#ecf4ff] dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300 dark:hover:bg-slate-800"
+            >
+              <span className="material-symbols-outlined text-[14px]">list_alt</span>
+              提问模板
+            </button>
+          </div>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1058,6 +1379,7 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
             className="flex items-center gap-2"
           >
             <input
+              ref={inputRef}
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -1088,6 +1410,31 @@ export const RiskAssistantView: React.FC<RiskAssistantViewProps> = ({
           </form>
         </div>
       </div>
+
+      <aside className="hidden min-h-0 lg:flex">
+        <TemplatePanel onPick={applyTemplate} className="h-full w-full" />
+      </aside>
+      </div>
+
+      {templatesOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="提问模板">
+          <button
+            type="button"
+            className="absolute inset-0 bg-slate-900/40"
+            aria-label="关闭提问模板"
+            onClick={() => setTemplatesOpen(false)}
+          />
+          <div className="absolute inset-x-0 bottom-0 flex max-h-[72vh] flex-col overflow-hidden rounded-t-2xl border-t border-[#c2c6d2] bg-white shadow-2xl dark:border-slate-800 dark:bg-[#101d28]">
+            <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-600" />
+            <TemplatePanel
+              onPick={applyTemplate}
+              onClose={() => setTemplatesOpen(false)}
+              variant="sheet"
+              className="min-h-0 flex-1"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

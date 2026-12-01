@@ -235,6 +235,8 @@ export interface ChatMessage {
   toolCalls?: ToolCall[];
   plan?: import('./api').AgentPlanRead | null;
   answerDetail?: import('./api').AgentAnswerRead | null;
+  /** 流式生成中的占位消息：先用纯文本增量渲染，完成后切换 Markdown。 */
+  streaming?: boolean;
   data?: {
     riskCards?: RiskItem[];
     supplierCards?: Supplier[];

@@ -1,4 +1,4 @@
-import {cleanup, render, screen, waitFor} from '@testing-library/react';
+import {cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {api, type ChatResponse} from '../api';
@@ -601,5 +601,123 @@ describe('RiskAssistantView 计划、停止与历史会话', () => {
     expect(await screen.findByText('历史第一问')).toBeInTheDocument();
     await user.click(screen.getByText('历史第一问'));
     expect(await screen.findByText('历史回答')).toBeInTheDocument();
+  });
+});
+
+describe('RiskAssistantView 提问模板卡', () => {
+  it('展示全部模板分类且不显示统计数', () => {
+    renderAssistant();
+
+    expect(screen.getByText('当前风险速览')).toBeInTheDocument();
+    expect(screen.getByText('组合分析')).toBeInTheDocument();
+    expect(screen.getByText('多轮追问')).toBeInTheDocument();
+    expect(screen.queryByText(/^\d+ 类 · \d+ 条$/)).toBeNull();
+  });
+
+  it('组合分析模板也可填入输入框', async () => {
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await user.click(
+      screen.getByRole('button', {
+        name: /先列出当前 P1\/P2，再对前两家做供应商全景/,
+      }),
+    );
+
+    expect(queryInput().value).toContain('先列出当前 P1/P2');
+    expect(api.streamChat).not.toHaveBeenCalled();
+  });
+
+  it('点击右侧模板只填入输入框，不自动发送', async () => {
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await user.click(
+      screen.getByRole('button', {
+        name: /列出当前所有 P1、P2 风险提醒/,
+      }),
+    );
+
+    expect(queryInput().value).toBe(
+      '列出当前所有 P1、P2 风险提醒，按等级和更新时间排序。',
+    );
+    expect(api.streamChat).not.toHaveBeenCalled();
+  });
+
+  it('移动端模板按钮打开抽屉，选择后填入并关闭', async () => {
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await user.click(screen.getByRole('button', {name: '打开提问模板'}));
+    const dialog = screen.getByRole('dialog', {name: '提问模板'});
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: /列出当前所有 P1、P2 风险提醒/,
+      }),
+    );
+
+    expect(queryInput().value).toBe(
+      '列出当前所有 P1、P2 风险提醒，按等级和更新时间排序。',
+    );
+    expect(screen.queryByRole('dialog', {name: '提问模板'})).not.toBeInTheDocument();
+    expect(api.streamChat).not.toHaveBeenCalled();
+  });
+});
+
+describe('RiskAssistantView Markdown 回答', () => {
+  it('渲染标题、粗体、列表、表格和链接', async () => {
+    vi.mocked(api.chat).mockResolvedValue({
+      session_id: 1,
+      answer: [
+        '## 当前风险摘要',
+        '',
+        '**结论：** 当前有 1 条 P1 提醒。',
+        '',
+        '- **甲公司** · P1 · 评分 86',
+        '- **乙公司** · P2 · 评分 72',
+        '',
+        '| 供应商 | 等级 |',
+        '| --- | --- |',
+        '| 甲公司 | P1 |',
+        '',
+        '[风险详情](https://example.com/risk/1)',
+      ].join('\n'),
+      tool_calls: [],
+      plan: null,
+      answer_detail: null,
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await user.type(queryInput(), '今天有什么风险？');
+    await user.click(screen.getByRole('button', {name: /发送/}));
+
+    expect(
+      await screen.findByRole('heading', {name: '当前风险摘要'}),
+    ).toBeInTheDocument();
+    expect(screen.getByText('结论：').tagName).toBe('STRONG');
+    expect(screen.getByRole('list')).toBeInTheDocument();
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    const link = screen.getByRole('link', {name: '风险详情'});
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('拒绝 javascript: 链接，保留链接文字', async () => {
+    vi.mocked(api.chat).mockResolvedValue({
+      session_id: 1,
+      answer: '[危险链接](javascript:alert(1))',
+      tool_calls: [],
+      plan: null,
+      answer_detail: null,
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await user.type(queryInput(), '测试');
+    await user.click(screen.getByRole('button', {name: /发送/}));
+
+    expect(await screen.findByText('危险链接')).toBeInTheDocument();
+    expect(screen.queryByRole('link', {name: '危险链接'})).toBeNull();
   });
 });

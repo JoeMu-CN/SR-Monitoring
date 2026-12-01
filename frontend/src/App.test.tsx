@@ -11,14 +11,10 @@ import type {
   DashboardSummary,
   DataSourceRead,
   DimensionRead,
-  DimensionInputsRead,
-  DimensionTraceRead,
-  GlobalScoringConfigRead,
   MonitoringHealthRead,
   RiskAlertSummary,
   RiskEventClusterListResponse,
   RiskEventClusterSummary,
-  RuleEngineOptions,
   RiskAlertRead,
   SupplierListItem,
   SupplierRead,
@@ -59,7 +55,6 @@ vi.mock('./api', async (importOriginal) => {
       sourcesAdmin: vi.fn(),
       collectionRuns: vi.fn(),
       dimensions: vi.fn(),
-      dimensionTrace: vi.fn(),
       globalConfig: {
         ...actual.api.globalConfig,
         get: vi.fn(),
@@ -79,8 +74,6 @@ vi.mock('./api', async (importOriginal) => {
       runAllSources: vi.fn(),
       runTycBatch: vi.fn(),
       agentStatus: vi.fn(),
-      dimensionInputs: vi.fn(),
-      ruleEngineOptions: vi.fn(),
       getSupplier: vi.fn(),
       updateSupplier: vi.fn(),
       createSupplier: vi.fn(),
@@ -393,14 +386,12 @@ const dimensionBackend = (
   key: string,
   label: string,
   contentItems: string[],
-  eventTypes: string[],
 ): DimensionRead => ({
   key,
   label,
   description: `${label}监控说明`,
   content_items: contentItems,
   data_sources: [],
-  event_types: eventTypes,
   match_columns: ['entity', 'location', 'product'],
   enabled: true,
   has_override: false,
@@ -419,53 +410,16 @@ const dimensionBackend = (
 const DIMENSION_LABELS = ['自然环境', '经济贸易', '地缘政治与安全', '监管政策', '行业景气', '企业经营'];
 
 const sixDimensions: DimensionRead[] = [
-  dimensionBackend('natural', '自然环境', ['地震', '台风'], ['weather', 'geological']),
-  dimensionBackend('economic', '经济贸易', ['贸易政策', '关税'], ['trade_policy']),
-  dimensionBackend('geopolitical', '地缘政治与安全', ['制裁', '出口管制'], ['geopolitical']),
-  dimensionBackend('policy', '监管政策', ['环保处罚', '资质吊销'], ['compliance']),
-  dimensionBackend('industry', '行业景气', ['产能下降', '停产'], ['corporate']),
-  dimensionBackend('corporate', '企业经营', ['司法诉讼', '失信被执行'], ['judicial', 'other']),
+  dimensionBackend('natural', '自然环境', ['地震', '台风']),
+  dimensionBackend('economic', '经济贸易', ['贸易政策', '关税']),
+  dimensionBackend('geopolitical', '地缘政治与安全', ['制裁', '出口管制']),
+  dimensionBackend('policy', '监管政策', ['环保处罚', '资质吊销']),
+  dimensionBackend('industry', '行业景气', ['产能下降', '停产']),
+  dimensionBackend('corporate', '企业经营', ['司法诉讼', '失信被执行']),
 ];
-
-const inputsOk: DimensionInputsRead = {
-  declared_total: 1,
-  declared_linked: 1,
-  declared_enabled: 1,
-  observed: [{code: 'nmc-weather', name: '中央气象台预警', signal_count: 12, latest_at: '2026-09-01T00:00:00Z'}],
-  has_input: true,
-};
-
-const optionsOk: RuleEngineOptions = {
-  match_columns: ['entity', 'location', 'product'],
-  event_types: [
-    {value: 'weather', label: '天气'},
-    {value: 'geological', label: '地质灾害'},
-    {value: 'trade_policy', label: '贸易政策'},
-    {value: 'geopolitical', label: '地缘政治'},
-    {value: 'compliance', label: '合规'},
-    {value: 'corporate', label: '企业经营'},
-    {value: 'judicial', label: '司法'},
-    {value: 'other', label: '其他'},
-  ],
-  event_subtypes: [],
-};
 
 const noCollectionRuns: {items: CollectionRunRead[]; total: number} = {items: [], total: 0};
 
-// 规则引擎页新增信息源：轨迹与全局配置必须有默认 mock，否则 hook 会走真实网络
-const dimensionTraceEmpty: DimensionTraceRead = {
-  available: false, event: null, routing: null, match: null, score: null, samples: [],
-};
-
-const globalConfigDefault: GlobalScoringConfigRead = {
-  source: 'default',
-  enabled: false,
-  effective: {forced_rules: []},
-  defaults: {forced_rules: []},
-  shadowed_by: {},
-  forced_rules_shadowed_by: [],
-  dropped_dimension_rules: [],
-};
 
 const defaultMocks = (overrides: {permissions?: string[]; user?: AuthUser; agentStatus?: () => Promise<AgentStatusRead>} = {}) => {
   const user = overrides.user ?? viewerUser;
@@ -504,12 +458,6 @@ const defaultMocks = (overrides: {permissions?: string[]; user?: AuthUser; agent
   vi.mocked(api.health).mockResolvedValue(healthOk);
   vi.mocked(api.monitoringHealth).mockResolvedValue(monitoringHealthOk);
   vi.mocked(api.agentStatus).mockImplementation(overrides.agentStatus ?? (async () => agentStatusOk));
-  vi.mocked(api.dimensionInputs).mockResolvedValue(inputsOk);
-  vi.mocked(api.ruleEngineOptions).mockResolvedValue(optionsOk);
-  vi.mocked(api.dimensionTrace).mockResolvedValue(dimensionTraceEmpty);
-  vi.mocked(api.globalConfig.get).mockResolvedValue(globalConfigDefault);
-  vi.mocked(api.globalConfig.update).mockResolvedValue(globalConfigDefault);
-  vi.mocked(api.globalConfig.reset).mockResolvedValue(globalConfigDefault);
   // 观察态默认挂载 SignalFilterSection，必须固定 filterConfig，否则其 effect 会走真实网络
   const filterConfigDefault = {high_impact: [], priority_countries: [], list_sources: [] as string[], source: 'default' as const};
   vi.mocked(api.filterConfig.get).mockResolvedValue(filterConfigDefault);
@@ -556,11 +504,10 @@ describe('App loadData：Agent 状态接口失败不阻塞只读角色主数据'
     for (const label of DIMENSION_LABELS) {
       expect(within(routeContent).getAllByText(label).length).toBeGreaterThan(0);
     }
-    // viewer 默认观察态：写控件不可用（模式切换按钮禁用、页面无「保存配置」）
-    expect(screen.getByTestId('rule-engine-mode-toggle')).toBeDisabled();
+    // 单页模式：没有观察/配置切换，viewer 的维度启停开关禁用，页面无保存配置。
+    expect(screen.queryByTestId('rule-engine-mode-toggle')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('自然环境 启用状态')).toBeDisabled();
     expect(screen.queryByRole('button', {name: '保存配置'})).not.toBeInTheDocument();
-    // 密闭性：观察态挂载 SignalFilterSection，其配置读取必须命中 mock，不得执行真实客户端路径
-    await waitFor(() => expect(api.filterConfig.get).toHaveBeenCalled());
     // 全局错误横幅未被 agentStatus 的 403 触发
     expect(screen.queryByText('权限不足')).not.toBeInTheDocument();
   });

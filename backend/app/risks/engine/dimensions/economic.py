@@ -19,15 +19,14 @@ from app.risks.engine.config import (
     COLUMN_PRODUCT,
     DimensionConfig,
     DimensionDataSource,
-    ImpactMechanism,
 )
+from app.risks.engine.impact.catalog import impact_policy_rows
 from app.risks.scoring import ForcedRule
 
 DIMENSION = DimensionConfig(
     key="economic",
     label="经济与金融",
     description="宏观经济、汇率、大宗商品、货币政策、贸易摩擦与关税。",
-    event_types=("trade_policy", "exchange_rate"),
     content_items=("宏观经济", "汇率与外汇管制", "大宗商品与原材料", "货币政策", "贸易摩擦与关税"),
     data_sources=(
         DimensionDataSource("fx-rates", "国际汇率", "connected"),
@@ -46,12 +45,7 @@ DIMENSION = DimensionConfig(
     scoring_overrides={
         "association_scores": {"country": 8, "industry": 12, "currency": 15}
     },
-    impact_policy=(
-        ImpactMechanism("贸易摩擦", "critical", "全面制裁 / 禁运 / 封锁"),
-        ImpactMechanism("贸易摩擦", "high", "出口管制 / 关税 / 反倾销 / 断供"),
-        ImpactMechanism("汇率波动", "medium", "汇率 / 外汇管制"),
-        ImpactMechanism("政策与合规", "medium", "监管新规 / 货币政策"),
-    ),
+    impact_policy=impact_policy_rows("economic"),
     forced_rules_add=(
         ForcedRule(
             name="sanctions_product_hit",

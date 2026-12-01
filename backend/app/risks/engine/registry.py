@@ -43,7 +43,7 @@ _OVERRIDABLE_SCORING_KEYS = {
     "severity_scores",
     "association_scores",
     "impact_scores",
-    "certainty_ceilings",
+    # certainty_ceilings 是模型级唯一映射，不接受维度或全局覆盖；见 rule-engine-subtraction.md。
     "credibility_weight",
     "timeliness_with_date",
     "timeliness_without_date",
@@ -103,9 +103,6 @@ class RuntimeDimension:
     @property
     def enabled(self) -> bool:
         return self.config.enabled
-
-    def handles(self, event_type: str) -> bool:
-        return self.config.handles(event_type)
 
 
 def _apply_scoring_overrides(
@@ -216,7 +213,7 @@ def global_forced_rule_defaults() -> GlobalForcedRuleDefaults:
             if rule.name in seen:
                 continue
             seen.add(rule.name)
-            event_types = rule.event_types or dim.event_types
+            event_types = rule.event_types
             if not event_types:
                 dropped.append({"dimension": dim.key, **dataclasses.asdict(rule)})
                 continue
@@ -256,8 +253,8 @@ def build_scoring(
     scoring = _apply_scoring_overrides(scoring, db_overrides)
     payload = {
         "dimension": dim.key,
-        "event_types": db_overrides.get("event_types", list(dim.event_types)),
-        "match_columns": db_overrides.get("match_columns", list(dim.match_columns)),
+        # 匹配柱已冻结进维度声明，DB 覆盖不再参与规则版本。
+        "match_columns": list(dim.match_columns),
         "severity_scores": scoring.severity_scores,
         "association_scores": scoring.association_scores,
         "impact_scores": scoring.impact_scores,
@@ -290,24 +287,18 @@ def _merge_dimension_config(
 ) -> RuntimeDimension:
     """把配置覆盖合并到维度声明，返回运行时维度（保存与草稿预览共用）。"""
     scoring = build_scoring(base, overrides, global_overrides)
-    match_columns = base.match_columns
-    if isinstance(overrides.get("match_columns"), list):
-        match_columns = tuple(cast(list[str], overrides["match_columns"]))
-    event_types = base.event_types
-    if isinstance(overrides.get("event_types"), list):
-        event_types = tuple(cast(list[str], overrides["event_types"]))
+    # 匹配证据范围由维度声明固定，DB 覆盖不再生效（见 rule-engine-subtraction.md）。
     config = DimensionConfig(
         key=base.key,
         label=base.label,
         description=base.description,
-        event_types=event_types,
         content_items=base.content_items,
         data_sources=base.data_sources,
-        match_columns=match_columns,
+        match_columns=base.match_columns,
         enabled=enabled,
         scoring_overrides=base.scoring_overrides,
         forced_rules_add=base.forced_rules_add,
-        # 影响机制表由维度策略代码声明，DB 覆盖只改匹配柱/事件类型/评分，不能把它清空。
+        # 影响机制表由维度策略代码声明，DB 覆盖不能把它清空。
         impact_policy=base.impact_policy,
     )
     return RuntimeDimension(config=config, scoring=scoring)

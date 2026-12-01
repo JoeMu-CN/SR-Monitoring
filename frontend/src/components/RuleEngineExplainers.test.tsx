@@ -4,7 +4,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MemoryRouter} from 'react-router-dom';
 import {api} from '../api';
 import type {MonitoringDimension} from '../types';
-import {DEFAULT_ASSOCIATION_SCORES, DEFAULT_SEVERITY_SCORES} from './RuleEngineContext';
+const DEFAULT_SEVERITY_SCORES = {critical: 35, high: 28, medium: 20, low: 10};
+const DEFAULT_ASSOCIATION_SCORES = {registry_no: 30, legal_name: 25, alias: 18, site_distance: 20, site_text: 16, product: 12};
 import {RuleEngineExplainers} from './RuleEngineExplainers';
 import {RuleEngineView} from './RuleEngineView';
 import {SignalFilterSection} from './SignalFilterSection';
@@ -95,14 +96,12 @@ const viewerDimension = (): MonitoringDimension => ({
   severityScores: {...DEFAULT_SEVERITY_SCORES},
   associationScores: {...DEFAULT_ASSOCIATION_SCORES},
   thresholds: {p1: 85, p2: 65, p3: 40},
-  matchColumns: ['entity', 'location', 'product'],
-  eventTypes: ['weather'],
   forcedRules: [],
   contentItems: ['地震', '台风'],
   dataSources: [],
   impactPolicies: [
-    {mechanism: '气象灾害', band: 'critical', factor: '台风红色预警'},
-    {mechanism: '地质灾害', band: 'high', factor: '滑坡 / 泥石流'},
+    {mechanism: '气象灾害', band: 'critical', condition: '台风红色预警'},
+    {mechanism: '地质灾害', band: 'high', condition: '滑坡 / 泥石流'},
   ],
   impactMechanisms: {'气象灾害': 1},
   certaintyCeilings: {entity_exact: 'P1', site_region: 'P3'},
@@ -122,7 +121,7 @@ afterEach(() => {
 
 describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
   it('六个必需说明模块全部渲染：ID/标题独立核对，每卡含定义、例子与当前值', () => {
-    render(<RuleEngineExplainers mode="observation" />);
+    render(<RuleEngineExplainers />);
 
     // 独立清单逐项核验：缺模块/改 ID/改标题都会在此失败，而不是靠生产数组自证
     expect(REQUIRED_EXPLAINERS).toHaveLength(6);
@@ -140,7 +139,7 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
   });
 
   it('说明层不再残留 v1 五项加法评分的分值/阈值字样', () => {
-    render(<RuleEngineExplainers mode="observation" />);
+    render(<RuleEngineExplainers />);
 
     const text = screen.getByTestId('rule-engine-explainers').textContent ?? '';
     for (const marker of V1_COPY_MARKERS) {
@@ -149,7 +148,7 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
   });
 
   it('影响强度、关联确定性、维度例外三张卡承载 v2 双轴语义', () => {
-    render(<RuleEngineExplainers mode="observation" />);
+    render(<RuleEngineExplainers />);
 
     const impact = screen.getByTestId('rule-engine-explainer-impact-band');
     expect(within(impact).getByText(/失信 \/ 被执行 → 严重/)).toBeInTheDocument();
@@ -167,7 +166,7 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
   });
 
   it('定档公式为「取更宽松者」，上限卡为五张确定性上限', () => {
-    render(<RuleEngineExplainers mode="observation" />);
+    render(<RuleEngineExplainers />);
 
     const formulaCard = screen.getByTestId('rule-engine-explainer-total-score');
     expect(within(formulaCard).getByText('定档公式')).toBeInTheDocument();
@@ -203,7 +202,7 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
   });
 
   it('匹配柱说明覆盖 currency（结算币种，经济与金融维度，todo 19）', () => {
-    render(<RuleEngineExplainers mode="observation" />);
+    render(<RuleEngineExplainers />);
 
     const card = screen.getByTestId('rule-engine-explainer-match-columns');
     expect(within(card).getByText(/结算币种/)).toBeInTheDocument();
@@ -215,13 +214,12 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
     expect(SIGNAL_FILTER_EXPLAINER_COPY).toContain('过滤');
     expect(SIGNAL_FILTER_EXPLAINER_COPY).toContain('清单类信源');
 
-    render(<SignalFilterSection role="viewer" mode="observation" />);
+    render(<SignalFilterSection role="viewer" />);
 
     const description = await screen.findByText(/调用大模型之前/);
     expect(description).toHaveTextContent('放行');
     expect(description).toHaveTextContent('过滤');
     expect(description).toHaveTextContent('清单类信源');
-    expect(screen.getByText('只读查看')).toBeInTheDocument();
 
     // CJK 窄屏 QA：语义短语/整句由不可断行 span 精确承载，防止拆词与「秒）。」孤行
     expect(description).toHaveClass('text-pretty', 'leading-relaxed');
@@ -235,78 +233,35 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
     expect(screen.queryByRole('button', {name: '保存规则'})).not.toBeInTheDocument();
   });
 
-  it('无 role 限制：说明层只依赖 mode，两种模式都可读', () => {
-    const {rerender} = render(<RuleEngineExplainers mode="observation" />);
-    expect(screen.getByTestId('rule-engine-explainers')).toHaveAttribute('data-mode', 'observation');
+  it('说明层只读可读，覆盖全部条目与定档公式', () => {
+    render(<RuleEngineExplainers />);
 
-    rerender(<RuleEngineExplainers mode="config" />);
-    expect(screen.getByTestId('rule-engine-explainers')).toHaveAttribute('data-mode', 'config');
     for (const entry of RULE_ENGINE_EXPLAINERS) {
       expect(screen.getByTestId(`rule-engine-explainer-${entry.id}`)).toBeInTheDocument();
     }
     expect(screen.getByText('定档公式')).toBeInTheDocument();
   });
 
-  it('viewer 从 RuleEngineView 切到全局 Tab 后真实只读路径可读说明层（无 role 门控）', async () => {
-    vi.spyOn(api, 'dimensionInputs').mockResolvedValue({
-      declared_total: 0, declared_linked: 0, declared_enabled: 0, observed: [], has_input: false,
-    });
-    vi.spyOn(api, 'ruleEngineOptions').mockResolvedValue({
-      match_columns: ['entity', 'location', 'product', 'country', 'industry'],
-      event_types: [{value: 'weather', label: '天气'}],
-      event_subtypes: [],
-    });
-    vi.spyOn(api, 'dimensionTrace').mockResolvedValue({
-      available: false, event: null, routing: null, match: null, score: null, samples: [],
-    });
-    vi.spyOn(api.globalConfig, 'get').mockResolvedValue({
-      source: 'default', enabled: false, effective: {forced_rules: []}, defaults: {forced_rules: []},
-      shadowed_by: {}, forced_rules_shadowed_by: [], dropped_dimension_rules: [],
-    });
-
+  it('viewer 在单页「模型说明」折叠区可读全部说明（无 role 门控）', () => {
     render(
       <MemoryRouter>
         <RuleEngineView
           dimensions={[viewerDimension()]}
           onToggleDimension={vi.fn()}
-          onUpdateDimension={vi.fn()}
           role="viewer"
         />
       </MemoryRouter>,
     );
 
-    // todo 18 迁移：说明层属全局层，已迁入 `rule-engine-tabpanel-global`（默认 hidden）。
-    // 按真实用户路径先切「全局规则」Tab，再验证 viewer 只读路径；并断言面板确实被激活，
-    // 保证本用例验证的是可见面板而非 jsdom 对 hidden 的容忍。
-    fireEvent.click(screen.getByRole('button', {name: '全局规则'}));
-    expect(screen.getByTestId('rule-engine-tabpanel-global')).not.toHaveAttribute('hidden');
-
-    const section = await screen.findByTestId('rule-engine-explainers');
-    expect(section).toHaveAttribute('data-mode', 'observation');
-    // align-T 迁移：embedded 模式去掉自身顶部标题「规则语义说明」，标题改由全局层分节卡
-    // summary 承担。断言改为「分节卡存在 + summary 标题正确 + 分节 body 内含说明层内容」。
-    const sectionCard = section.closest('details') as HTMLElement;
-    expect(sectionCard).not.toBeNull();
-    expect(sectionCard.querySelector('summary') as HTMLElement).toHaveTextContent('规则语义说明');
-    expect(screen.getByTestId('rule-engine-global-layer')).toContainElement(section);
-
-    // 六个 v2 模块与定档公式/五档上限在 viewer 真实壳路径全部可读
+    const section = screen.getByTestId('rule-engine-explainers');
+    expect(section).toBeInTheDocument();
     for (const {id, title} of REQUIRED_EXPLAINERS) {
       const card = within(section).getByTestId(`rule-engine-explainer-${id}`);
       expect(within(card).getByText(title)).toBeInTheDocument();
       expect(within(card).getByText(/^例：/)).toBeInTheDocument();
       expect(within(card).getByText(/^当前值：/)).toBeInTheDocument();
     }
-    expect(within(section).getByTestId('rule-engine-explainer-total-score')).toBeInTheDocument();
-    expect(within(section).getByTestId('rule-engine-explainer-level-caps')).toBeInTheDocument();
-    expect(within(section).getByText('定档公式')).toBeInTheDocument();
-    expect(within(section).getAllByTestId(/^rule-engine-explainer-ceiling-/)).toHaveLength(5);
-
-    // viewer 无法进入配置态：切换按钮禁用，点击后说明层仍可读且不残留写控件
-    const toggle = screen.getByTestId('rule-engine-mode-toggle');
-    expect(toggle).toBeDisabled();
-    fireEvent.click(toggle);
-    expect(screen.getByTestId('rule-engine-explainers')).toBeInTheDocument();
+    expect(screen.queryByTestId('rule-engine-mode-toggle')).not.toBeInTheDocument();
     expect(screen.queryByTestId('rule-engine-config')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
@@ -315,7 +270,7 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
     vi.mocked(api.filterConfig.get).mockResolvedValue({
       high_impact: [], priority_countries: [], list_sources: [], source: 'default',
     });
-    render(<SignalFilterSection role="admin" mode="observation" />);
+    render(<SignalFilterSection role="viewer" />);
 
     const description = await screen.findByText(/调用大模型之前/);
     expect(description).toHaveTextContent('清单类信源');
@@ -324,7 +279,7 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
 
   it('过滤配置接口失败时说明仍渲染，不崩溃也不伪装成功（failure）', async () => {
     vi.mocked(api.filterConfig.get).mockRejectedValue(new Error('过滤配置服务不可用'));
-    render(<SignalFilterSection role="viewer" mode="observation" />);
+    render(<SignalFilterSection role="viewer" />);
 
     expect(await screen.findByText(/调用大模型之前/)).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
@@ -338,7 +293,7 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
 
   it('配置态加载失败：保留说明与告警，不渲染默认徽标、空值与保存/重置控件', async () => {
     vi.mocked(api.filterConfig.get).mockRejectedValue(new Error('过滤配置服务不可用'));
-    render(<SignalFilterSection role="admin" mode="config" />);
+    render(<SignalFilterSection role="admin" />);
 
     expect(await screen.findByText(/调用大模型之前/)).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(/过滤配置加载失败/);
@@ -353,7 +308,7 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
 
 describe('信号过滤规则分态展示与候选池交互（观察/配置）', () => {
   it('观察态只显示 API 已选值，不出现候选、输入与保存/重置控件', async () => {
-    render(<SignalFilterSection role="viewer" mode="observation" />);
+    render(<SignalFilterSection role="viewer" />);
 
     const keywords = await screen.findByRole('group', {name: '高影响关键词'});
     expect(within(keywords).getByText('cbam')).toBeInTheDocument();
@@ -372,7 +327,7 @@ describe('信号过滤规则分态展示与候选池交互（观察/配置）', 
   });
 
   it('观察态已选芯片使用信息蓝高亮样式且深色模式同步', async () => {
-    render(<SignalFilterSection role="viewer" mode="observation" />);
+    render(<SignalFilterSection role="viewer" />);
 
     const chip = await screen.findByText('cbam');
     expect(chip.className).toContain('bg-blue-50');
@@ -383,7 +338,7 @@ describe('信号过滤规则分态展示与候选池交互（观察/配置）', 
   });
 
   it('配置态分隔「已加入」与「可加入」：候选一键加入、移除后退回候选组，自由输入保留', async () => {
-    render(<SignalFilterSection role="admin" mode="config" />);
+    render(<SignalFilterSection role="admin" />);
 
     const keywords = await screen.findByRole('group', {name: '高影响关键词'});
     const selected = within(keywords).getByTestId('signal-filter-keywords-selected');
@@ -424,7 +379,7 @@ describe('信号过滤规则分态展示与候选池交互（观察/配置）', 
     vi.mocked(api.filterConfig.get).mockResolvedValue({
       high_impact: ['cbam', '自定义关键词'], priority_countries: ['JP'], list_sources: [], source: 'configured',
     });
-    render(<SignalFilterSection role="admin" mode="config" />);
+    render(<SignalFilterSection role="admin" />);
 
     const keywords = await screen.findByRole('group', {name: '高影响关键词'});
     const selected = within(keywords).getByTestId('signal-filter-keywords-selected');
@@ -440,7 +395,7 @@ describe('信号过滤规则分态展示与候选池交互（观察/配置）', 
 
   it('候选池与后端默认关键词池逐项一致，空已选时全部为可加入而非已加入', async () => {
     vi.mocked(api.filterConfig.get).mockResolvedValue(EMPTY_FILTER_CONFIG);
-    render(<SignalFilterSection role="admin" mode="config" />);
+    render(<SignalFilterSection role="admin" />);
 
     const keywords = await screen.findByRole('group', {name: '高影响关键词'});
     const keywordCandidates = within(keywords).getByTestId('signal-filter-keywords-candidates');
@@ -459,7 +414,7 @@ describe('信号过滤规则分态展示与候选池交互（观察/配置）', 
   });
 
   it('国家自由输入统一大写并大小写不敏感去重，已加入候选从候选组消失', async () => {
-    render(<SignalFilterSection role="admin" mode="config" />);
+    render(<SignalFilterSection role="admin" />);
 
     const countries = await screen.findByRole('group', {name: /重点关注国家/});
     const selected = within(countries).getByTestId('signal-filter-countries-selected');
@@ -483,7 +438,7 @@ describe('信号过滤规则分态展示与候选池交互（观察/配置）', 
       list_sources: [],
       source: 'configured',
     });
-    render(<SignalFilterSection role="admin" mode="config" />);
+    render(<SignalFilterSection role="admin" />);
 
     const keywords = await screen.findByRole('group', {name: '高影响关键词'});
     expect(within(keywords).getByText('候选已全部加入')).toBeInTheDocument();

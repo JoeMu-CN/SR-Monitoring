@@ -7,7 +7,6 @@ import {
   mapRiskAlert,
   mapSupplier,
   mapSupplierListItem,
-  updateDimensionConfig,
   type DataSourceRead,
   type DimensionRead,
   type DimensionTraceRead,
@@ -17,8 +16,6 @@ import {
   type MarketIndicatorListResponse,
   type MarketIndicatorThresholds,
   type RiskAlertRead,
-  type SandboxRequest,
-  type SandboxResult,
   type SupplierCreatePayload,
   type SupplierListItem,
   type SupplierRead,
@@ -382,113 +379,6 @@ describe('研究 API 请求契约', () => {
   });
 });
 
-describe('updateDimensionConfig 幂等性', () => {
-  const dimensionRead = (overrides: Partial<DimensionRead['scoring']> = {}): DimensionRead => ({
-    key: 'geopolitical',
-    label: '地缘政治与安全',
-    description: '',
-    content_items: ['制裁'],
-    data_sources: [],
-    event_types: ['geopolitical'],
-    match_columns: ['entity', 'country', 'industry'],
-    enabled: true,
-    has_override: false,
-    active_alerts: 0,
-    scoring: {
-      rule_version: 'risk-score-v1',
-      severity_scores: {critical: 35, high: 28, medium: 20, low: 10},
-      association_scores: {registry_no: 30, legal_name: 25, alias: 25, site_distance: 20, site_text: 20, product: 12, country: 8, industry: 12},
-      p1_min: 85,
-      p2_min: 65,
-      p3_min: 40,
-      alert_expiry_days: 90,
-      ...overrides,
-    },
-  });
-
-  const mapped = (read: DimensionRead): MonitoringDimension => mapDimension(read);
-
-  it('未修改任何字段时 patch 不包含 severity_scores/association_scores', () => {
-    const original = mapped(dimensionRead());
-    const updated = mapped(dimensionRead());
-    const patch = updateDimensionConfig(original, updated);
-    expect(patch).not.toHaveProperty('severity_scores');
-    expect(patch).not.toHaveProperty('association_scores');
-  });
-
-  it('含 country/industry 的地缘维度未修改时 patch 不包含评分矩阵', () => {
-    const original = mapped(dimensionRead());
-    const updated = mapped(dimensionRead());
-    const patch = updateDimensionConfig(original, updated);
-    expect(patch).not.toHaveProperty('severity_scores');
-    expect(patch).not.toHaveProperty('association_scores');
-  });
-
-  it('只改 critical 时 patch 仅含该键', () => {
-    const original = mapped(dimensionRead());
-    const updated = mapped(dimensionRead());
-    updated.severityScores = {...updated.severityScores, critical: 30};
-    const patch = updateDimensionConfig(original, updated);
-    expect(patch.severity_scores).toEqual({critical: 30});
-    expect(patch).not.toHaveProperty('association_scores');
-  });
-
-  it('1.0 → 0.5 → 1.0 的往返不再丢失原值', () => {
-    const original = mapped(dimensionRead());
-    // 用户把 critical 从 35 下调到 17
-    const down = mapped(dimensionRead());
-    down.severityScores = {...down.severityScores, critical: 17};
-    const downPatch = updateDimensionConfig(original, down);
-    expect(downPatch.severity_scores).toEqual({critical: 17});
-
-    // 再上调回 35（等于原值），patch 应为空，且 country/industry 未被连带缩放
-    const up = mapped(dimensionRead());
-    up.severityScores = {...up.severityScores, critical: 35};
-    const upPatch = updateDimensionConfig(original, up);
-    expect(upPatch.severity_scores).toBeUndefined();
-    expect(up.associationScores.country).toBe(8);
-    expect(up.associationScores.industry).toBe(12);
-  });
-
-  it('任何输入组合下 patch 都不含 alert_expiry_days', () => {
-    const original = mapped(dimensionRead());
-    // 修改阈值与评分，模拟一次真实保存
-    const updated = mapped(dimensionRead());
-    updated.thresholds = {...updated.thresholds, p1: 90};
-    updated.severityScores = {...updated.severityScores, critical: 30};
-    const patch = updateDimensionConfig(original, updated);
-    expect(patch).not.toHaveProperty('alert_expiry_days');
-    // 即使原值与更新值在 ttl 语义上不同（已无该字段），patch 也不含该键
-    expect(Object.keys(patch)).not.toContain('alert_expiry_days');
-  });
-
-  it('未修改 match_columns/event_types 时 patch 不含这两个键', () => {
-    const original = mapped(dimensionRead());
-    const updated = mapped(dimensionRead());
-    const patch = updateDimensionConfig(original, updated);
-    expect(patch).not.toHaveProperty('match_columns');
-    expect(patch).not.toHaveProperty('event_types');
-  });
-
-  it('只改 match_columns 时 patch 含完整新数组且不含 event_types', () => {
-    const original = mapped(dimensionRead());
-    const updated = mapped(dimensionRead());
-    updated.matchColumns = ['entity', 'location', 'product', 'country', 'industry'];
-    const patch = updateDimensionConfig(original, updated);
-    expect(patch.match_columns).toEqual(['entity', 'location', 'product', 'country', 'industry']);
-    expect(patch).not.toHaveProperty('event_types');
-    expect(patch).not.toHaveProperty('severity_scores');
-  });
-
-  it('只改 event_types 时 patch 含完整新数组且不含 match_columns', () => {
-    const original = mapped(dimensionRead());
-    const updated = mapped(dimensionRead());
-    updated.eventTypes = ['geopolitical', 'trade_policy'];
-    const patch = updateDimensionConfig(original, updated);
-    expect(patch.event_types).toEqual(['geopolitical', 'trade_policy']);
-    expect(patch).not.toHaveProperty('match_columns');
-  });
-});
 
 describe('供应商删除影响 API 请求契约', () => {
   it('deletion-impact 只读请求不携带写头并返回结构化影响', async () => {
@@ -549,57 +439,6 @@ describe('规则引擎全局配置与轨迹 API 请求契约', () => {
     dropped_dimension_rules: [{dimension_key: 'geopolitical', name: 'policy_industry_hit'}],
   } satisfies GlobalScoringConfigRead;
 
-  const dimensionTraceFixture = {
-    available: true,
-    event: {
-      event_type: 'geopolitical',
-      event_subtype: 'sanctions',
-      severity: 'critical',
-      summary: '制裁清单命中示例事件',
-      confidence: 0.92,
-      published_at: '2026-09-15T01:00:00Z',
-      source_name: 'OFAC SDN',
-    },
-    routing: {key: 'geopolitical', label: '地缘政治', match_columns: ['entity', 'country']},
-    match: {
-      match_type: 'legal_name',
-      match_reasons: ['法人全称精确匹配'],
-      match_evidence: [{supplier_id: 3, decision: 'exact'}],
-    },
-    score: {
-      total: 92,
-      level: 'P1',
-      detail: {severity: 40, association: 32},
-      level_cap: 'P2',
-      forced_rule: {name: 'sanctions_entity_hit'},
-    },
-    samples: [
-      {
-        id: 7,
-        supplier_id: 3,
-        supplier_name: '示例供应商',
-        level: 'P1',
-        event_summary: '制裁清单命中示例事件',
-        updated_at: '2026-09-15T02:00:00Z',
-      },
-    ],
-  } satisfies DimensionTraceRead;
-
-  const sandboxFixture = {
-    dimension: {key: 'geopolitical', label: '地缘政治', match_columns: ['entity', 'country']},
-    candidates: [
-      {
-        supplier_id: 42,
-        supplier_name: '示例公司',
-        match_type: 'legal_name',
-        association_score: 20,
-        reasons: ['法人全称精确匹配'],
-        score: 88,
-        level: 'P1',
-        score_detail: {severity: 40, association: 20},
-      },
-    ],
-  } satisfies SandboxResult;
 
   it('GET /global-config 是只读请求：携带会话、不带 CSRF，并解析完整读模型', async () => {
     const fetchMock = vi.fn().mockResolvedValue(okJson(globalConfigFixture));
@@ -682,102 +521,7 @@ describe('规则引擎全局配置与轨迹 API 请求契约', () => {
     vi.unstubAllGlobals();
   });
 
-  it('dimensionTrace 默认取该维度最近提醒，显式 alert_id 时附带查询参数', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okJson(dimensionTraceFixture));
-    vi.stubGlobal('fetch', fetchMock);
 
-    const trace = await api.dimensionTrace('natural');
-    await api.dimensionTrace('natural', 17);
-
-    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
-      '/api/v1/rule-engine/dimensions/natural/trace',
-      '/api/v1/rule-engine/dimensions/natural/trace?alert_id=17',
-    ]);
-    for (const [, options] of fetchMock.mock.calls as Array<[string, RequestInit]>) {
-      expect(options.credentials).toBe('include');
-      expect(options.method ?? 'GET').toBe('GET');
-    }
-
-    // 响应契约：available/event/routing/match/score/samples 六段必须是真实读模型
-    expect(trace.available).toBe(true);
-    expect(trace.event?.event_type).toBe('geopolitical');
-    expect(trace.event?.source_name).toBe('OFAC SDN');
-    expect(trace.routing?.key).toBe('geopolitical');
-    expect(trace.routing?.match_columns).toEqual(['entity', 'country']);
-    expect(trace.match?.match_type).toBe('legal_name');
-    expect(trace.match?.match_reasons).toEqual(['法人全称精确匹配']);
-    expect(trace.match?.match_evidence).toEqual([{supplier_id: 3, decision: 'exact'}]);
-    expect(trace.score?.total).toBe(92);
-    expect(trace.score?.level).toBe('P1');
-    expect(trace.score?.level_cap).toBe('P2');
-    expect(trace.score?.forced_rule).toEqual({name: 'sanctions_entity_hit'});
-    expect(trace.samples).toEqual([
-      {
-        id: 7,
-        supplier_id: 3,
-        supplier_name: '示例供应商',
-        level: 'P1',
-        event_summary: '制裁清单命中示例事件',
-        updated_at: '2026-09-15T02:00:00Z',
-      },
-    ]);
-    vi.unstubAllGlobals();
-  });
-
-  it('testRuleEngine 透传未保存草稿字段，且不带草稿时保持旧载荷形状', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okJson(sandboxFixture));
-    vi.stubGlobal('fetch', fetchMock);
-    vi.stubGlobal('document', {cookie: 'srm_session_csrf=csrf-sandbox'});
-
-    const legacy: SandboxRequest = {
-      event_type: 'geopolitical',
-      event_subtype: null,
-      severity: 'critical',
-      organizations: [{name: '示例公司', aliases: [], registry_no: null}],
-      locations: [],
-      affected_products: [],
-      affected_industries: [],
-      summary: '草稿预览样例事件',
-      credibility: 80,
-      has_published_at: true,
-    };
-    const legacyResult = await api.testRuleEngine(legacy);
-
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/v1/rule-engine/test');
-    const [, legacyOptions] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(legacyOptions.method).toBe('POST');
-    expect(JSON.parse(String(legacyOptions.body))).toEqual(legacy);
-
-    // 响应契约：dimension 与候选 supplier_id/score/level 必须来自真实读模型
-    expect(legacyResult.dimension).toEqual({
-      key: 'geopolitical',
-      label: '地缘政治',
-      match_columns: ['entity', 'country'],
-    });
-    expect(legacyResult.candidates).toHaveLength(1);
-    expect(legacyResult.candidates[0]?.supplier_id).toBe(42);
-    expect(legacyResult.candidates[0]?.supplier_name).toBe('示例公司');
-    expect(legacyResult.candidates[0]?.score).toBe(88);
-    expect(legacyResult.candidates[0]?.level).toBe('P1');
-    expect(legacyResult.candidates[0]?.reasons).toEqual(['法人全称精确匹配']);
-
-    const draftResult = await api.testRuleEngine({
-      ...legacy,
-      dimension_key: 'geopolitical',
-      draft_config: {match_columns: ['entity'], severity_scores: {critical: 30}},
-      global_config: {severity_scores: {high: 20}},
-    });
-
-    const [, draftOptions] = fetchMock.mock.calls[1] as [string, RequestInit];
-    const draftBody = JSON.parse(String(draftOptions.body)) as Record<string, unknown>;
-    expect(draftBody.dimension_key).toBe('geopolitical');
-    expect(draftBody.draft_config).toEqual({match_columns: ['entity'], severity_scores: {critical: 30}});
-    expect(draftBody.global_config).toEqual({severity_scores: {high: 20}});
-    expect(new Headers(draftOptions.headers).get('X-CSRF-Token')).toBe('csrf-sandbox');
-    expect(draftResult.dimension?.key).toBe('geopolitical');
-    expect(draftResult.candidates[0]?.level).toBe('P1');
-    vi.unstubAllGlobals();
-  });
 });
 
 describe('行情指标只读视图与运行配置 API 请求契约', () => {

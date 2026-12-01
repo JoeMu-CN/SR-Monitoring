@@ -18,8 +18,8 @@ from app.risks.engine.config import (
     COLUMN_PRODUCT,
     DimensionConfig,
     DimensionDataSource,
-    ImpactMechanism,
 )
+from app.risks.engine.impact.catalog import impact_policy_rows
 
 DIMENSION = DimensionConfig(
     key="industry",
@@ -28,7 +28,6 @@ DIMENSION = DimensionConfig(
         "原材料短缺、技术断供、产能变化、物流中断、劳动力市场，"
         "以及市场行情（大宗商品价格、行业指数）。"
     ),
-    event_types=("logistics", "market"),
     content_items=(
         "关键原材料与零部件短缺",
         "技术断供",
@@ -44,12 +43,5 @@ DIMENSION = DimensionConfig(
     ),
     match_columns=(COLUMN_ENTITY, COLUMN_LOCATION, COLUMN_PRODUCT, COLUMN_INDUSTRY),
     scoring_overrides={"association_scores": {"industry": 12}},
-    impact_policy=(
-        ImpactMechanism("市场行情", "critical", "行情 band = critical"),
-        ImpactMechanism("市场行情", "high", "行情 band = high"),
-        ImpactMechanism("市场行情", "medium", "行情 band = medium"),
-        ImpactMechanism("市场行情", "low", "行情 band = low"),
-        ImpactMechanism("供应链中断", "high", "断供 / 禁售 / 短缺 / 停产"),
-        ImpactMechanism("供应链中断", "medium", "物流 / 运价 / 港口 / 劳动力"),
-    ),
+    impact_policy=impact_policy_rows("industry"),
 )

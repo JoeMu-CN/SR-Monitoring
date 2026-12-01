@@ -989,25 +989,6 @@ export interface GlobalScoringPatchPayload {
   forced_rules?: ForcedRuleRead[];
 }
 
-/**
- * 维度配置草稿（对应后端 DimensionConfigPatch；维度 PUT 与 /test 草稿预览共用）。
- */
-export interface DimensionConfigPatchPayload {
-  match_columns?: string[];
-  event_types?: string[];
-  severity_scores?: Record<string, number>;
-  association_scores?: Record<string, number>;
-  credibility_weight?: number;
-  timeliness_with_date?: number;
-  timeliness_without_date?: number;
-  product_relevance_score?: number;
-  p1_min?: number;
-  p2_min?: number;
-  p3_min?: number;
-  strong_match_types?: string[];
-  alert_expiry_days?: number;
-  forced_rules?: ForcedRuleRead[];
-}
 
 /**
  * 全局评分与强制规则配置读模型（GET/PUT/DELETE /rule-engine/global-config）。
@@ -1084,7 +1065,6 @@ export interface DimensionRead {
   description: string;
   content_items: string[];
   data_sources: DimensionSourceRead[];
-  event_types: string[];
   match_columns: string[];
   enabled: boolean;
   has_override: boolean;
@@ -1096,7 +1076,7 @@ export interface DimensionRead {
     impact_scores?: Record<string, number>;
     certainty_ceilings?: Record<string, string>;
     impact_mechanisms?: Record<string, number>;
-    impact_policies?: Array<{mechanism: string; band: string; factor: string}>;
+    impact_policies?: Array<{mechanism: string; band: string; condition: string}>;
     credibility_weight?: number;
     p1_min?: number;
     p2_min?: number;
@@ -1107,54 +1087,6 @@ export interface DimensionRead {
   };
 }
 
-export interface RuleEngineOptions {
-  match_columns: string[];
-  event_types: Array<{value: string; label: string}>;
-  event_subtypes: Array<{value: string; label: string}>;
-}
-
-export interface SandboxRequest {
-  event_type: string;
-  event_subtype?: string | null;
-  severity: 'critical' | 'high' | 'medium' | 'low';
-  organizations: Array<{name: string; aliases: string[]; registry_no: string | null}>;
-  locations: Array<{
-    name: string;
-    country_code?: string | null;
-    region?: string | null;
-    city?: string | null;
-    district?: string | null;
-  }>;
-  affected_products: string[];
-  affected_industries: string[];
-  summary: string;
-  credibility: number;
-  has_published_at: boolean;
-  // —— 未保存草稿预览（与后端 SandboxRequest 对齐；不传时行为与旧请求一致） ——
-  /** 草稿作用的维度 key；提供 draft_config 时必填 */
-  dimension_key?: string | null;
-  /** 该维度的草稿覆盖（与保存路径同构的合并与边界校验） */
-  draft_config?: DimensionConfigPatchPayload | null;
-  /** 全局评分/强制规则的草稿覆盖（与全局 PUT 同构的合并语义） */
-  global_config?: GlobalScoringPatchPayload | null;
-}
-
-export interface SandboxCandidate {
-  supplier_id: number;
-  supplier_name: string;
-  match_type: string;
-  association_score: number;
-  reasons: string[];
-  score: number;
-  level: 'P1' | 'P2' | 'P3' | 'P4';
-  score_detail: Record<string, unknown>;
-}
-
-export interface SandboxResult {
-  dimension: {key: string; label: string; match_columns: string[]} | null;
-  message?: string;
-  candidates: SandboxCandidate[];
-}
 
 export interface SignalFilterConfig {
   high_impact: string[];
@@ -1970,15 +1902,7 @@ export const api = {
   publishSource: (id: number) => request<DataSourceRead>(`/api/v1/sources/${id}/publish`, {method: 'POST'}),
   collectionRuns: () => request<{items: CollectionRunRead[]; total: number}>('/api/v1/collection-runs?limit=100'),
   dimensions: () => request<DimensionRead[]>('/api/v1/rule-engine/dimensions'),
-  dimensionInputs: (key: string, days = 30) => request<DimensionInputsRead>(`/api/v1/rule-engine/dimensions/${key}/inputs?days=${days}`),
-  ruleEngineOptions: () => request<RuleEngineOptions>('/api/v1/rule-engine/match-columns'),
-  testRuleEngine: (payload: SandboxRequest) => request<SandboxResult>('/api/v1/rule-engine/test', {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
-  }),
   // 维度运行轨迹（观察态真实数据）；alert_id 为空时取该维度最近一条 current 提醒
-  dimensionTrace: (key: string, alertId?: number) => request<DimensionTraceRead>(
-    `/api/v1/rule-engine/dimensions/${key}/trace${alertId ? `?alert_id=${alertId}` : ''}`,
-  ),
   globalConfig: {
     get: () => request<GlobalScoringConfigRead>('/api/v1/rule-engine/global-config'),
     // PUT 为合并语义：只更新传入字段；移除当前生效强制规则时须显式确认
@@ -2290,8 +2214,6 @@ export function mapDimension(dimension: DimensionRead): MonitoringDimension {
     impactMechanisms: {...(dimension.scoring.impact_mechanisms ?? {})},
     impactPolicies: [...(dimension.scoring.impact_policies ?? [])],
     thresholds: {p1: Number(dimension.scoring.p1_min ?? 85), p2: Number(dimension.scoring.p2_min ?? 65), p3: Number(dimension.scoring.p3_min ?? 40)},
-    matchColumns: [...(dimension.match_columns ?? [])],
-    eventTypes: [...(dimension.event_types ?? [])],
     forcedRules: [...(dimension.scoring.forced_rules ?? [])],
     contentItems: dimension.content_items,
     dataSources: dimension.data_sources.map((source) => ({
@@ -2308,44 +2230,4 @@ export function mapDimension(dimension: DimensionRead): MonitoringDimension {
   };
 }
 
-function diffScores(original: Record<string, number>, updated: Record<string, number>): Record<string, number> {
-  const diff: Record<string, number> = {};
-  for (const key of Object.keys(updated)) {
-    if (updated[key] !== original[key]) diff[key] = updated[key];
-  }
-  return diff;
-}
 
-function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((value, index) => value === b[index]);
-}
-
-export function updateDimensionConfig(original: MonitoringDimension, updated: MonitoringDimension): Record<string, unknown> {
-  const patch: Record<string, unknown> = {};
-
-  const severityDiff = diffScores(original.severityScores, updated.severityScores);
-  if (Object.keys(severityDiff).length > 0) patch.severity_scores = severityDiff;
-
-  const associationDiff = diffScores(original.associationScores, updated.associationScores);
-  if (Object.keys(associationDiff).length > 0) patch.association_scores = associationDiff;
-
-  const impactDiff = diffScores(original.impactScores ?? {}, updated.impactScores ?? {});
-  if (Object.keys(impactDiff).length > 0) patch.impact_scores = impactDiff;
-
-  const originalCeilings = original.certaintyCeilings ?? {};
-  const updatedCeilings = updated.certaintyCeilings ?? {};
-  const ceilingDiff: Record<string, string> = {};
-  for (const key of Object.keys(updatedCeilings)) {
-    if (updatedCeilings[key] !== originalCeilings[key]) ceilingDiff[key] = updatedCeilings[key];
-  }
-  if (Object.keys(ceilingDiff).length > 0) patch.certainty_ceilings = ceilingDiff;
-
-  if (updated.thresholds.p1 !== original.thresholds.p1) patch.p1_min = updated.thresholds.p1;
-  if (updated.thresholds.p2 !== original.thresholds.p2) patch.p2_min = updated.thresholds.p2;
-  if (updated.thresholds.p3 !== original.thresholds.p3) patch.p3_min = updated.thresholds.p3;
-
-  if (!arraysEqual(updated.matchColumns, original.matchColumns)) patch.match_columns = [...updated.matchColumns];
-  if (!arraysEqual(updated.eventTypes, original.eventTypes)) patch.event_types = [...updated.eventTypes];
-
-  return patch;
-}

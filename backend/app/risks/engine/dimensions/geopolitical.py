@@ -14,15 +14,14 @@ from app.risks.engine.config import (
     COLUMN_PRODUCT,
     DimensionConfig,
     DimensionDataSource,
-    ImpactMechanism,
 )
+from app.risks.engine.impact.catalog import impact_policy_rows
 from app.risks.scoring import ForcedRule
 
 DIMENSION = DimensionConfig(
     key="geopolitical",
     label="地缘政治与安全",
     description="武装冲突、制裁与出口管制、政局动荡、双边关系、公共安全事件。",
-    event_types=("geopolitical",),
     content_items=("武装冲突", "制裁与出口管制", "政局动荡", "双边关系", "公共安全事件"),
     data_sources=(
         DimensionDataSource("ofac-sdn", "OFAC SDN 制裁名单", "connected"),
@@ -38,13 +37,7 @@ DIMENSION = DimensionConfig(
         COLUMN_INDUSTRY,
     ),
     scoring_overrides={"association_scores": {"country": 8, "industry": 12}},
-    impact_policy=(
-        ImpactMechanism("准入限制", "critical", "全面制裁 / 禁运 / 封锁"),
-        ImpactMechanism("准入限制", "critical", "供应商主体被制裁"),
-        ImpactMechanism("准入限制", "high", "出口管制 / 实体清单"),
-        ImpactMechanism("政策与合规", "high", "关税 / 反倾销 / 断供"),
-        ImpactMechanism("政策与合规", "medium", "双边关系 / 政局动荡 / 公共安全"),
-    ),
+    impact_policy=impact_policy_rows("geopolitical"),
     forced_rules_add=(
         ForcedRule(
             name="sanctions_geopolitical_entity_hit",

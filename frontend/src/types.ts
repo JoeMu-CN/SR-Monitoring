@@ -170,14 +170,12 @@ export interface MonitoringDimension {
   impactScores?: Record<string, number>; // v2 影响强度代表分（0-100，内部兼容）
   certaintyCeilings?: Record<string, string>; // v2 关联确定性上限（P1-P4）
   impactMechanisms?: Record<string, number>; // v2 当前有效提醒按影响机制聚合的命中数
-  impactPolicies?: Array<{mechanism: string; band: string; factor: string}>; // v2 该维度声明的影响机制表
+  impactPolicies?: Array<{mechanism: string; band: string; condition: string}>; // v2 该维度声明的影响机制表
   thresholds: {
     p1: number; // >= 85
     p2: number; // >= 65
     p3: number; // >= 40
   };
-  matchColumns: string[]; // 启用的匹配柱（entity/location/product/country/industry）
-  eventTypes: string[]; // 接管的事件类型
   forcedRules: import('./api').ForcedRuleRead[]; // 强制规则（只读展示）
   contentItems: string[];
   dataSources: Array<{

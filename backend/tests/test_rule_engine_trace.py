@@ -354,7 +354,8 @@ def test_trace_reflects_alert_row_and_chain(
     routing = body["routing"]
     assert routing["key"] == "natural"
     assert routing["label"] == "自然环境"
-    assert routing["match_columns"] == ["entity", "location", "product"]
+    # 自然环境匹配柱已冻结为地点匹配（原生产 DB 覆盖值）。
+    assert routing["match_columns"] == ["location"]
 
     match = body["match"]
     assert match["match_type"] == chain.match.match_type
@@ -441,17 +442,13 @@ def test_trace_uses_same_basis_as_dimension_alert_count(
 # ── 配置漂移：routing 还原提醒保存的历史归属维度 ─────────────────────
 
 
-def test_routing_uses_stored_dimension_after_config_drift(
+def test_routing_uses_stored_dimension(
     client: TestClient, db_session: Session
 ) -> None:
-    """配置把事件类型改派后，routing 仍取提醒评分时的历史归属维度。
+    """routing 恒取提醒评分时的历史归属维度，而不是按当前配置重新解析。
 
-    场景：提醒保存时 weather 归属 natural（``score_detail["dimension"]``）；
-    随后 DB 覆盖把 weather 从 natural 移除并改派给 geopolitical。若 routing
-    用当前 resolve_dimension 结果填充，会返回 geopolitical 且与
-    ``score.detail.dimension == "natural"`` 自相矛盾；修复后 routing.key/label 必须
-    恒等于提醒自身保存的历史归属维度（label 为该维度身份标签 ``base.label``）；仅
-    ``match_columns`` 因无逐提醒配置快照而取该维度当前合并配置。
+    提醒保存时 score_detail["dimension"] 即归属维度；routing.key/label 必须与之一致
+    （label 取该维度身份标签 ``base.label``），仅 ``match_columns`` 取该维度当前配置。
     """
     chain = _create_chain(
         db_session,
@@ -460,52 +457,25 @@ def test_routing_uses_stored_dimension_after_config_drift(
             event_type="weather",
             score=63,
             level="P2",
-            event_summary="漂移前归属 natural 的天气事件",
+            event_summary="归属 natural 的天气事件",
         ),
     )
-    # 制造漂移：weather 不再由 natural 接管，改派给 geopolitical
-    db_session.add_all(
-        [
-            RuleDimensionConfig(
-                key="natural",
-                label="自然环境",
-                enabled=True,
-                config={"event_types": ["geological"]},
-            ),
-            RuleDimensionConfig(
-                key="geopolitical",
-                label="地缘政治与安全",
-                enabled=True,
-                config={"event_types": ["geopolitical", "weather"]},
-            ),
-        ]
-    )
-    db_session.flush()
-
-    # 经公开接口确认漂移已生效：当前配置中 weather 改由 geopolitical 接管
-    dimensions = client.get("/api/v1/rule-engine/dimensions").json()
-    natural = next(item for item in dimensions if item["key"] == "natural")
-    geopolitical = next(item for item in dimensions if item["key"] == "geopolitical")
-    assert "weather" not in natural["event_types"]
-    assert "weather" in geopolitical["event_types"]
 
     response = client.get(_url("natural"))
-    print(f"[QA] drift natural trace status={response.status_code} body={response.text}")
+    print(f"[QA] natural trace status={response.status_code} body={response.text}")
     assert response.status_code == 200
     body = response.json()
     assert body["available"] is True
     assert body["score"]["total"] == chain.alert.score
     assert body["score"]["detail"]["dimension"] == "natural"
-    # 历史归属优先：routing.key 必须等于提醒保存的维度，而不是当前 resolve 结果
     assert body["routing"]["key"] == "natural"
     assert body["routing"]["key"] == body["score"]["detail"]["dimension"]
     assert body["routing"]["label"] == "自然环境"
 
-    # 默认轨迹仍按存储维度选取：geopolitical 当前接管 weather，但没有该维度的
-    # 提醒落库，只能返回 available=false（不得按当前路由去 geopolitical 取数）
+    # 默认轨迹按存储维度选取：geopolitical 没有提醒落库，只能返回 available=false
     geo_response = client.get(_url("geopolitical"))
     print(
-        f"[QA] drift geopolitical trace status={geo_response.status_code}"
+        f"[QA] geopolitical trace status={geo_response.status_code}"
         f" body={geo_response.text}"
     )
     assert geo_response.json()["available"] is False
@@ -513,7 +483,7 @@ def test_routing_uses_stored_dimension_after_config_drift(
     # ?alert_id= 路径同样返回历史归属维度
     specified_response = client.get(_url("natural", alert_id=chain.alert.id))
     print(
-        f"[QA] drift alert_id trace status={specified_response.status_code}"
+        f"[QA] alert_id trace status={specified_response.status_code}"
         f" body={specified_response.text}"
     )
     specified = specified_response.json()

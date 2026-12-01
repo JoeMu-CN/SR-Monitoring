@@ -14,7 +14,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
-from app.ai.schemas import SignalAnalysisResult
 from app.auth.models import User
 from app.auth.security import (
     PERM_RULE_MANAGE,
@@ -24,15 +23,11 @@ from app.auth.security import (
     write_audit,
 )
 from app.database import get_session
-from app.risks.engine.config import ALL_COLUMNS
 from app.risks.engine.dimensions import default_dimensions
-from app.risks.engine.engine import evaluate_event, evaluate_event_with_dimension
-from app.risks.engine.processing import resolve_dimension
 from app.risks.engine.registry import (
     GLOBAL_SCORING_CONFIG_KEY,
     GLOBAL_SCORING_LABEL,
     RuntimeDimension,
-    build_draft_dimension,
     effective_global_forced_rules,
     global_forced_rule_defaults,
     load_dimensions,
@@ -61,7 +56,6 @@ from app.risks.workbench_schemas import (
     DimensionUpdate,
     GlobalScoringConfigRead,
     GlobalScoringPatch,
-    SandboxRequest,
     TraceEventRead,
     TraceMatchRead,
     TraceRoutingRead,
@@ -77,40 +71,6 @@ RuleSummaryView = Annotated[User, Depends(require_permission(PERM_RULE_SUMMARY_V
 RuleManage = Annotated[User, Depends(require_permission(PERM_RULE_MANAGE))]
 CsrfGuard = Annotated[None, Depends(verify_csrf)]
 
-_EVENT_TYPE_LABELS = {
-    "weather": "天气",
-    "geological": "地质灾害",
-    "logistics": "物流",
-    "trade_policy": "贸易政策",
-    "geopolitical": "地缘政治",
-    "corporate": "企业经营",
-    "judicial": "司法",
-    "compliance": "合规",
-    "market": "市场行情",
-    "exchange_rate": "汇率波动",
-    "other": "其他",
-}
-_EVENT_SUBTYPE_LABELS = {
-    "weather_alert": "气象预警",
-    "geological_hazard": "地质灾害",
-    "armed_conflict": "武装冲突",
-    "sanctions": "制裁",
-    "export_control": "出口管制",
-    "political_instability": "政治不稳定",
-    "public_security": "公共安全",
-    "trade_tariff": "关税与一般贸易摩擦",
-    "regulatory_change": "监管政策变化",
-    "raw_material_shortage": "原材料短缺",
-    "transport_disruption": "运输中断",
-    "corporate_distress": "企业经营异常",
-    "judicial_case": "司法案件",
-    "compliance_violation": "合规违规",
-    "commodity_price_move": "大宗商品价格异动",
-    "industry_market_move": "行业行情异动",
-    "fx_volatility": "汇率波动",
-    "other": "其他",
-}
-
 
 def _scoring_summary(
     dim: RuntimeDimension,
@@ -125,7 +85,11 @@ def _scoring_summary(
         "certainty_ceilings": s.certainty_ceilings,
         "impact_mechanisms": dict(mechanism_counts or {}),
         "impact_policies": [
-            {"mechanism": m.mechanism, "band": m.band, "factor": m.factor}
+            {
+                "mechanism": m.mechanism,
+                "band": m.band,
+                "condition": m.condition,
+            }
             for m in dim.config.impact_policy
         ],
         "credibility_weight": s.credibility_weight,
@@ -281,7 +245,6 @@ def _to_read(
         description=dim.config.description,
         content_items=list(dim.config.content_items),
         data_sources=data_sources,
-        event_types=list(dim.config.event_types),
         match_columns=list(dim.config.match_columns),
         enabled=dim.enabled,
         has_override=dim.key in override_keys,
@@ -418,33 +381,6 @@ def _patch_forced_rule_names(patch: dict[str, object]) -> list[str]:
         str(item["name"])
         for item in cast(list[dict[str, object]], patch["forced_rules"])
     ]
-
-
-def _raise_on_event_type_conflicts(
-    dimensions: Iterable[RuntimeDimension],
-    target_key: str,
-    new_event_types: Iterable[str],
-) -> None:
-    """目标维度声明的事件类型与其它启用维度冲突时返回 422（保存与预览共用）。
-
-    与维度 PUT 完全相同的判定：只有目标维度显式声明的事件类型与非自身启用
-    维度交集非空即拒绝；预览复用本函数，避免预览出一个保存不了的状态。
-    """
-    conflicts: list[dict[str, str]] = []
-    new_types = set(new_event_types)
-    for other in dimensions:
-        if other.key == target_key or not other.enabled:
-            continue
-        for event_type in sorted(new_types & set(other.config.event_types)):
-            conflicts.append({"event_type": event_type, "dimension": other.key})
-    if conflicts:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail={
-                "message": "事件类型已被其它启用维度占用",
-                "conflicts": conflicts,
-            },
-        )
 
 
 @router.get("/dimensions", response_model=list[DimensionRead])
@@ -840,9 +776,6 @@ def update_dimension(
     if base is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="维度不存在")
 
-    if payload.config is not None and payload.config.event_types:
-        _raise_on_event_type_conflicts(dimensions, key, payload.config.event_types)
-
     patch: dict[str, object] | None = (
         payload.config.model_dump(exclude_none=True)
         if payload.config is not None
@@ -904,143 +837,4 @@ def toggle_dimension(
 ) -> DimensionRead:
     return update_dimension(
         key, DimensionUpdate(enabled=payload.enabled), session, _user, _csrf
-    )
-
-
-@router.get("/match-columns")
-def list_match_columns(_user: RuleSummaryView) -> dict[str, object]:
-    """匹配柱与事件类型选项，供工作台表单渲染。"""
-    return {
-        "match_columns": list(ALL_COLUMNS),
-        "event_types": [
-            {"value": value, "label": label}
-            for value, label in _EVENT_TYPE_LABELS.items()
-        ],
-        "event_subtypes": [
-            {"value": value, "label": label}
-            for value, label in _EVENT_SUBTYPE_LABELS.items()
-        ],
-    }
-
-
-@router.post("/test")
-def sandbox_test(
-    payload: SandboxRequest,
-    session: SessionDependency,
-    _user: RuleManage,
-    _csrf: CsrfGuard,
-) -> dict[str, object]:
-    """沙箱：构造样例事件，不落库评估维度命中与评分明细。
-
-    携带 dimension_key/draft_config/global_config 时按未保存草稿评估：先按
-    "代码默认 → 已存 DB 覆盖 → 草稿覆盖"重建完整维度列表（与保存路径同构，
-    共用 merge_scoring_config/build_scoring），再用 resolve_dimension 判定
-    接管维度；草稿把事件类型改到已启用维度占用时复用保存路径的 422。
-    全过程只读：不写任何业务表或配置行。
-    """
-    result = SignalAnalysisResult(
-        event_type=payload.event_type,
-        event_subtype=payload.event_subtype,
-        suggested_severity=payload.severity,
-        organizations=payload.organizations,
-        locations=payload.locations,
-        affected_products=payload.affected_products,
-        affected_industries=payload.affected_industries,
-        affected_countries=payload.affected_countries,
-        summary_zh=payload.summary,
-        evidence_sentences=[payload.summary],
-        confidence=1.0,
-    )
-    dimension_key = payload.dimension_key
-    if dimension_key is None and payload.draft_config is not None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="draft_config 需要同时提供 dimension_key",
-        )
-    if dimension_key is None and payload.global_config is None:
-        return evaluate_event(
-            session,
-            result,
-            credibility=payload.credibility,
-            has_published_at=payload.has_published_at,
-        )
-    if dimension_key is not None and dimension_key not in {
-        dim.key for dim in default_dimensions()
-    }:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="维度不存在")
-
-    rows = {row.key: row for row in session.scalars(select(RuleDimensionConfig))}
-    global_row = rows.get(GLOBAL_SCORING_CONFIG_KEY)
-    stored_global = dict(global_row.config or {}) if global_row is not None else {}
-    if payload.global_config is None:
-        global_overrides = (
-            stored_global if global_row is not None and global_row.enabled else None
-        )
-    else:
-        # 与全局 PUT 同构：stored ∪ 草稿（PUT 总会启用行）；阈值顺序同样
-        # 按合并结果校验，避免预览出一个保存不了的全局草稿。
-        global_draft = payload.global_config.model_dump(exclude_none=True)
-        global_overrides = merge_scoring_config(stored_global, global_draft)
-        settings = load_scoring_settings()
-        _validate_merged_thresholds(
-            defaults={
-                "p1_min": settings.p1_min,
-                "p2_min": settings.p2_min,
-                "p3_min": settings.p3_min,
-            },
-            stored=stored_global,
-            patch=global_draft,
-        )
-
-    draft_overrides = (
-        payload.draft_config.model_dump(exclude_none=True)
-        if payload.draft_config is not None
-        else {}
-    )
-    draft_dimensions: list[RuntimeDimension] = []
-    for base in default_dimensions():
-        row = rows.get(base.key)
-        stored_overrides = dict(row.config or {}) if row is not None else None
-        enabled = row.enabled if row is not None else base.enabled
-        is_target = base.key == dimension_key
-        if is_target and payload.draft_config is not None:
-            # 与维度 PUT 同构：按"已存行 ∪ 草稿"合并结果校验阈值顺序。回退值
-            # 取该维度当前生效值（含全局覆盖；全局草稿已在上方同构校验）。
-            current = build_draft_dimension(
-                base,
-                stored_overrides=stored_overrides,
-                draft_overrides={},
-                global_overrides=global_overrides,
-                enabled=enabled,
-            )
-            _validate_merged_thresholds(
-                defaults={
-                    "p1_min": current.scoring.p1_min,
-                    "p2_min": current.scoring.p2_min,
-                    "p3_min": current.scoring.p3_min,
-                },
-                stored=stored_overrides or {},
-                patch=draft_overrides,
-            )
-        draft_dimensions.append(
-            build_draft_dimension(
-                base,
-                stored_overrides=stored_overrides,
-                draft_overrides=draft_overrides if is_target else {},
-                global_overrides=global_overrides,
-                enabled=enabled,
-            )
-        )
-    if payload.draft_config is not None and payload.draft_config.event_types:
-        assert dimension_key is not None  # 上方已拒绝无 dimension_key 的草稿
-        _raise_on_event_type_conflicts(
-            draft_dimensions, dimension_key, payload.draft_config.event_types
-        )
-
-    return evaluate_event_with_dimension(
-        session,
-        resolve_dimension(draft_dimensions, result.event_type),
-        result,
-        credibility=payload.credibility,
-        has_published_at=payload.has_published_at,
     )

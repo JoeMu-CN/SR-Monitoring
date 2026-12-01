@@ -7,17 +7,16 @@
 """
 
 from app.risks.engine.config import (
-    DEFAULT_COLUMNS,
+    COLUMN_LOCATION,
     DimensionConfig,
     DimensionDataSource,
-    ImpactMechanism,
 )
+from app.risks.engine.impact.catalog import impact_policy_rows
 
 DIMENSION = DimensionConfig(
     key="natural",
     label="自然环境",
     description="气象/地质灾害、疫情、环境与安全事故、能源约束，地点匹配为核心。",
-    event_types=("weather", "geological"),
     content_items=(
         "天气与气象预警",
         "地震与地质灾害",
@@ -31,11 +30,7 @@ DIMENSION = DimensionConfig(
         DimensionDataSource("usgs-earthquake-day", "USGS 全天地震速报", "connected"),
         DimensionDataSource("mem-incident-bulletin", "应急管理部事故通报", "planned"),
     ),
-    match_columns=DEFAULT_COLUMNS,
-    impact_policy=(
-        ImpactMechanism("灾害性天气", "critical", "红色预警"),
-        ImpactMechanism("灾害性天气", "high", "橙色预警 / 台风 / 地震 / 特大暴雨"),
-        ImpactMechanism("灾害性天气", "medium", "黄色预警"),
-        ImpactMechanism("一般天气", "low", "蓝色预警 / 无预警"),
-    ),
+    # 匹配证据范围冻结：自然环境只按地点匹配（原 DB 覆盖值）。
+    match_columns=(COLUMN_LOCATION,),
+    impact_policy=impact_policy_rows("natural"),
 )

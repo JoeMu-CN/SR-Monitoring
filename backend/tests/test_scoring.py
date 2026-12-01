@@ -407,7 +407,18 @@ def _create_supplier(client: TestClient) -> None:
             "country_code": "CN",
             "registry_no": "91310000D7TEST001",
             "aliases": [],
-            "sites": [],
+            "sites": [
+                {
+                    "site_name": "上海工厂",
+                    "country_code": "CN",
+                    "region": "上海市",
+                    "city": "上海市",
+                    "district": "浦东新区",
+                    "address": "上海市浦东新区测试路1号",
+                    "latitude": 31.2304,
+                    "longitude": 121.4737,
+                }
+            ],
             "products": [],
         },
     )

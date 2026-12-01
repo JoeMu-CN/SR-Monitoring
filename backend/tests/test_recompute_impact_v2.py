@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from risk_validity_fixtures import SignalSpec, linked_risk
 from sqlalchemy.orm import Session
 
 from app.risks.engine.recompute import recompute_current_alerts
-from risk_validity_fixtures import SignalSpec, linked_risk
 
 NOW = datetime(2026, 11, 19, 12, tzinfo=UTC)
 

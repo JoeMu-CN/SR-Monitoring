@@ -18,6 +18,7 @@ import {describeSourceSchedule} from '../sourceSchedule';
 import type {DataSource} from '../types';
 import type {MonitoringHealthSnapshot} from '../useMonitoringHealth';
 import {MonitoringSourceFreshness, MonitoringSourceStateBadge} from './MonitoringHealthBanner';
+import {SignalFilterSection} from './SignalFilterSection';
 
 /**
  * 列表重载的最窄副作用意图：单来源刷新/核查 2xx 后，监控健康（monitoring-health）
@@ -242,6 +243,7 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [warningDismissed, setWarningDismissed] = useState(false);
   const [showAudit, setShowAudit] = useState(false);
+  const [showFilterConfig, setShowFilterConfig] = useState(false);
   const [auditText, setAuditText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [runAllLoading, setRunAllLoading] = useState(false);
@@ -686,15 +688,25 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
 
       {role === 'admin' && (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <button
-            type="button"
-            onClick={() => void handleRunAll()}
-            disabled={runAllLoading || refreshingId !== null}
-            className="flex items-center justify-center gap-1.5 rounded-xl border border-[#004782] bg-white/80 px-4 py-2 text-[12px] font-bold text-[#004782] shadow-sm backdrop-blur-md transition hover:bg-blue-50 disabled:opacity-50 dark:border-blue-400 dark:bg-slate-800/60 dark:text-blue-300 dark:hover:bg-slate-800"
-          >
-            <span className={`material-symbols-outlined text-[16px] ${runAllLoading ? 'animate-spin' : ''}`}>{runAllLoading ? 'sync' : 'refresh'}</span>
-            {runAllLoading ? '全量刷新中…（串行采集，请稍候）' : '全量刷新所有信息源'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleRunAll()}
+              disabled={runAllLoading || refreshingId !== null}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-[#004782] bg-white/80 px-4 py-2 text-[12px] font-bold text-[#004782] shadow-sm backdrop-blur-md transition hover:bg-blue-50 disabled:opacity-50 dark:border-blue-400 dark:bg-slate-800/60 dark:text-blue-300 dark:hover:bg-slate-800"
+            >
+              <span className={`material-symbols-outlined text-[16px] ${runAllLoading ? 'animate-spin' : ''}`}>{runAllLoading ? 'sync' : 'refresh'}</span>
+              {runAllLoading ? '全量刷新中…（串行采集，请稍候）' : '全量刷新所有信息源'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFilterConfig(true)}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white/80 px-4 py-2 text-[12px] font-bold text-[#424751] shadow-sm backdrop-blur-md transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">filter_alt</span>
+              信号过滤配置
+            </button>
+          </div>
           {runAllMsg && (
             <span role="status" className={`text-[12px] rounded-lg px-3 py-1.5 ${runAllMsg.type === 'ok' ? 'text-emerald-700 bg-emerald-50 border border-emerald-200 dark:text-emerald-300 dark:bg-emerald-950/30 dark:border-emerald-900' : 'text-red-700 bg-red-50 border border-red-200 dark:text-red-300 dark:bg-red-950/30 dark:border-red-900'}`}>
               {runAllMsg.text}
@@ -1083,6 +1095,20 @@ export const DataSourcesView: React.FC<DataSourcesViewProps> = ({
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {showFilterConfig && (
+        <div role="dialog" aria-modal="true" aria-labelledby="signal-filter-dialog-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl dark:bg-slate-900 dark:text-slate-100">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+              <h2 id="signal-filter-dialog-title" className="text-lg font-bold">信号过滤配置</h2>
+              <button type="button" onClick={() => setShowFilterConfig(false)} aria-label="关闭信号过滤配置" className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">关闭</button>
+            </div>
+            <div className="min-h-0 overflow-y-auto p-6">
+              <SignalFilterSection role={role} embedded />
+            </div>
+          </div>
         </div>
       )}
 

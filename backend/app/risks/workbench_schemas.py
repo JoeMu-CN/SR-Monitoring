@@ -6,11 +6,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from app.ai.schemas import (
-    CountryCode,
     EventSubtype,
     EventType,
-    LocationReference,
-    OrganizationReference,
     Severity,
 )
 
@@ -83,8 +80,6 @@ class DimensionConfigPatch(_ForcedRuleNamesValidated):
 
     model_config = ConfigDict(extra="forbid")
 
-    match_columns: list[MatchColumn] | None = None
-    event_types: list[EventType] | None = None
     severity_scores: dict[Severity, Annotated[int, Field(ge=0, le=35)]] | None = None
     association_scores: dict[MatchType, Annotated[int, Field(ge=0, le=30)]] | None = None
     impact_scores: dict[ImpactLevel, Score] | None = None
@@ -100,7 +95,7 @@ class DimensionConfigPatch(_ForcedRuleNamesValidated):
     strong_match_types: list[MatchType] | None = None
     alert_expiry_days: int | None = Field(default=None, ge=1, le=3650)
 
-    @field_validator("match_columns", "event_types", "strong_match_types")
+    @field_validator("strong_match_types")
     @classmethod
     def unique_values(cls, value: list[object] | None) -> list[object] | None:
         if value is not None and len(value) != len(set(value)):
@@ -219,7 +214,6 @@ class DimensionRead(BaseModel):
     description: str
     content_items: list[str]
     data_sources: list[DimensionSourceRead]
-    event_types: list[str]
     match_columns: list[str]
     enabled: bool
     has_override: bool  # 是否存在 DB 覆盖行（区分"默认值"与"用户已调整"）
@@ -317,29 +311,3 @@ class DimensionUpdate(BaseModel):
 
 class DimensionToggle(BaseModel):
     enabled: bool
-
-
-class SandboxRequest(BaseModel):
-    """沙箱测试：构造样例事件，不落库地评估各维度命中与评分。
-
-    可选草稿字段用于在保存前预览未持久化配置的效果：
-    - dimension_key 指定草稿作用的维度（不存在返回 404）；
-    - draft_config 是该维度的草稿覆盖（与保存路径相同的合并与边界校验）；
-    - global_config 是全局评分/强制规则的草稿覆盖（与全局 PUT 同构的合并语义）。
-    预览只评估、不写任何业务表或配置行；不传草稿字段时行为与旧请求完全一致。
-    """
-
-    event_type: EventType
-    event_subtype: EventSubtype | None = None
-    severity: Severity = "medium"
-    organizations: list[OrganizationReference] = Field(default_factory=list)
-    locations: list[LocationReference] = Field(default_factory=list)
-    affected_products: list[str] = Field(default_factory=list)
-    affected_industries: list[str] = Field(default_factory=list)
-    affected_countries: list[CountryCode] = Field(default_factory=list)
-    summary: str = "沙箱测试事件"
-    credibility: int = Field(default=80, ge=0, le=100)
-    has_published_at: bool = True
-    dimension_key: str | None = None
-    draft_config: DimensionConfigPatch | None = None
-    global_config: GlobalScoringPatch | None = None

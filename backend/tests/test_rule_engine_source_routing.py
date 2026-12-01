@@ -221,12 +221,7 @@ def test_source_first_routing_ignores_ai_event_type(
     """20 个 code 均按 owner 路由；探针事件类型指向其它维度也不受影响。"""
     _enable_policy(db_session)
     dimensions = load_dimensions(db_session)
-    # natural 的 owner 用 compliance 作探针（会命中 corporate），其余用 weather。
-    probe_event_type = "compliance" if owner == "natural" else "weather"
-
-    resolved = resolve_dimension(
-        dimensions, probe_event_type, source_code=source_code
-    )
+    resolved = resolve_dimension(dimensions, source_code=source_code)
 
     assert resolved is not None, source_code
     assert resolved.key == owner
@@ -237,21 +232,13 @@ def test_market_indicator_sources_route_to_expected_dimension(
 ) -> None:
     """行情类信源归属：大宗商品期货与半导体指数归 industry，汇率归 economic。"""
     dimensions = load_dimensions(db_session)
-    # 探针用 weather：若按事件类型路由，industry/economic 都不会被命中，
-    # 因此只有 source_code 生效才能得到下面的断言结果。
-    probe = "weather"
-
-    commodity = resolve_dimension(
-        dimensions, probe, source_code="commodity-futures"
-    )
+    commodity = resolve_dimension(dimensions, source_code="commodity-futures")
     assert commodity is not None and commodity.key == "industry"
 
-    semiconductor = resolve_dimension(
-        dimensions, probe, source_code="semiconductor-index"
-    )
+    semiconductor = resolve_dimension(dimensions, source_code="semiconductor-index")
     assert semiconductor is not None and semiconductor.key == "industry"
 
-    fx = resolve_dimension(dimensions, probe, source_code="fx-rates")
+    fx = resolve_dimension(dimensions, source_code="fx-rates")
     assert fx is not None and fx.key == "economic"
 
 
@@ -279,37 +266,22 @@ def test_policy_disabled_no_event_type_fallback(db_session: Session) -> None:
     policy = next(d for d in dimensions if d.key == "policy")
     assert policy.enabled is False
 
-    resolved = resolve_dimension(
-        dimensions, "compliance", source_code="customs-announcement"
-    )
+    resolved = resolve_dimension(dimensions, source_code="customs-announcement")
     assert resolved is None
 
     from app.risks.engine.processing import resolve_dimension_reason
 
-    reason = resolve_dimension_reason(
-        dimensions, "compliance", "customs-announcement"
-    )
+    reason = resolve_dimension_reason(dimensions, "customs-announcement")
     assert "customs-announcement" in reason
     assert "policy" in reason
 
 
-def test_unknown_or_absent_source_keeps_event_type_logic(
-    db_session: Session,
-) -> None:
-    """未声明 code 或无 source_code 时保留旧 event_type 逻辑。"""
+def test_unknown_or_absent_source_returns_none(db_session: Session) -> None:
+    """未声明 code 或无 source_code 时没有维度接管（不再按事件类型兜底）。"""
     dimensions = load_dimensions(db_session)
 
-    resolved = resolve_dimension(dimensions, "weather")
-    assert resolved is not None
-    assert resolved.key == "natural"
-
-    resolved = resolve_dimension(dimensions, "weather", source_code="not-declared")
-    assert resolved is not None
-    assert resolved.key == "natural"
-
-    resolved = resolve_dimension(dimensions, "compliance", source_code=None)
-    assert resolved is not None
-    assert resolved.key == "corporate"
+    assert resolve_dimension(dimensions, source_code=None) is None
+    assert resolve_dimension(dimensions, source_code="not-declared") is None
 
 
 def test_duplicate_source_declaration_blocks_routing(
@@ -334,14 +306,14 @@ def test_duplicate_source_declaration_blocks_routing(
     ]
 
     with caplog.at_level("WARNING", logger="app.risks.engine.processing"):
-        resolved = resolve_dimension(duplicated, "weather", source_code="nmc-weather")
+        resolved = resolve_dimension(duplicated, source_code="nmc-weather")
 
     assert resolved is None
     assert any("nmc-weather" in record.message for record in caplog.records)
 
     from app.risks.engine.processing import resolve_dimension_reason
 
-    reason = resolve_dimension_reason(duplicated, "weather", "nmc-weather")
+    reason = resolve_dimension_reason(duplicated, "nmc-weather")
     assert "nmc-weather" in reason
     assert "重复声明" in reason
 

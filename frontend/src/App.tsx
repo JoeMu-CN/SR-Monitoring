@@ -9,7 +9,6 @@ import {
   mapRiskAlert,
   mapSupplier,
   mapSupplierListItem,
-  updateDimensionConfig,
   type AuthMeResponse,
   type AuthUser,
   type AgentStatusRead,
@@ -501,18 +500,6 @@ export function App() {
     }
   };
 
-  const handleUpdateDimension = async (updatedDimension: MonitoringDimension) => {
-    const original = dimensions.find((item) => item.id === updatedDimension.id);
-    if (!original) return;
-    try {
-      const updated = await api.updateDimension(updatedDimension.id, updateDimensionConfig(original, updatedDimension));
-      setDimensions((current) => current.map((item) => item.id === updatedDimension.id ? mapDimension(updated) : item));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '规则配置保存失败');
-      throw caught;
-    }
-  };
-
   const refreshSources = async (intent?: RefreshSourcesIntent) => {
     // 单源刷新成功意图：先递增诊断刷新版本号，让 useMonitoringHealth 立即重建请求周期；
     // 健康请求在 hook effect 内发起，不等待下方 sources/collection-runs 完成。
@@ -610,7 +597,7 @@ export function App() {
       />
     ),
     sourceSignals: <SourceSignalsView onRequestError={handleDetailRequestError} />,
-    rules: <RuleEngineView dimensions={dimensions} onToggleDimension={handleToggleDimension} onUpdateDimension={handleUpdateDimension} role={canManageRules ? 'admin' : 'viewer'} />,
+    rules: <RuleEngineView dimensions={dimensions} onToggleDimension={handleToggleDimension} role={canManageRules ? 'admin' : 'viewer'} />,
     userSettings: auth ? <UsersManagementView currentUser={auth.user} onRequestError={handleDetailRequestError} onCurrentUserUpdated={handleCurrentUserUpdated} /> : null,
   };
 

@@ -1,5 +1,5 @@
 from collections.abc import Callable, Generator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
 import pytest
@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from test_stack_guard import UnsafeTestDatabaseError, require_test_database_url
 
 from app.ai.models import AIAnalysisRecord
+from app.ai.schemas import SignalAnalysisResult
 from app.auth.models import User
 from app.auth.security import create_session, csrf_token_for_session
 from app.config import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME
@@ -34,6 +35,7 @@ from app.research.models import (
     ResearchTaskEvent,
     ResearchWorkerHeartbeat,
 )
+from app.risks import router as risks_router
 from app.risks.models import (
     EventEntity,
     EventLocation,
@@ -60,6 +62,95 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         require_test_database_url(str(engine.url))
     except UnsafeTestDatabaseError as error:
         raise pytest.UsageError(str(error)) from None
+
+
+# 手工导入信道已下线：测试仍用它构造信号。路由只认信源归属，因此测试在进入
+# 评分链前把 manual-json 信号挂到事件类型对应的已声明信源，并固定有效窗口。
+_ROUTE_SOURCE_BY_EVENT: dict[str, str] = {
+    "weather": "nmc-weather",
+    "geological": "nmc-weather",
+    "geopolitical": "ofac-sdn",
+    "trade_policy": "wto-news",
+    "exchange_rate": "fx-rates",
+    "market": "commodity-futures",
+    "logistics": "sse-shipping",
+    "compliance": "tianyancha",
+    "judicial": "tianyancha",
+    "corporate": "tianyancha",
+    "other": "tianyancha",
+}
+
+_PROFILE_BY_EVENT: dict[str, str] = {
+    "weather": "weather_alert",
+    "geological": "geological_hazard",
+    "geopolitical": "sanctions",
+    "trade_policy": "trade_tariff",
+    "exchange_rate": "regulatory_change",
+    "market": "regulatory_change",
+    "logistics": "transport_disruption",
+    "compliance": "compliance_violation",
+    "judicial": "compliance_violation",
+    "corporate": "compliance_violation",
+    "other": "regulatory_change",
+}
+
+
+def _routed_source(session: Session, code: str) -> DataSource:
+    source = session.scalar(select(DataSource).where(DataSource.code == code))
+    if source is None:
+        source = DataSource(
+            code=code,
+            name=code,
+            source_type="pull",
+            credibility=80,
+            enabled=True,
+            adapter_status="builtin",
+            adapter_version=0,
+            auth_type="none",
+            login_config={},
+            adapter_config={},
+        )
+        session.add(source)
+        session.flush()
+    return source
+
+
+@pytest.fixture(autouse=True)
+def _route_manual_json_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = risks_router.process_analysis
+
+    def routed(
+        session: Session,
+        signal: RawSignal,
+        analysis: AIAnalysisRecord,
+        *args: object,
+        **kwargs: object,
+    ) -> object:
+        source = session.get(DataSource, signal.source_id)
+        if source is not None and source.code == "manual-json" and analysis.result is not None:
+            result = SignalAnalysisResult.model_validate(analysis.result)
+            signal.source_id = _routed_source(
+                session, _ROUTE_SOURCE_BY_EVENT.get(result.event_type, "tianyancha")
+            ).id
+            now = datetime.now(UTC)
+            signal.validity_state = "active"
+            signal.validity_profile = _PROFILE_BY_EVENT.get(
+                result.event_type, "regulatory_change"
+            )
+            signal.validity_mode = "fixed_days"
+            signal.valid_from = now - timedelta(days=1)
+            signal.valid_until = now + timedelta(days=3650)
+            signal.review_due_at = None
+            signal.validity_policy_version = "test-manual-route-v1"
+            signal.validity_reason = {
+                "code": "classification_resolved",
+                "anchor_source": "published_at",
+                "details": {},
+            }
+            session.flush()
+        return original(session, signal, analysis, *args, **kwargs)
+
+    monkeypatch.setattr(risks_router, "process_analysis", routed)
 
 
 @pytest.fixture(autouse=True)

@@ -31,11 +31,11 @@ class DimensionDataSource:
 
 @dataclass(frozen=True)
 class ImpactMechanism:
-    """维度声明的一条影响机制：机制名、档位与因子，供工作台机制表展示。"""
+    """维度声明的一条影响机制：机制名、档位与人类可读的条件。"""
 
     mechanism: str
     band: str  # critical / high / medium / low
-    factor: str
+    condition: str
 
 # 匹配柱标识
 COLUMN_ENTITY = "entity"        # 主体：注册号/法人全称/别名
@@ -65,11 +65,10 @@ class DimensionConfig:
     key: str
     label: str
     description: str
-    event_types: tuple[str, ...]
     content_items: tuple[str, ...] = ()
     data_sources: tuple[DimensionDataSource, ...] = ()
     match_columns: tuple[str, ...] = DEFAULT_COLUMNS
-    # 该维度声明的影响机制表（机制 → 档位 → 因子），只用于工作台展示。
+    # 该维度声明的影响机制表（机制 → 档位 → 条件），与引擎规则同源，只用于工作台展示。
     impact_policy: tuple[ImpactMechanism, ...] = ()
     enabled: bool = True
     # 评分增量：dict 字段（severity_scores/association_scores）按键级合并到
@@ -78,6 +77,3 @@ class DimensionConfig:
     scoring_overrides: dict[str, object] = field(default_factory=dict)
     # 维度追加的强制规则（在全局默认强制规则之上追加）。
     forced_rules_add: tuple[ForcedRule, ...] = ()
-
-    def handles(self, event_type: str) -> bool:
-        return event_type in self.event_types

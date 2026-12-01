@@ -1,12 +1,9 @@
 import React, {useEffect, useState} from 'react';
 import {api, SignalFilterConfig} from '../api';
-import type {RuleEngineMode} from './RuleEngineContext';
 import {SIGNAL_FILTER_EXPLAINER_COPY} from './ruleEngineExplainerCopy';
 
 interface SignalFilterSectionProps {
   role: 'viewer' | 'admin';
-  /** 观察态只读展示说明与当前值；配置态（且 admin）才渲染编辑控件 */
-  mode: RuleEngineMode;
   /**
    * 嵌入模式：作为全局层「信号过滤规则」折叠分节的 body 渲染时置 true（原型
    * scheme-b-two-tabs.html:899-905）。去掉外层卡片描边/底色与顶部标题块（图标、
@@ -130,8 +127,8 @@ const FilterTagField: React.FC<FilterTagFieldProps> = ({
  * 信号过滤规则（LLM 前确定性预筛）配置区块：高影响关键词 / 重点关注国家可编辑
  * （PUT /api/v1/signals/filter-config），清单类信源只读；分态门控，读取失败只告警不伪装。
  */
-export const SignalFilterSection: React.FC<SignalFilterSectionProps> = ({role, mode, embedded = false}) => {
-  const canEdit = role === 'admin' && mode === 'config';
+export const SignalFilterSection: React.FC<SignalFilterSectionProps> = ({role, embedded = false}) => {
+  const canEdit = role === 'admin';
   const [config, setConfig] = useState<SignalFilterConfig | null>(null);
   const [keywords, setKeywords] = useState<string[]>([]);
   const [countries, setCountries] = useState<string[]>([]);
@@ -222,11 +219,6 @@ export const SignalFilterSection: React.FC<SignalFilterSectionProps> = ({role, m
               {config.source === 'configured' ? '已自定义' : '默认规则'}
             </span>
           )}
-          {mode === 'observation' && (
-            <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-              只读查看
-            </span>
-          )}
         </div>
       ) : (
         <div className="flex items-start gap-3">
@@ -237,11 +229,6 @@ export const SignalFilterSection: React.FC<SignalFilterSectionProps> = ({role, m
               {config && (
                 <span className={`ml-2 text-[10px] font-bold rounded-full px-2 py-0.5 align-middle ${sourceBadgeClass}`}>
                   {config.source === 'configured' ? '已自定义' : '默认规则'}
-                </span>
-              )}
-              {mode === 'observation' && (
-                <span className="ml-2 text-[10px] font-bold rounded-full px-2 py-0.5 align-middle bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                  只读查看
                 </span>
               )}
             </h3>

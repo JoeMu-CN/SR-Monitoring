@@ -60,7 +60,18 @@ def create_supplier(client: TestClient) -> None:
             "country_code": "CN",
             "registry_no": "91310000D5TEST001",
             "aliases": [],
-            "sites": [],
+            "sites": [
+                {
+                    "site_name": "上海工厂",
+                    "country_code": "CN",
+                    "region": "上海市",
+                    "city": "上海市",
+                    "district": "浦东新区",
+                    "address": "上海市浦东新区测试路1号",
+                    "latitude": 31.2304,
+                    "longitude": 121.4737,
+                }
+            ],
             "products": [],
         },
     )
@@ -163,10 +174,11 @@ def test_complete_risk_pipeline_merges_and_scores_idempotently(
     payload = response.json()
     assert payload["total"] == 1
     alert = payload["items"][0]
-    assert alert["level"] == "P2"
+    # 自然环境按地点匹配：城市级事件为 省市确定性，high 档封顶 P3。
+    assert alert["level"] == "P3"
     assert alert["score"] == 70
     assert alert["supplier_name"] == "测试供应商有限公司"
-    assert alert["match_type"] == "legal_name"
+    assert alert["match_type"] == "site_region"
     assert alert["score_detail"]["rule_version"].startswith("risk-score-v2-")
     # 增量组级字段：单事件单信源时组即自身，合并数为 1。
     assert alert["group_status"] == "active"
@@ -1006,7 +1018,7 @@ def test_event_detail_contains_signals_entities_locations(
     suppliers = detail["suppliers"]
     assert len(suppliers) == 1
     assert suppliers[0]["supplier_name"] == "测试供应商有限公司"
-    assert suppliers[0]["level"] == "P2"
+    assert suppliers[0]["level"] == "P3"
     assert suppliers[0]["alert_status"] == "current"
     assert suppliers[0]["version_superseded"] is False
     assert suppliers[0]["alert_id"] is not None

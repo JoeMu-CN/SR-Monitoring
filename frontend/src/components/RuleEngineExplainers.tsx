@@ -1,5 +1,4 @@
 import React from 'react';
-import type {RuleEngineMode} from './RuleEngineContext';
 import {
   LEVEL_CAP_NOTE,
   LEVEL_CAP_RULES,
@@ -8,8 +7,6 @@ import {
 } from './ruleEngineExplainerCopy';
 
 export interface RuleEngineExplainersProps {
-  /** 观察态与配置态都可读；说明层无 role 门控（viewer 也可读） */
-  mode: RuleEngineMode;
   /**
    * 嵌入模式：作为全局层「规则语义说明」折叠分节的 body 渲染时置 true（原型
    * scheme-b-two-tabs.html:834-840）。去掉自身的外层卡片描边/底色与顶部标题
@@ -27,11 +24,10 @@ export interface RuleEngineExplainersProps {
  * 文案集中在 `ruleEngineExplainerCopy.ts`，本文件只负责紧凑渲染：
  * 定义行内常显，例子与当前值收在可展开的 details 里，避免淹没界面。
  */
-export const RuleEngineExplainers: React.FC<RuleEngineExplainersProps> = ({mode, embedded = false}) => {
+export const RuleEngineExplainers: React.FC<RuleEngineExplainersProps> = ({embedded = false}) => {
   return (
     <section
       data-testid="rule-engine-explainers"
-      data-mode={mode}
       className={
         embedded
           ? 'space-y-3'

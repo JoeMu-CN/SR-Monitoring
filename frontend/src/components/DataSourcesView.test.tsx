@@ -1531,6 +1531,30 @@ describe('信息源列表信息架构与操作区', () => {
     expect(onRefreshSources).toHaveBeenCalledWith();
   });
 
+  it('管理员可从刷新按钮同一行打开信号过滤配置弹窗，viewer 无该入口', async () => {
+    vi.spyOn(api.filterConfig, 'get').mockResolvedValue({
+      high_impact: ['cbam'],
+      priority_countries: ['JP'],
+      list_sources: [],
+      source: 'default',
+    });
+    const {unmount} = renderView([source], 'admin');
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', {name: '信号过滤配置'}));
+
+    expect(await screen.findByRole('dialog', {name: '信号过滤配置'})).toBeInTheDocument();
+    expect(
+      await screen.findByRole('textbox', {name: '输入高影响关键词'}),
+    ).toBeInTheDocument();
+    unmount();
+
+    renderView([source], 'viewer');
+    expect(
+      screen.queryByRole('button', {name: '信号过滤配置'}),
+    ).not.toBeInTheDocument();
+  });
+
   it('未启用来源的刷新按钮为禁用态并说明启用后可用', () => {
     renderView([{...source, enabled: false, status: 'disabled', latency: '已停用'}], 'admin');
 

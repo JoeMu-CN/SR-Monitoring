@@ -5,8 +5,8 @@
 """
 
 import json
+from datetime import UTC, datetime, timedelta
 
-import pytest
 from fastapi.testclient import TestClient
 from pytest import MonkeyPatch
 from sqlalchemy import select
@@ -16,7 +16,7 @@ from app.ai import service as ai_service
 from app.ai.schemas import SignalAnalysisResult
 from app.risks.engine.matching import match_industries
 from app.risks.models import RiskAlert, RuleDimensionConfig, SupplierEventMatch
-from app.signals.models import RawSignal
+from app.signals.models import DataSource, RawSignal
 from app.suppliers.models import Supplier, SupplierProduct, SupplierSite
 
 
@@ -99,6 +99,44 @@ def _import_signal(client: TestClient, external_id: str, content: str) -> int:
     return external_id
 
 
+
+_ROUTE_SOURCE: dict[str, str] = {
+    "weather": "nmc-weather",
+    "geological": "nmc-weather",
+    "geopolitical": "ofac-sdn",
+    "trade_policy": "wto-news",
+    "exchange_rate": "fx-rates",
+    "market": "commodity-futures",
+    "logistics": "sse-shipping",
+    "compliance": "tianyancha",
+    "judicial": "tianyancha",
+    "corporate": "tianyancha",
+    "other": "tianyancha",
+}
+
+
+def _ensure_routed_source(db_session: Session, event_type: str) -> DataSource:
+    """把手工导入的信号挂到事件类型对应的已声明信源：路由只认信源归属。"""
+    code = _ROUTE_SOURCE.get(event_type, "tianyancha")
+    source = db_session.scalar(select(DataSource).where(DataSource.code == code))
+    if source is None:
+        source = DataSource(
+            code=code,
+            name=code,
+            source_type="pull",
+            credibility=80,
+            enabled=True,
+            adapter_status="builtin",
+            adapter_version=0,
+            auth_type="none",
+            login_config={},
+            adapter_config={},
+        )
+        db_session.add(source)
+        db_session.flush()
+    return source
+
+
 def _run(
     client: TestClient,
     db_session: Session,
@@ -112,6 +150,23 @@ def _run(
     _import_signal(client, external_id, result.summary_zh)
     signal_id = db_session.scalar(select(RawSignal.id).order_by(RawSignal.id))
     assert signal_id is not None
+    signal = db_session.get(RawSignal, signal_id)
+    assert signal is not None
+    signal.source_id = _ensure_routed_source(db_session, result.event_type).id
+    now = datetime.now(UTC)
+    signal.validity_state = "active"
+    signal.validity_profile = "compliance_violation"
+    signal.validity_mode = "fixed_days"
+    signal.valid_from = now - timedelta(days=1)
+    signal.valid_until = now + timedelta(days=365)
+    signal.review_due_at = None
+    signal.validity_policy_version = "test-routing-v1"
+    signal.validity_reason = {
+        "code": "classification_resolved",
+        "anchor_source": "published_at",
+        "details": {},
+    }
+    db_session.flush()
     response = client.post(f"/api/v1/signals/{signal_id}/process")
     assert response.status_code == 200
     return list(db_session.scalars(select(RiskAlert)))
@@ -415,10 +470,10 @@ def test_disable_dimension_blocks_alerts(
     assert alerts == []
 
 
-def test_db_override_certainty_ceiling_takes_effect(
+def test_certainty_ceiling_is_model_level_and_ignores_dimension_override(
     client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
 ) -> None:
-    """DB 覆盖维度评分参数即时生效（热更新）：把省市上限压到 P4。"""
+    """确定性上限是模型级唯一映射：维度配置里的 certainty_ceilings 不再生效。"""
     _add_supplier(
         db_session, code="C2", name="测试供应商有限公司", registry_no="REG-C2", city="上海市"
     )
@@ -446,11 +501,12 @@ def test_db_override_certainty_ceiling_takes_effect(
     )
     assert alerts
     assert all(a.score_detail["certainty"] == "site_region" for a in alerts)
-    assert all(a.score_detail["certainty_ceiling"] == "P4" for a in alerts)
-    assert all(a.level == "P4" for a in alerts)
+    assert all(a.score_detail["certainty_ceiling"] == "P3" for a in alerts)
+    assert all(a.level == "P3" for a in alerts)
 
 
-def test_match_column_override_changes_rule_version(db_session: Session) -> None:
+def test_match_column_override_is_ignored(db_session: Session) -> None:
+    """匹配柱冻结进维度声明：DB 覆盖不再改变生效的匹配范围。"""
     from app.risks.engine.registry import load_dimensions
 
     before = next(d for d in load_dimensions(db_session) if d.key == "natural")
@@ -465,7 +521,9 @@ def test_match_column_override_changes_rule_version(db_session: Session) -> None
     db_session.flush()
     after = next(d for d in load_dimensions(db_session) if d.key == "natural")
 
-    assert after.scoring.rule_version != before.scoring.rule_version
+    assert after.config.match_columns == ("location",)
+    assert before.config.match_columns == ("location",)
+    assert after.scoring.rule_version == before.scoring.rule_version
 
 
 # ── 工作台 API ────────────────────────────────────────────────────────
@@ -496,16 +554,6 @@ def test_dimensions_list_api(client: TestClient, db_session: Session) -> None:
     ]
 
 
-def test_match_columns_api_includes_currency(client: TestClient) -> None:
-    """匹配柱选项含 currency（GET /rule-engine/match-columns）。"""
-    response = client.get("/api/v1/rule-engine/match-columns")
-    assert response.status_code == 200
-    columns = response.json()["match_columns"]
-    assert "currency" in columns
-    # 既有五柱语义不得变动。
-    assert columns[:5] == ["entity", "location", "product", "country", "industry"]
-
-
 def test_economic_takes_exchange_rate_and_currency_column(
     client: TestClient,
 ) -> None:
@@ -513,7 +561,6 @@ def test_economic_takes_exchange_rate_and_currency_column(
     response = client.get("/api/v1/rule-engine/dimensions/economic")
     assert response.status_code == 200
     body = response.json()
-    assert body["event_types"] == ["trade_policy", "exchange_rate"]
     assert "currency" in body["match_columns"]
     assert body["scoring"]["association_scores"]["currency"] == 15
     # 大宗商品行情已迁往 industry，本维度不再声明。
@@ -527,7 +574,6 @@ def test_industry_takes_market_and_market_indicator_sources(
     response = client.get("/api/v1/rule-engine/dimensions/industry")
     assert response.status_code == 200
     body = response.json()
-    assert body["event_types"] == ["logistics", "market"]
     assert {s["code"] for s in body["data_sources"]} == {
         "sse-shipping",
         "commodity-futures",
@@ -555,7 +601,6 @@ def test_economic_association_scores_currency_survives_get_put_roundtrip(
         "/api/v1/rule-engine/dimensions/economic",
         json={
             "config": {
-                "match_columns": economic["match_columns"],
                 "association_scores": association_scores,
             }
         },
@@ -563,7 +608,8 @@ def test_economic_association_scores_currency_survives_get_put_roundtrip(
     )
     assert response.status_code == 200, response.text
     assert response.json()["scoring"]["association_scores"]["currency"] == 15
-    assert "currency" in response.json()["match_columns"]
+    # 匹配柱已冻结进维度声明，PUT 不再接受该字段。
+    assert response.json()["match_columns"] == economic["match_columns"]
 
     row = db_session.scalar(
         select(RuleDimensionConfig).where(RuleDimensionConfig.key == "economic")
@@ -571,34 +617,6 @@ def test_economic_association_scores_currency_survives_get_put_roundtrip(
     assert row is not None
     assert row.config is not None
     assert row.config["association_scores"]["currency"] == 15
-
-
-def test_sandbox_draft_preview_accepts_currency_association_score(
-    client: TestClient, db_session: Session
-) -> None:
-    """草稿预览路径同样接受 association_scores.currency（不落库、返回 200）。"""
-    _add_supplier(
-        db_session, code="D-FX", name="汇率供应商", registry_no="REG-D-FX"
-    )
-    response = client.post(
-        "/api/v1/rule-engine/test",
-        json={
-            "event_type": "exchange_rate",
-            "event_subtype": "fx_volatility",
-            "severity": "medium",
-            "organizations": [
-                {"name": "汇率供应商", "aliases": [], "registry_no": "REG-D-FX"}
-            ],
-            "dimension_key": "economic",
-            "draft_config": {"association_scores": {"currency": 15}},
-        },
-    )
-    assert response.status_code == 200, response.text
-    payload = response.json()
-    assert payload["dimension"]["key"] == "economic"
-    assert db_session.scalar(
-        select(RuleDimensionConfig).where(RuleDimensionConfig.key == "economic")
-    ) is None
 
 
 def test_dimension_toggle_api(client: TestClient, db_session: Session) -> None:
@@ -626,13 +644,18 @@ def test_rule_change_preserves_previous_alert_revision(
     client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
 ) -> None:
     _add_supplier(
-        db_session, code="REV-1", name="版本供应商", registry_no="REG-REV-1"
+        db_session,
+        code="REV-1",
+        name="版本供应商",
+        registry_no="REG-REV-1",
+        city="上海市",
     )
     result = _result(
         event_type="weather",
         event_subtype="weather_alert",
         suggested_severity="high",
-        organizations=[{"name": "版本供应商", "aliases": [], "registry_no": "REG-REV-1"}],
+        organizations=[],
+        locations=[{"name": "上海市", "country_code": "CN", "city": "上海市"}],
     )
     _run(client, db_session, monkeypatch, result, "ENG-REVISION")
     first = db_session.scalar(select(RiskAlert))
@@ -655,59 +678,6 @@ def test_rule_change_preserves_previous_alert_revision(
     assert alerts[0].score_detail["rule_version"] == first_version
     assert alerts[1].status == "current"
     assert alerts[1].score_detail["rule_version"] != first_version
-
-
-def test_sandbox_test_api(client: TestClient, db_session: Session) -> None:
-    _add_supplier(
-        db_session, code="D1", name="沙盘供应商", registry_no="REG-D1", city="上海市"
-    )
-    response = client.post(
-        "/api/v1/rule-engine/test",
-        json={
-            "event_type": "compliance",
-            "event_subtype": "sanctions",
-            # v2：沙箱用样例 severity 模拟 impact 档位；制裁要 P1 需 critical。
-            "severity": "critical",
-            "organizations": [{"name": "沙盘供应商", "aliases": [], "registry_no": "REG-D1"}],
-            "locations": [{"name": "上海市", "country_code": "CN", "city": "上海市"}],
-            "affected_products": [],
-        },
-    )
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["dimension"]["key"] == "corporate"
-    assert payload["candidates"]
-    assert payload["candidates"][0]["supplier_name"] == "沙盘供应商"
-    assert payload["candidates"][0]["level"] == "P1"
-
-
-def test_sandbox_without_subtype_is_not_forced_p1(
-    client: TestClient, db_session: Session
-) -> None:
-    """未给出明确制裁子类型时，沙箱也不粗放升级为 P1（与真实处理链口径一致）。"""
-    _add_supplier(
-        db_session,
-        code="D1-NOSUB",
-        name="无子类型供应商",
-        registry_no="REG-D1-NOSUB",
-        city="上海市",
-    )
-    response = client.post(
-        "/api/v1/rule-engine/test",
-        json={
-            "event_type": "compliance",
-            "severity": "high",
-            "organizations": [
-                {"name": "无子类型供应商", "aliases": [], "registry_no": "REG-D1-NOSUB"}
-            ],
-            "locations": [{"name": "上海市", "country_code": "CN", "city": "上海市"}],
-            "affected_products": [],
-        },
-    )
-    assert response.status_code == 200
-    candidate = response.json()["candidates"][0]
-    assert candidate["level"] != "P1"
-    assert candidate.get("forced_rule") is None
 
 
 def test_dimension_api_exposes_content_and_source_status(client: TestClient) -> None:
@@ -746,108 +716,6 @@ def test_dimension_metadata_survives_database_override(
     assert response.status_code == 200
     assert "行业监管" in response.json()["content_items"]
     assert response.json()["data_sources"]
-
-
-def test_sandbox_geopolitical_country_weak(
-    client: TestClient, db_session: Session
-) -> None:
-    _add_supplier(db_session, code="D2", name="沙箱同城", country="CN", city="上海市")
-    response = client.post(
-        "/api/v1/rule-engine/test",
-        json={
-            "event_type": "geopolitical",
-            "severity": "low",
-            "locations": [{"name": "中国", "country_code": "CN"}],
-            "affected_countries": ["CN"],
-        },
-    )
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["dimension"]["key"] == "geopolitical"
-    assert payload["candidates"]
-    assert all(c["level"] != "P1" for c in payload["candidates"])
-
-
-# ── 维度事件类型互斥校验 ───────────────────────────────────────────────
-
-
-def test_update_dimension_rejects_event_type_conflict_with_enabled_dimension(
-    client: TestClient, db_session: Session
-) -> None:
-    """geopolitical 声明 weather 与已启用 natural 冲突 → 422 且不落库。"""
-    response = client.put(
-        "/api/v1/rule-engine/dimensions/geopolitical",
-        json={"config": {"event_types": ["geopolitical", "weather"]}},
-        headers={"X-User-Role": "admin"},
-    )
-    assert response.status_code == 422
-    body = response.json()
-    assert body["detail"]["conflicts"] == [
-        {"event_type": "weather", "dimension": "natural"}
-    ]
-    # 不落库：geopolitical 无 DB 覆盖行，natural 的覆盖行未被改动
-    rows = {
-        row.key: row
-        for row in db_session.scalars(select(RuleDimensionConfig))
-    }
-    assert "geopolitical" not in rows
-    assert "natural" not in rows
-
-
-def test_update_dimension_allows_event_type_owned_by_disabled_dimension(
-    client: TestClient, db_session: Session
-) -> None:
-    """weather 归属已停用 natural 时，geopolitical 可接管 → 200。"""
-    db_session.add(
-        RuleDimensionConfig(key="natural", label="自然环境", enabled=False)
-    )
-    db_session.flush()
-    response = client.put(
-        "/api/v1/rule-engine/dimensions/geopolitical",
-        json={"config": {"event_types": ["geopolitical", "weather"]}},
-        headers={"X-User-Role": "admin"},
-    )
-    assert response.status_code == 200
-    assert response.json()["event_types"] == ["geopolitical", "weather"]
-
-
-def test_update_dimension_allows_event_type_reorder(
-    client: TestClient, db_session: Session
-) -> None:
-    """仅调整顺序不产生冲突 → 200。"""
-    response = client.put(
-        "/api/v1/rule-engine/dimensions/natural",
-        json={"config": {"event_types": ["geological", "weather"]}},
-        headers={"X-User-Role": "admin"},
-    )
-    assert response.status_code == 200
-    assert response.json()["event_types"] == ["geological", "weather"]
-
-
-def test_resolve_dimension_warns_on_duplicate_declaration(
-    client: TestClient, db_session: Session, caplog: pytest.LogCaptureFixture
-) -> None:
-    """存量重复声明时 resolve_dimension 记录 warning 且仍取第一个。"""
-    from app.risks.engine.processing import resolve_dimension
-    from app.risks.engine.registry import load_dimensions
-
-    db_session.add(
-        RuleDimensionConfig(
-            key="geopolitical",
-            label="地缘政治与安全",
-            enabled=True,
-            config={"event_types": ["weather"]},
-        )
-    )
-    db_session.flush()
-    with caplog.at_level("WARNING", logger="app.risks.engine.processing"):
-        resolved = resolve_dimension(load_dimensions(db_session), "weather")
-    assert resolved is not None
-    assert resolved.key == "natural"  # 仍取第一个（natural 在默认顺序中居首）
-    assert any(
-        "weather" in record.message and "natural" in record.message
-        for record in caplog.records
-    )
 
 
 def test_update_without_alert_expiry_days_preserves_existing_override(

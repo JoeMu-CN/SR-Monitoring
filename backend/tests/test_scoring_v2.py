@@ -299,7 +299,7 @@ class TestDimensionImpactPolicy:
             runtime = build_draft_dimension(
                 base,
                 stored_overrides={"match_columns": list(base.match_columns)},
-                draft_overrides={"certainty_ceilings": {"macro": "P4"}},
+                draft_overrides={"p1_min": 90},
                 global_overrides=None,
                 enabled=True,
             )

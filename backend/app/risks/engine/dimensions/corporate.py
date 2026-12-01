@@ -7,17 +7,16 @@
 """
 
 from app.risks.engine.config import (
-    DEFAULT_COLUMNS,
+    COLUMN_ENTITY,
     DimensionConfig,
     DimensionDataSource,
-    ImpactMechanism,
 )
+from app.risks.engine.impact.catalog import impact_policy_rows
 
 DIMENSION = DimensionConfig(
     key="corporate",
     label="供应商主体",
     description="供应商经营、司法、合规与安全生产风险，主体精确匹配为核心。",
-    event_types=("corporate", "judicial", "compliance", "other"),
     content_items=(
         "经营与财务异常",
         "司法案件与失信",
@@ -28,19 +27,7 @@ DIMENSION = DimensionConfig(
     data_sources=(
         DimensionDataSource("tianyancha", "天眼查企业核查", "external_tool"),
     ),
-    match_columns=DEFAULT_COLUMNS,
-    impact_policy=(
-        ImpactMechanism("履约能力", "critical", "失信 / 被执行（在执）"),
-        ImpactMechanism("履约能力", "critical", "停业 / 吊销 / 破产 / 清算"),
-        ImpactMechanism("法律争议", "high", "开庭 / 法院公告 / 司法案件"),
-        ImpactMechanism("经营异常", "high", "经营异常名录"),
-        ImpactMechanism("治理变动", "medium", "法人 / 实控人 / 股东变更"),
-        ImpactMechanism("监管处罚", "medium", "行政处罚 / 合规违规"),
-        ImpactMechanism("准入限制", "critical", "供应商主体被制裁"),
-        ImpactMechanism("准入限制", "high", "出口管制 / 实体清单"),
-        ImpactMechanism("综合风险", "critical", "风险总览 = 高风险"),
-        ImpactMechanism("综合风险", "medium", "风险总览 = 警示 / 中风险"),
-        ImpactMechanism("一般变更", "low", "其他变更记录"),
-        ImpactMechanism("未知机制", "medium", "未能识别的风险维度"),
-    ),
+    # 匹配证据范围冻结：企业主体只按主体精确匹配（原 DB 覆盖值）。
+    match_columns=(COLUMN_ENTITY,),
+    impact_policy=impact_policy_rows("corporate"),
 )

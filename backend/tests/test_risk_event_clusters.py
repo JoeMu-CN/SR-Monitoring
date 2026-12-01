@@ -461,38 +461,58 @@ class TestClusterMerging:
 
 
 class TestClusterStatus:
-    def test_partially_expired_member_marks_cluster_partial(
+    def test_mixed_member_versions_do_not_mark_cluster_partial(
         self, client: TestClient, db_session: Session
     ) -> None:
         supplier_a = _supplier(db_session, "CLU-PART-A")
         supplier_b = _supplier(db_session, "CLU-PART-B")
-        live = _event(
-            db_session,
-            "clu-part-live",
-            start_at=NOW,
-            end_at=NOW + 3 * DAY,
-        )
-        _alert(db_session, live, supplier_a)
         mixed = _event(
             db_session,
             "clu-part-mixed",
             start_at=NOW,
             end_at=NOW + 3 * DAY,
         )
+        # 同一事件、同一视图内：一条当前有效 + 一条旧版本已失效。
         _alert(db_session, mixed, supplier_a)
         _alert(db_session, mixed, supplier_b, status="expired")
         db_session.commit()
 
         cluster = _cluster_by_region(_clusters(client), "浙江省宁波市")
 
+        # 事件仍有当前有效提醒，旧版本不把事件/簇标成部分失效。
+        assert cluster["event_count"] == 1
+        assert cluster["status"] == "active"
+        member = cluster["members"][0]
+        assert member["supplier_count"] == 1
+        assert member["expired_reason"] is not None
+
+    def test_partially_expired_cluster_requires_mixed_events(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        supplier_a = _supplier(db_session, "CLU-MIX-A")
+        supplier_b = _supplier(db_session, "CLU-MIX-B")
+        mixed = _event(
+            db_session,
+            "clu-mix-live",
+            start_at=NOW,
+            end_at=NOW + 3 * DAY,
+        )
+        _alert(db_session, mixed, supplier_a)
+        _alert(db_session, mixed, supplier_b, status="expired")
+        dead = _event(
+            db_session,
+            "clu-mix-dead",
+            start_at=NOW,
+            end_at=NOW + 3 * DAY,
+        )
+        _alert(db_session, dead, supplier_b, status="expired")
+        db_session.commit()
+
+        # 已失效视图同时包含「仍有有效提醒」和「全部失效」两个事件。
+        cluster = _cluster_by_region(_clusters(client, state="expired"), "浙江省宁波市")
+
         assert cluster["event_count"] == 2
         assert cluster["status"] == "partially_expired"
-        mixed_member = next(
-            member for member in cluster["members"] if member["event_id"] == mixed.id
-        )
-        # 仍有当前有效提醒：供应商数与等级取有效提醒口径。
-        assert mixed_member["supplier_count"] == 1
-        assert mixed_member["expired_reason"] is not None
 
     def test_fully_expired_event_forms_expired_cluster(
         self, client: TestClient, db_session: Session
@@ -602,8 +622,8 @@ class TestExpiredClusterReasons:
         assert reasons[event_ids["version_superseded"]] == "version_superseded"
         assert statuses[event_ids["event_expired"]] == "expired"
         assert statuses[event_ids["alert_expired"]] == "expired"
-        # 旧版本被新版本取代，但事件仍有当前有效提醒：已失效视图标记部分失效。
-        assert statuses[event_ids["version_superseded"]] == "partially_expired"
+        # 旧版本被新版本取代，但事件仍有当前有效提醒：事件保持 active。
+        assert statuses[event_ids["version_superseded"]] == "active"
 
         current_regions = {
             item["region_label"] for item in _clusters(client)["items"]

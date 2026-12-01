@@ -323,12 +323,14 @@ def _earliest_expiry(alerts: Sequence[AlertSnapshot]) -> datetime | None:
 
 
 def _member_status(event: EventSnapshot) -> str:
-    live_count = sum(1 for alert in event.alerts if alert.is_live)
-    if live_count == len(event.alerts):
+    """事件级状态：至少一条当前有效提醒即 active，全部失效才 expired。
+
+    同一事件的旧版本提醒（被新版本替代、已过期）不改变事件状态；版本替代只在
+    ``expired_reason`` 上表达，避免把仍然有效的事件标成「部分失效」。
+    """
+    if any(alert.is_live for alert in event.alerts):
         return STATUS_ACTIVE
-    if live_count == 0:
-        return STATUS_EXPIRED
-    return STATUS_PARTIALLY_EXPIRED
+    return STATUS_EXPIRED
 
 
 def _cluster_status(members: Sequence[EventSnapshot]) -> str:

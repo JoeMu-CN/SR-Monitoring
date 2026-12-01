@@ -1,13 +1,11 @@
 /**
  * 规则引擎配置项语义说明文案（todo 10 单一事实来源，v2 双轴口径）。
  *
- * 说明层组件 `RuleEngineExplainers.tsx` 与信号过滤区块 `SignalFilterSection.tsx`
- * 都从这里取文案，便于维护与测试；文案必须与后端语义保持一致，对应关系：
- * - 匹配柱语义：`backend/app/risks/engine/config.py`（entity/location/product/country/industry/currency）
- * - 事件类型互斥：`backend/app/risks/workbench_router.py`（占用冲突校验）
+ * 说明层组件 `RuleEngineExplainers.tsx` 只解释定档模型；信号过滤区块
+ * `SignalFilterSection.tsx` 单独取用过滤文案。文案必须与后端语义一致：
  * - 影响强度与关联确定性上限：`backend/app/risks/scoring.py`
  *   （impact_level / certainty_ceiling 取更宽松者定级，强制规则为上限唯一例外）
- * - 维度影响机制表：各维度 `impact_policy`（`backend/app/risks/engine/dimensions/*.py`）
+ * - 维度影响规则表：`backend/app/risks/engine/impact/catalog.py`
  * - 信号过滤优先级：`backend/app/signals/relevance.py`（assess_signal_relevance）
  */
 
@@ -26,37 +24,24 @@ export interface RuleEngineExplainerEntry {
 }
 
 /**
- * 六个配置项说明模块（匹配柱 / 事件类型 / 影响强度 / 关联确定性 / 维度例外 / 信号过滤）。
- * v2 不再有严重程度分值、关联类型分值与分级阈值三项。
+ * 定档模型的三个说明模块（影响强度 / 关联确定性 / 维度例外）。
+ * v2 不再有严重程度分值、关联类型分值与分级阈值三项；匹配柱、事件类型与
+ * 信号过滤已退出规则页，不再在这里解释。
  */
 export const RULE_ENGINE_EXPLAINERS: readonly RuleEngineExplainerEntry[] = [
-  {
-    id: 'match-columns',
-    title: '匹配柱',
-    definition: '事件与供应商建立关联时可用的证据通道；未启用的柱不参与匹配，至少保留一柱。',
-    example: '只启用「主体」时，仅注册号 / 法人全称 / 别名命中的供应商会进入评分。',
-    current: '当前默认三柱：主体、地点、产品；「国家」「行业」用于宏观维度，「结算币种」用于经济与金融维度。',
-  },
-  {
-    id: 'event-types',
-    title: '事件类型',
-    definition: '事件的大类，决定由哪个启用维度接管；同一事件类型同时只能由一个启用维度接管。',
-    example: '天气由自然环境接管，贸易政策由经济贸易接管。',
-    current: '当前接管关系以各维度声明的事件类型为准；与其它维度冲突时保存会被拒绝。',
-  },
   {
     id: 'impact-band',
     title: '影响强度',
     definition: '事件本身能造成多大的供应影响，由信源结构化事实推导，分四档。',
     example: '失信 / 被执行 → 严重；开庭 / 法院公告 → 高；法人变更 → 中；其他变更 → 低。',
-    current: '当前档位序列 严重 → 高 → 中 → 低；具体机制与因子见该维度影响机制表。',
+    current: '当前档位序列 严重 → 高 → 中 → 低；具体机制与判定条件见该维度影响机制表。',
   },
   {
     id: 'certainty',
     title: '关联确定性',
     definition: '事件与供应商的关联有多确定，决定等级上限。',
     example: '注册号 / 法人全称命中 = 主体精确（上限 P1）；只命中产品关键词 = 产品 / 行业（上限 P3）。',
-    current: '当前默认：主体 P1、区县 P2、省市 P3、产品行业 P3、国家币种 P4，可在配置态调整。',
+    current: '当前默认：主体 P1、区县 P2、省市 P3、产品行业 P3、国家币种 P4；上限是模型级唯一映射，不按维度调整。',
   },
   {
     id: 'dimension-exceptions',
@@ -64,13 +49,6 @@ export const RULE_ENGINE_EXPLAINERS: readonly RuleEngineExplainerEntry[] = [
     definition: '关联确定性是硬上限；只有维度声明的例外规则能对特定组合突破上限。',
     example: '制裁命中供应商主体 → P1；贸易管制命中供应商产品 / 行业 → P1。',
     current: '例外只在维度层声明，全局层不接受强制规则。',
-  },
-  {
-    id: 'signal-filter',
-    title: '信号过滤规则',
-    definition: '调用大模型之前的省钱粗筛：先过滤明确不相关的信号，拿不准一律放行；不改变评分结果。',
-    example: '命中「制裁」等高影响关键词或重点关注国家会自动放行；国外事件且当地无任何供应商会被直接过滤；清单类信源只在实体名命中供应商时才进入分析。',
-    current: '当前关键词、重点国家与清单类信源见下方「信号过滤规则」区块；修改后 ≤ 60 秒生效。',
   },
 ];
 

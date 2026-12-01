@@ -53,16 +53,13 @@ const EMPTY_FILTER_CONFIG = {
 };
 
 /**
- * v2 必需的六个说明模块（ID 与标题独立硬编码，不依赖生产数组枚举）。
+ * v2 定档模型必需的三个说明模块（ID 与标题独立硬编码，不依赖生产数组枚举）。
  * 缺模块、改 ID 或标题漂移都会先在这里失败；生产数组须与本清单互为镜像。
  */
 const REQUIRED_EXPLAINERS: ReadonlyArray<{id: string; title: string}> = [
-  {id: 'match-columns', title: '匹配柱'},
-  {id: 'event-types', title: '事件类型'},
   {id: 'impact-band', title: '影响强度'},
   {id: 'certainty', title: '关联确定性'},
   {id: 'dimension-exceptions', title: '维度例外'},
-  {id: 'signal-filter', title: '信号过滤规则'},
 ];
 
 /** v2 五档确定性上限镜像（独立硬编码，防止文案与后端默认上限漂移）。 */
@@ -114,17 +111,14 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  // todo 18 迁移：切换到全局 Tab 会经 writeTabToHash 写 `#global`（history.replaceState）。
-  // jsdom 的 location 在同一测试文件内共享，必须复位，避免污染后续用例的初始 Tab。
-  window.history.replaceState(null, '', '/');
 });
 
 describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
-  it('六个必需说明模块全部渲染：ID/标题独立核对，每卡含定义、例子与当前值', () => {
+  it('三个定档模型说明模块全部渲染：ID/标题独立核对，每卡含定义、例子与当前值', () => {
     render(<RuleEngineExplainers />);
 
     // 独立清单逐项核验：缺模块/改 ID/改标题都会在此失败，而不是靠生产数组自证
-    expect(REQUIRED_EXPLAINERS).toHaveLength(6);
+    expect(REQUIRED_EXPLAINERS).toHaveLength(3);
     for (const {id, title} of REQUIRED_EXPLAINERS) {
       const card = screen.getByTestId(`rule-engine-explainer-${id}`);
       expect(within(card).getByText(title)).toBeInTheDocument();
@@ -132,7 +126,7 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
       expect(within(card).getByText(/^当前值：/)).toBeInTheDocument();
     }
 
-    // 生产数组与独立清单互为镜像：既不许缺失，也不许出现计划外的第七项
+    // 生产数组与独立清单互为镜像：既不许缺失，也不许出现计划外的说明项
     const productionPairs = RULE_ENGINE_EXPLAINERS.map((entry) => `${entry.id}:${entry.title}`).sort();
     const requiredPairs = REQUIRED_EXPLAINERS.map((entry) => `${entry.id}:${entry.title}`).sort();
     expect(productionPairs).toEqual(requiredPairs);
@@ -158,7 +152,7 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
     const certainty = screen.getByTestId('rule-engine-explainer-certainty');
     expect(certainty).toHaveTextContent('主体精确（上限 P1）');
     expect(certainty).toHaveTextContent('产品 / 行业（上限 P3）');
-    expect(certainty).toHaveTextContent('可在配置态调整');
+    expect(certainty).toHaveTextContent('上限是模型级唯一映射');
 
     const exceptions = screen.getByTestId('rule-engine-explainer-dimension-exceptions');
     expect(exceptions).toHaveTextContent('硬上限');
@@ -199,13 +193,6 @@ describe('规则引擎配置项语义说明层（v2 双轴口径）', () => {
       expect(card.textContent?.length ?? 0).toBeGreaterThan(title.length + cap.length + 4);
     }
     expect(capsCard).toHaveTextContent('强制规则是上限的唯一例外');
-  });
-
-  it('匹配柱说明覆盖 currency（结算币种，经济与金融维度，todo 19）', () => {
-    render(<RuleEngineExplainers />);
-
-    const card = screen.getByTestId('rule-engine-explainer-match-columns');
-    expect(within(card).getByText(/结算币种/)).toBeInTheDocument();
   });
 
   it('信号过滤文案包含四个要点，viewer 观察态只读可读', async () => {

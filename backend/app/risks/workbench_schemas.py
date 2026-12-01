@@ -27,13 +27,6 @@ MatchType = Literal[
 Level = Literal["P1", "P2", "P3", "P4"]
 Score = Annotated[int, Field(ge=0, le=100)]
 ImpactLevel = Literal["critical", "high", "medium", "low"]
-Certainty = Literal[
-    "entity_exact",
-    "site_district",
-    "site_region",
-    "product_industry",
-    "macro",
-]
 
 
 class ForcedRuleUpdate(BaseModel):
@@ -83,7 +76,6 @@ class DimensionConfigPatch(_ForcedRuleNamesValidated):
     severity_scores: dict[Severity, Annotated[int, Field(ge=0, le=35)]] | None = None
     association_scores: dict[MatchType, Annotated[int, Field(ge=0, le=30)]] | None = None
     impact_scores: dict[ImpactLevel, Score] | None = None
-    certainty_ceilings: dict[Certainty, Level] | None = None
     credibility_weight: float | None = Field(default=None, ge=0, le=1)
     timeliness_with_date: int | None = Field(default=None, ge=0, le=10)
     timeliness_without_date: int | None = Field(default=None, ge=0, le=10)
@@ -116,7 +108,6 @@ class GlobalScoringPatch(BaseModel):
     severity_scores: dict[Severity, Annotated[int, Field(ge=0, le=35)]] | None = None
     association_scores: dict[MatchType, Annotated[int, Field(ge=0, le=30)]] | None = None
     impact_scores: dict[ImpactLevel, Score] | None = None
-    certainty_ceilings: dict[Certainty, Level] | None = None
     credibility_weight: float | None = Field(default=None, ge=0, le=1)
     timeliness_with_date: int | None = Field(default=None, ge=0, le=10)
     timeliness_without_date: int | None = Field(default=None, ge=0, le=10)

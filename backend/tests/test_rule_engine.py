@@ -640,6 +640,17 @@ def test_dimension_update_rejects_invalid_thresholds(client: TestClient) -> None
     assert response.status_code == 422
 
 
+def test_dimension_update_rejects_model_level_certainty_ceilings(client: TestClient) -> None:
+    """确定性上限是模型级唯一映射：维度 PUT 不再接受 certainty_ceilings。"""
+    response = client.put(
+        "/api/v1/rule-engine/dimensions/natural",
+        json={"config": {"certainty_ceilings": {"site_region": "P4"}}},
+        headers={"X-User-Role": "admin"},
+    )
+
+    assert response.status_code == 422
+
+
 def test_rule_change_preserves_previous_alert_revision(
     client: TestClient, db_session: Session, monkeypatch: MonkeyPatch
 ) -> None:

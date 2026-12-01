@@ -86,7 +86,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
     >
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <h1 className="text-xl font-black tracking-tight text-slate-900 dark:text-white lg:text-2xl">
-          规则引擎与权重配置
+          规则引擎
         </h1>
         <span className="text-xs text-slate-500 dark:text-slate-400">
           当前权限：{isAdmin ? '规则管理' : '只读'}

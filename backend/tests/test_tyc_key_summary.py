@@ -20,6 +20,7 @@ from app.agent.tyc_report import (
     DimensionStatus,
     RiskLevel,
     TycRiskReport,
+    render_key_items,
     render_key_summary,
 )
 
@@ -88,6 +89,27 @@ def test_screenshot_input_puts_concrete_facts_first() -> None:
     summary = render_key_summary(_screenshot_report())
 
     assert summary == SCREENSHOT_EXPECTED
+
+
+def test_key_items_split_hit_dimensions_for_signal_card() -> None:
+    """事件详情的原始信号卡按命中维度拆条：名称、等级与事实分别给出。"""
+    items = render_key_items(_screenshot_report())
+
+    assert [item["name"] for item in items] == ["司法解析", "开庭公告", "风险总览"]
+    assert items[0]["level"] is None
+    assert items[2]["level"] == RiskLevel.ALERT.value
+    assert "昆山市人民法院" in str(items[1]["text"])
+    assert all("重点命中" not in str(item["text"]) for item in items)
+
+
+def test_key_items_without_hits_reports_coverage_instead_of_empty_list() -> None:
+    items = render_key_items(
+        _report(_missed("get_judicial_case", "司法解析", DimensionStatus.ERROR, "查询失败"))
+    )
+
+    assert len(items) == 1
+    assert "未发现重点风险命中" in str(items[0]["text"])
+    assert "未取得结果" in str(items[0]["text"])
 
 
 def test_summary_has_no_procedural_text_or_technical_paths() -> None:

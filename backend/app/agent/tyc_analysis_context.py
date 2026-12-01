@@ -100,6 +100,15 @@ class PersonnelChangeView(BaseModel):
     captured_at: AwareDatetime
 
 
+class RelatedSubjectView(BaseModel):
+    """关联主体（周边风险）及其风险类型；只用于研判说明，不参与供应商匹配。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    risk_types: list[str] = Field(default_factory=list)
+
+
 class TycAnalysisContext(BaseModel):
     """交给 LLM 的天眼查画像上下文（私有，不进入任何报告响应）。"""
 
@@ -115,6 +124,8 @@ class TycAnalysisContext(BaseModel):
     incomplete_dimensions: list[str] = Field(default_factory=list)
     #: 阶段 2 的人员变化事实；旧上下文没有该字段，默认 None 保持可解析。
     personnel_change: PersonnelChangeView | None = None
+    #: 风险总览里的关联主体（周边风险）；旧上下文无该字段，默认空列表。
+    related_subjects: list[RelatedSubjectView] = Field(default_factory=list)
     dimensions: list[AnalysisDimension]
 
 
@@ -169,6 +180,30 @@ def load_analysis_context(raw_data: object) -> TycAnalysisContext | None:
         return TycAnalysisContext.model_validate(payload)
     except ValidationError:
         return None
+
+
+def build_coverage_note(context: TycAnalysisContext) -> str | None:
+    """本次核查不完整时的直白提示；采样截断不触发，避免每次摘要都带免责句。
+
+    只在真的没查成时提示：维度状态不是 success/empty、状态 success 但没有原文
+    （``raw_state=unavailable``），或锚点查询失败（``query_incomplete``）。
+    ``raw_state=sampled`` 只是原文片段按预算截断，摘要字段仍然可用，不作为提示条件。
+    """
+    missing = [
+        dimension.name
+        for dimension in context.dimensions
+        if dimension.status not in _DONE_STATUSES
+        or (
+            dimension.status is DimensionStatus.SUCCESS
+            and dimension.raw_state == "unavailable"
+        )
+    ]
+    if missing:
+        names = "、".join(dict.fromkeys(missing))
+        return f"本次核查缺少：{names}。结果可能不完整，不宜视为无风险。"
+    if context.query_incomplete:
+        return "本次核查未完成。结果可能不完整，不宜视为无风险。"
+    return None
 
 
 def report_payload(raw_data: object) -> dict[str, object] | None:
@@ -305,6 +340,7 @@ def _assemble(
         query_incomplete=anchor_incomplete or bool(incomplete),
         incomplete_dimensions=incomplete,
         personnel_change=personnel_change,
+        related_subjects=_related_view(report),
         dimensions=[
             _dimension_payload(draft, budget, summary_cap)
             for draft, budget in zip(drafts, budgets, strict=True)
@@ -323,6 +359,17 @@ def _personnel_view(change: PersonnelChange | None) -> PersonnelChangeView | Non
         percent=change.percent,
         captured_at=change.captured_at,
     )
+
+
+def _related_view(report: TycRiskReport) -> list[RelatedSubjectView]:
+    """报告 overview 的关联主体（周边风险）→ 上下文视图；无 overview 时为空。"""
+    overview = report.overview
+    if overview is None:
+        return []
+    return [
+        RelatedSubjectView(name=subject.name, risk_types=list(subject.risk_types))
+        for subject in overview.related_subjects
+    ]
 
 
 def _dimension_payload(draft: _Draft, budget: int, summary_cap: int) -> AnalysisDimension:

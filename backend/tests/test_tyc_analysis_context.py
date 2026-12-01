@@ -13,6 +13,7 @@ from app.agent.tyc_analysis_context import (
     _MAX_CONTEXT_CHARS,
     ANALYSIS_CONTEXT_VERSION,
     build_analysis_context,
+    build_coverage_note,
     is_supplier_profile_context,
     load_analysis_context,
     render_analysis_context,
@@ -112,6 +113,42 @@ def test_context_excerpt_state_is_complete_when_under_base_budget() -> None:
     )
 
     assert context.dimensions[0].raw_state == "complete"
+
+
+def test_coverage_note_is_silent_when_all_dimensions_done() -> None:
+    """所有维度都查成且原文可得：不提示，摘要不被免责句污染。"""
+    _, context = _build(
+        _results({"get_judicial_case": _entry("success", "# 司法\n\n> 摘要：1 条记录。\n")})
+    )
+
+    assert context.dimensions[0].raw_state == "complete"
+    assert build_coverage_note(context) is None
+
+
+def test_coverage_note_ignores_sampled_excerpts() -> None:
+    """原文按预算采样截断不算核查不完整：不再触发摘要提示。"""
+    _, context = _build(
+        _results({"get_judicial_case": _entry("success", _raw_judicial(filler=1200))})
+    )
+
+    assert context.dimensions[0].raw_state == "sampled"
+    assert build_coverage_note(context) is None
+
+
+def test_coverage_note_names_dimensions_that_failed() -> None:
+    """确实查不成的维度用直白文案点名，避免用户误读为无风险。"""
+    _, context = _build(
+        _results(
+            {
+                "get_judicial_case": _entry("success", "# 司法\n\n> 摘要：1 条记录。\n"),
+                "get_court_notice": _entry("error", None, "网络超时"),
+            }
+        )
+    )
+
+    assert build_coverage_note(context) == (
+        "本次核查缺少：法院公告。结果可能不完整，不宜视为无风险。"
+    )
 
 
 def test_missing_raw_is_marked_unavailable() -> None:

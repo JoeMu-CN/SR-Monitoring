@@ -311,6 +311,8 @@ class EventSignalEvidence(BaseModel):
     collected_at: datetime
     validity_state: str | None
     processing_state: str = "pending_classification"
+    # 天眼查画像报告的结构化条目；非报告信号为空，前端回落展示 content。
+    summary_items: list[dict[str, object]] = Field(default_factory=list)
 
 
 class EventDetailRead(BaseModel):
@@ -332,5 +334,7 @@ class EventDetailRead(BaseModel):
     signals: list[EventSignalEvidence]
     entities: list[dict[str, object]]
     locations: list[dict[str, object]]
+    # 本次核查不完整的直白提示；None 表示所有维度都查成了，无需提示。
+    coverage_note: str | None = None
     # 受影响供应商；旧客户端缺失该字段时按空态降级。
     suppliers: list[EventSupplierAlertRead] = Field(default_factory=list)

@@ -289,6 +289,13 @@ export interface MergedEventRead {
   supplier_count?: number | null;
 }
 
+/** 天眼查画像报告的结构化条目：维度名称、风险等级与单维度事实。 */
+export interface EventSignalSummaryItem {
+  readonly name: string;
+  readonly level: string | null;
+  readonly text: string;
+}
+
 export interface EventSignalEvidence {
   readonly signal_id: number;
   readonly title: string;
@@ -298,6 +305,8 @@ export interface EventSignalEvidence {
   readonly collected_at: string;
   readonly validity_state: ValidityState | null;
   readonly processing_state?: ProcessingState | null;
+  /** 画像报告按命中维度拆好的条目；旧后端缺失该字段时回落 content。 */
+  readonly summary_items?: readonly EventSignalSummaryItem[];
 }
 
 export interface EventEntityEvidence {
@@ -336,6 +345,8 @@ export interface EventDetailRead {
   readonly review_due_at: string | null;
   readonly validity_policy_version: string | null;
   readonly validity_reason: ValidityReasonRead;
+  /** 核查不完整提示；后端未部署该增量字段时缺失，按无提示处理。 */
+  readonly coverage_note?: string | null;
   /** 受影响供应商；后端未部署该增量字段时缺失，页面按空态降级。 */
   readonly suppliers?: readonly EventSupplierAlert[];
 }

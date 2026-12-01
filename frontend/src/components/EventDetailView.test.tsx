@@ -88,6 +88,15 @@ describe('EventDetailView', () => {
     expect(onSelectAlert).toHaveBeenCalledWith('77');
   });
 
+  it('核查不完整时在摘要下方展示提示', async () => {
+    vi.mocked(api.eventDetail).mockResolvedValue(detail({
+      coverage_note: '本次核查缺少：法院公告。结果可能不完整，不宜视为无风险。',
+    }));
+    renderDetail();
+
+    expect(await screen.findByText('本次核查缺少：法院公告。结果可能不完整，不宜视为无风险。')).toBeInTheDocument();
+  });
+
   it('后端未返回 suppliers 字段时展示空态而不是崩溃', async () => {
     vi.mocked(api.eventDetail).mockResolvedValue(detail({suppliers: undefined}));
     renderDetail();

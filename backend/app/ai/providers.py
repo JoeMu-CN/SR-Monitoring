@@ -15,7 +15,7 @@ from app.research.reporting import (
     ResearchReportGenerationInput,
 )
 
-PROMPT_VERSION = "signal-analysis-v11"
+PROMPT_VERSION = "signal-analysis-v13"
 
 
 class AIProviderError(RuntimeError):
@@ -358,9 +358,10 @@ _PROFILE_CONTEXT_RULES = (
     "当前状态与时间；只有证据支持时才写案由、角色、金额、规模、状态和时间，"
     "并明确区分历史记录与当前状态。"
     "不得罗列案号清单，不得描述你执行了哪些核查动作或调用了哪些维度。"
-    "query_incomplete 为 true、status 非 success/empty、raw_state 为 unavailable 或 "
-    "sampled、或维度数量与证据口径不一致时，只能说明本次核查不完整或存在口径差异，"
-    "绝不能据此推断该供应商无风险、已结清或无诉讼。"
+    "query_incomplete 为 true、status 非 success/empty，或 status 为 success 但 "
+    "raw_state 为 unavailable 时，说明这次确实有项目没查成：summary_zh 只写有证据支持的事实，"
+    "不得据此推断该供应商无风险、已结清或无诉讼；但也不要在 summary_zh 里写「采样返回」"
+    "「口径差异」「本次核查不完整」这类说明，缺失项目的提示由系统单独展示。"
     "不得推断偿付能力、资金链或交付履约风险：上下文没有这类证据时不要提及。"
     "dimensions 含历史变更记录（key 为 get_change_records）且有记录时，"
     "summary_zh 必须优先陈述与风险相关的关键变更：法定代表人/负责人、股东、"
@@ -373,6 +374,11 @@ _PROFILE_CONTEXT_RULES = (
     "证据不足时必须为 null。"
     "personnel_change 为 null、字段缺失或维度未披露时，不得编造参保人数、人数变化或"
     "未披露的人员变更；也不得把「未查到」当作人数未变或人员稳定。"
+    "related_subjects 是风险总览里的关联主体（投资企业等周边风险），不是被核查企业自身；"
+    "当其中记录了行政处罚、开庭公告等风险时，summary_zh 要明确写清"
+    "「关联主体 <名称> 受到<风险类型>」，"
+    "不得把关联主体的风险写成被核查企业自身风险，也不得因关联主体风险就给被核查企业下高等级结论；"
+    "organizations 只列被核查企业本身，关联主体仅在 summary_zh 中以「关联主体」限定说明。"
     "summary_zh 控制在 2 至 3 句，只陈述证据支持的事实。"
 )
 

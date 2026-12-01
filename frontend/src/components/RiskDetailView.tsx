@@ -1,7 +1,8 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {ArrowLeft, Download, MessageCircleQuestion, RefreshCw, ShieldAlert} from 'lucide-react';
+import {ArrowLeft, Download, Info, MessageCircleQuestion, RefreshCw, ShieldAlert} from 'lucide-react';
 import {ApiError, api, mapRiskAlert, type EventDetailRead, type RiskAlertRead} from '../api';
 import {riskLevelName} from '../riskLevels';
+import {splitSummarySentences} from '../summarySentences';
 import type {RiskItem} from '../types';
 import {displayStatus, parseGanttTime, toGanttMember, type GanttDisplayStatus} from './EventValidityGantt';
 import {RiskDetailEvidenceSections} from './RiskDetailEvidenceSections';
@@ -174,8 +175,21 @@ export const RiskDetailView = ({alertId, onAskAssistant, onClose, onExportReport
             </div>
             <h1 className="mt-3 text-xl font-black tracking-tight text-slate-900 dark:text-white lg:text-2xl">{alert.supplier_name}</h1>
           </div>
-          <p className="w-full min-w-0 break-words text-sm leading-relaxed text-slate-600 lg:col-span-2 dark:text-slate-300">{alert.event_summary}</p>
+          <ul className="w-full min-w-0 space-y-1.5 text-sm leading-relaxed text-slate-600 lg:col-span-2 dark:text-slate-300">
+            {splitSummarySentences(alert.event_summary).map((sentence, index) => (
+              <li key={`${index}-${sentence}`} className="relative break-words pl-3.5 before:absolute before:top-[0.55rem] before:left-1 before:h-1 before:w-1 before:rounded-full before:bg-slate-400 dark:before:bg-slate-500">
+                {sentence}
+              </li>
+            ))}
+          </ul>
         </div>
+
+        {event?.coverage_note != null && event.coverage_note !== '' && (
+          <p className="flex items-start gap-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-slate-400">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">{event.coverage_note}</span>
+          </p>
+        )}
 
         <div aria-label="有效期信息" className="border-t border-slate-200/80 pt-3 dark:border-slate-800">
           <h2 className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">有效期信息</h2>

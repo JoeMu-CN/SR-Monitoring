@@ -1009,6 +1009,10 @@ def test_event_detail_contains_signals_entities_locations(
     detail = response.json()
     assert detail["event_type"] == "weather"
     assert len(detail["signals"]) == 2
+    # 普通信号没有天眼查画像上下文：不产生核查完整性提示。
+    assert detail["coverage_note"] is None
+    # 非画像信号没有结构化条目，前端按 content 原样展示。
+    assert detail["signals"][0]["summary_items"] == []
     for signal in detail["signals"]:
         assert signal["collected_at"]
         assert signal["validity_state"]
@@ -1032,6 +1036,40 @@ def test_event_detail_contains_signals_entities_locations(
 
     missing = client.get("/api/v1/events/999999")
     assert missing.status_code == 404
+
+
+def test_event_detail_hides_superseded_signals_by_default(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """已被新版本替代的历史信号默认不进事件详情，显式传参才返回。"""
+    provider = StaticProvider()
+    monkeypatch.setattr(ai_service, "get_ai_provider", lambda _settings: provider)
+    create_supplier(client)
+    import_signals(client)
+    signal_ids = list(db_session.scalars(select(RawSignal.id).order_by(RawSignal.id)))
+    assert client.post(f"/api/v1/signals/{signal_ids[0]}/process").status_code == 200
+    assert client.post(f"/api/v1/signals/{signal_ids[1]}/process").status_code == 200
+    event_id = db_session.scalar(select(RiskEvent.id))
+    assert event_id is not None
+
+    superseded = db_session.get(RawSignal, signal_ids[0])
+    assert superseded is not None
+    superseded.validity_state = "superseded"
+    db_session.commit()
+
+    default_detail = client.get(f"/api/v1/events/{event_id}")
+    assert default_detail.status_code == 200
+    assert [item["signal_id"] for item in default_detail.json()["signals"]] == [
+        signal_ids[1]
+    ]
+
+    full_detail = client.get(f"/api/v1/events/{event_id}?include_superseded=true")
+    assert full_detail.status_code == 200
+    assert {item["signal_id"] for item in full_detail.json()["signals"]} == set(
+        signal_ids
+    )
 
 
 def test_stale_judicial_event_keeps_event_and_signal_but_creates_no_alert(

@@ -16,10 +16,12 @@ import json
 from pydantic import ValidationError
 
 from app.agent.tyc_analysis_context import report_payload
-from app.agent.tyc_report import TycRiskReport, render_key_summary
+from app.agent.tyc_report import TycRiskReport, render_key_items, render_key_summary
 
 #: 列表摘要统一最大字符数（码点）。证据 todo10.md 说明取值理由。
 SUMMARY_MAX_CHARS = 240
+#: 原始信号卡单个维度事实的最大字符数：超出由前端折叠为两行。
+KEY_ITEM_TEXT_MAX_CHARS = 220
 #: raw_data JSON 编码（UTF-8）上限：超过则不返回 report，改显式截断标记。
 MAX_RAW_DATA_BYTES = 256 * 1024
 #: 超限时详情 content 保留的正文最大字符数（另加截断说明）。
@@ -77,6 +79,25 @@ def derive_summary(raw_data: object, content: str) -> str:
     report = extract_report(raw_data)
     text = render_key_summary(report) if report is not None else content
     return clip_text(text, SUMMARY_MAX_CHARS) or EMPTY_SUMMARY
+
+
+def derive_key_items(raw_data: object) -> list[dict[str, object]]:
+    """原始信号卡的结构化条目：画像报告按命中维度拆分，非报告返回空。
+
+    只返回名称、等级与事实文本，不暴露完整 ``raw_data``；单条事实按
+    ``KEY_ITEM_TEXT_MAX_CHARS`` 截断，避免历史变更记录这类长维度再次堆成一屏。
+    """
+    report = extract_report(raw_data)
+    if report is None:
+        return []
+    return [
+        {
+            "name": item["name"],
+            "level": item["level"],
+            "text": clip_text(str(item["text"]), KEY_ITEM_TEXT_MAX_CHARS),
+        }
+        for item in render_key_items(report)
+    ]
 
 
 def build_detail_content(content: str, *, truncated: bool) -> str:

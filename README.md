@@ -360,7 +360,7 @@ API Key 不以明文写入数据库，仅保存 SHA-256 指纹和末四位；实
 - 强制规则是上限的唯一例外通道，只由维度 `forced_rules_add` 声明；命中时等级由规则决定、`impact` 记 100，明细中 `forced_rule` 与 `impact` 可区分。全局层不再接受强制规则，携带 `forced_rules` 的 PUT 返回 422。
 - `score_detail` 写入 `engine / impact / impact_level / impact_source / impact_mechanism / impact_facts / certainty / certainty_basis / certainty_ceiling / base_level / final_level / forced_rule` 等审计键；旧记录的 `severity / association / ...` 仅作历史兼容。
 - 旧提醒可用 `scripts/recompute_impact_v2.py` 重算：默认 dry-run，确认后加 `--apply`；只改提醒等级、分数与明细，不动事件、信号与匹配。
-- AI 分析提示版本为 `signal-analysis-v11`（关联主体排除发布机构）；`suggested_level` 不再被采纳，只保留在分析记录中供复核。
+- AI 分析提示版本为 `signal-analysis-v13`（关联主体排除发布机构）；`suggested_level` 不再被采纳，只保留在分析记录中供复核。
 
 ### 监控健康语义
 
@@ -380,7 +380,7 @@ rg -F "每工具 1 次" README.md
 rg -F "1000" README.md
 rg -F "10000" README.md
 rg -F "周度" README.md
-rg -F "signal-analysis-v11" README.md
+rg -F "signal-analysis-v13" README.md
 rg -F "suggested_level" README.md
 rg -F "白名单" README.md
 $legacySchedule = "每天" + "北京时间 06:00"
@@ -456,7 +456,7 @@ Invoke-RestMethod "http://127.0.0.1:8080/api/v1/market/indicators/fut-CU/series?
 ### 验证
 
 ```powershell
-rg -F "signal-analysis-v11" README.md
+rg -F "signal-analysis-v13" README.md
 rg -F "行情监控" README.md
 ```
 

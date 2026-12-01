@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import Engine, and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.agent.tyc_analysis_context import build_coverage_note, load_analysis_context
 from app.ai.providers import AIConfigurationError, AIProviderError
 from app.ai.service import analyze_raw_signal, latest_reusable_analysis
 from app.auth.models import User
@@ -61,6 +62,8 @@ from app.risks.schemas import (
 from app.risks.service import InactiveRiskSignalError, expire_alerts, process_analysis
 from app.signals.models import CollectionRun, DataSource, RawSignal
 from app.signals.schemas import ValidityReasonRead
+from app.signals.tyc_report_views import derive_key_items
+from app.signals.validity import ValidityState
 from app.suppliers.models import Supplier
 
 router = APIRouter(prefix="/api/v1", tags=["风险提醒"])
@@ -534,18 +537,45 @@ def _build_event_suppliers(
 
 @router.get("/events/{event_id}", response_model=EventDetailRead)
 def get_event_detail(
-    event_id: int, session: SessionDependency, _user: RiskView
+    event_id: int,
+    session: SessionDependency,
+    _user: RiskView,
+    include_superseded: Annotated[
+        bool, Query(description="是否返回已被新版本替代的历史信号")
+    ] = False,
 ) -> EventDetailRead:
-    """事件及全部证据：关联信号、涉及主体、地点。"""
+    """事件及全部证据：关联信号、涉及主体、地点。
+
+    默认只返回当前有效口径的信号：已被替代（``superseded``）的历史版本只在
+    显式传 ``include_superseded=true`` 时返回，避免画像类事件在重复采集后把
+    十几条同源历史版本并列展示。
+    """
     event = session.get(RiskEvent, event_id)
     if event is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="风险事件不存在")
-    signals = session.execute(
+    signal_query = (
         select(RawSignal)
         .join(RiskEventSignal, RiskEventSignal.signal_id == RawSignal.id)
         .where(RiskEventSignal.event_id == event_id)
-        .order_by(RawSignal.published_at.desc().nullslast(), RawSignal.id.desc())
+    )
+    if not include_superseded:
+        signal_query = signal_query.where(
+            or_(
+                RawSignal.validity_state.is_(None),
+                RawSignal.validity_state != ValidityState.SUPERSEDED.value,
+            )
+        )
+    signals = session.execute(
+        signal_query.order_by(RawSignal.published_at.desc().nullslast(), RawSignal.id.desc())
     ).scalars().all()
+    # 核查完整性提示：取最新一条带天眼查画像上下文的信号确定性生成，
+    # 不依赖 AI；summary 本身不再写这类说明。
+    coverage_note: str | None = None
+    for signal in signals:
+        context = load_analysis_context(signal.raw_data)
+        if context is not None:
+            coverage_note = build_coverage_note(context)
+            break
     entities: list[dict[str, object]] = [
         {
             "name": entity.name,
@@ -601,11 +631,13 @@ def get_event_detail(
                 collected_at=signal.collected_at,
                 validity_state=signal.validity_state,
                 processing_state=signal.processing_state,
+                summary_items=derive_key_items(signal.raw_data),
             )
             for signal in signals
         ],
         entities=entities,
         locations=locations,
+        coverage_note=coverage_note,
         suppliers=_build_event_suppliers(
             session, event_id, now_utc=datetime.now(UTC)
         ),

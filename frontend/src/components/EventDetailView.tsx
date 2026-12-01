@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import {useParams} from 'react-router-dom';
-import {AlertTriangle, ArrowLeft, Building2, CalendarClock, ChevronRight, MapPin, RefreshCw} from 'lucide-react';
+import {AlertTriangle, ArrowLeft, Building2, CalendarClock, ChevronRight, Info, MapPin, RefreshCw} from 'lucide-react';
+import {splitSummarySentences} from '../summarySentences';
 import {
   api,
   ApiError,
@@ -137,7 +138,19 @@ export const EventDetailView = ({onBack, onSelectAlert, onRequestError}: EventDe
           )}
           <ValidityBadge state={event.validity_state} />
         </div>
-        <p className="text-[15px] font-semibold leading-relaxed text-slate-900 dark:text-white">{event.summary}</p>
+        <ul className="space-y-1.5 text-[15px] font-semibold leading-relaxed text-slate-900 dark:text-white">
+          {splitSummarySentences(event.summary).map((sentence, index) => (
+            <li key={`${index}-${sentence}`} className="relative break-words pl-3.5 before:absolute before:top-[0.6rem] before:left-1 before:h-1 before:w-1 before:rounded-full before:bg-slate-400 dark:before:bg-slate-500">
+              {sentence}
+            </li>
+          ))}
+        </ul>
+        {event.coverage_note != null && event.coverage_note !== '' && (
+          <p className="flex items-start gap-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-slate-400">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">{event.coverage_note}</span>
+          </p>
+        )}
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 border-t border-slate-100 pt-3 text-[11px] text-slate-500 dark:border-slate-800 sm:grid-cols-2">
           <div className="flex items-center gap-1.5">
             <MapPin className="h-3.5 w-3.5" />

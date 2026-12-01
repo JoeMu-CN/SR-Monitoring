@@ -405,10 +405,23 @@ const EventEvidence = ({alert, event}: RiskDetailEvidenceSectionsProps) => (
                 <p className="min-w-0 break-words font-bold text-slate-900 dark:text-white">{signal.title}</p>
                 <ValidityStateBadge validityState={signal.validity_state} processingState={signal.processing_state} />
               </div>
-              {/* 标题与正文归一化空白后相同则只呈现一次，否则正文完整保留换行 */}
-              {normalizeWhitespace(signal.title) !== normalizeWhitespace(signal.content) && (
+              {(signal.summary_items ?? []).length > 0 ? (
+                <ul className="mt-2 space-y-1.5">
+                  {(signal.summary_items ?? []).map((item, index) => (
+                    <li key={`${index}-${item.name}`} className="grid grid-cols-1 gap-0.5 text-xs sm:grid-cols-[7rem_minmax(0,1fr)] sm:gap-x-2">
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        {item.name}
+                        {item.level !== null && (
+                          <span className="ml-1 font-medium text-amber-700 dark:text-amber-400">（{item.level}）</span>
+                        )}
+                      </span>
+                      <span className="line-clamp-2 break-words text-slate-600 dark:text-slate-300">{item.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : normalizeWhitespace(signal.title) !== normalizeWhitespace(signal.content) ? (
                 <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600 dark:text-slate-300">{signal.content}</p>
-              )}
+              ) : null}
               <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
                 采集时间：{formatDateTime(signal.collected_at)}　发布时间：{formatDateTime(signal.published_at)}
               </p>

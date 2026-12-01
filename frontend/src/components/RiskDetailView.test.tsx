@@ -169,6 +169,31 @@ describe('RiskDetailView', () => {
     expect(screen.queryByText('undefined')).not.toBeInTheDocument();
   });
 
+  it('事件核查不完整时在摘要下方展示提示', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(alert(7)))
+      .mockResolvedValueOnce(response(event(70, {
+        coverage_note: '本次核查缺少：法院公告。结果可能不完整，不宜视为无风险。',
+      })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderAt('/risks/7');
+
+    expect(await screen.findByText('本次核查缺少：法院公告。结果可能不完整，不宜视为无风险。')).toBeInTheDocument();
+  });
+
+  it('事件核查完整时摘要下方不出现核查提示', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(alert(7)))
+      .mockResolvedValueOnce(response(event(70)));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderAt('/risks/7');
+
+    expect(await screen.findByText('原始信号 70')).toBeInTheDocument();
+    expect(screen.queryByText(/本次核查缺少/)).not.toBeInTheDocument();
+  });
+
   it.each([
     ['current', '当前有效'],
     ['expired', '已失效'],

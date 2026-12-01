@@ -343,6 +343,36 @@ _FACT_MARKER_RE = re.compile(
 )
 
 
+def _key_findings(report: TycRiskReport) -> list[DimensionFinding]:
+    """命中维度按阅读顺序：历史变更 → 具体风险（按等级）→ 风险总览。"""
+    hits = [finding for finding in report.dimensions if finding.hit]
+    concrete = sorted(
+        (finding for finding in hits if finding.key != _OVERVIEW_TOOL_KEY),
+        key=lambda item: (
+            0 if item.key == _CHANGE_TOOL else 1,
+            _RISK_LEVEL_ORDER.get(item.risk_level, 4),
+        ),
+    )
+    overviews = [finding for finding in hits if finding.key == _OVERVIEW_TOOL_KEY]
+    return concrete + overviews
+
+
+def render_key_items(report: TycRiskReport) -> list[dict[str, object]]:
+    """命中维度拆成条目（名称 / 等级 / 事实），供事件详情的原始信号卡按维度展示。"""
+    findings = _key_findings(report)
+    if not findings:
+        return [{"name": "核查结果", "level": None, "text": _no_hit_summary(report)}]
+    return [
+        {
+            "name": finding.name,
+            "level": finding.risk_level.value if finding.risk_level is not None else None,
+            "text": _drop_procedural(_strip_case_numbers(finding.summary))
+            or _NO_FACT_HINT,
+        }
+        for finding in findings
+    ]
+
+
 def render_key_summary(report: TycRiskReport) -> str:
     """生成列表与正文用的中文重点摘要（确定性、可重复）。
 
@@ -358,18 +388,10 @@ def render_key_summary(report: TycRiskReport) -> str:
     ``signals.tyc_report_views.derive_summary`` 从历史 ``raw_data`` 实时派生，因此本
     规则同样立即作用于既有报告的列表摘要（不改写已落库的 ``content``/``raw_data``）。
     """
-    hits = [finding for finding in report.dimensions if finding.hit]
-    if not hits:
+    findings = _key_findings(report)
+    if not findings:
         return _no_hit_summary(report)
-    concrete = sorted(
-        (finding for finding in hits if finding.key != _OVERVIEW_TOOL_KEY),
-        key=lambda item: (
-            0 if item.key == _CHANGE_TOOL else 1,
-            _RISK_LEVEL_ORDER.get(item.risk_level, 4),
-        ),
-    )
-    overviews = [finding for finding in hits if finding.key == _OVERVIEW_TOOL_KEY]
-    parts = [_dimension_part(finding) for finding in concrete + overviews]
+    parts = [_dimension_part(finding) for finding in findings]
     return _clip("重点命中：" + "；".join(parts), 600)
 
 

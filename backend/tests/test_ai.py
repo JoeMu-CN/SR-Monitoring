@@ -155,11 +155,20 @@ def test_prompt_when_judicial_hearing_disclosed_then_requires_latest_fact_date()
 
 def test_prompt_excludes_publisher_from_organizations() -> None:
     """关联主体只收风险后果承担者：发布机构、监管机关与信源自身不得进 organizations。"""
-    assert PROMPT_VERSION == "signal-analysis-v11"
+    assert PROMPT_VERSION == "signal-analysis-v13"
     for prompt in (system_prompt(), supplier_profile_system_prompt()):
         assert "organizations 只填文本明确点名的风险后果承担者" in prompt
         assert "不得填入" in prompt
         assert "气象台" in prompt
+
+
+def test_profile_prompt_keeps_coverage_note_out_of_summary() -> None:
+    """核查不完整只在真没查成时提，且不进 summary_zh（由系统单独展示）。"""
+    prompt = supplier_profile_system_prompt()
+    assert "raw_state 为 unavailable" in prompt
+    assert "sampled、或维度数量与证据口径不一致" not in prompt
+    assert "缺失项目的提示由系统单独展示" in prompt
+    assert "「采样返回」「口径差异」「本次核查不完整」" in prompt
 
 
 def test_announcement_prompt_excludes_weather_bureau_from_organizations() -> None:

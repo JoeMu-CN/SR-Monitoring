@@ -558,14 +558,14 @@ def get_event_detail(
     session: SessionDependency,
     _user: RiskView,
     include_superseded: Annotated[
-        bool, Query(description="是否返回已被新版本替代的历史信号")
+        bool, Query(description="是否返回历史版本（已被替代或已过期）的信号")
     ] = False,
 ) -> EventDetailRead:
     """事件及全部证据：关联信号、涉及主体、地点。
 
-    默认只返回当前有效口径的信号：已被替代（``superseded``）的历史版本只在
-    显式传 ``include_superseded=true`` 时返回，避免画像类事件在重复采集后把
-    十几条同源历史版本并列展示。
+    默认只返回当前有效口径（``active``）的信号：已被替代（``superseded``）或
+    已过期（``expired``）的历史版本只在显式传 ``include_superseded=true`` 时
+    返回，避免画像类事件在重复采集后把十几条同源历史版本并列展示。
     """
     event = session.get(RiskEvent, event_id)
     if event is None:
@@ -579,7 +579,7 @@ def get_event_detail(
         signal_query = signal_query.where(
             or_(
                 RawSignal.validity_state.is_(None),
-                RawSignal.validity_state != ValidityState.SUPERSEDED.value,
+                RawSignal.validity_state == ValidityState.ACTIVE.value,
             )
         )
     signals = session.execute(

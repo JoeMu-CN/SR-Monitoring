@@ -1072,6 +1072,40 @@ def test_event_detail_hides_superseded_signals_by_default(
     )
 
 
+def test_event_detail_hides_expired_signals_by_default(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """已过期信号默认不进事件详情，显式传参才返回全量历史证据。"""
+    provider = StaticProvider()
+    monkeypatch.setattr(ai_service, "get_ai_provider", lambda _settings: provider)
+    create_supplier(client)
+    import_signals(client)
+    signal_ids = list(db_session.scalars(select(RawSignal.id).order_by(RawSignal.id)))
+    assert client.post(f"/api/v1/signals/{signal_ids[0]}/process").status_code == 200
+    assert client.post(f"/api/v1/signals/{signal_ids[1]}/process").status_code == 200
+    event_id = db_session.scalar(select(RiskEvent.id))
+    assert event_id is not None
+
+    expired = db_session.get(RawSignal, signal_ids[0])
+    assert expired is not None
+    expired.validity_state = "expired"
+    db_session.commit()
+
+    default_detail = client.get(f"/api/v1/events/{event_id}")
+    assert default_detail.status_code == 200
+    assert [item["signal_id"] for item in default_detail.json()["signals"]] == [
+        signal_ids[1]
+    ]
+
+    full_detail = client.get(f"/api/v1/events/{event_id}?include_superseded=true")
+    assert full_detail.status_code == 200
+    assert {item["signal_id"] for item in full_detail.json()["signals"]} == set(
+        signal_ids
+    )
+
+
 def test_stale_judicial_event_keeps_event_and_signal_but_creates_no_alert(
     client: TestClient,
     db_session: Session,

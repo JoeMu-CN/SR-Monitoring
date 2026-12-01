@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject} from 'react';
 import {useReducedMotion} from 'motion/react';
 import {PROCESSING_STATE_LABELS, type MonitoringSchedulerWork} from '../api';
-import {formatDateTime, formatDuration, formatRunningDuration} from './SchedulerActivityPanels';
+import {formatDateTime} from './SchedulerActivityPanels';
 import {
   formatShortDateTime,
   memberCountLabel,
@@ -568,29 +568,12 @@ const NodeFoot = ({node, asOf, live}: {readonly node: FlowNode; readonly asOf: s
     : latest === null
       ? null
       : latest.finished_at ?? latest.started_at ?? latest.scheduled_run_at;
-  const duration = node.errorCount > 0
-    ? `${node.errorCount} 异常`
-    : running
-      ? formatRunningDuration(startedAt, asOf)
-      : latest === null
-        ? null
-        : latest.started_at === null || latest.finished_at === null
-          ? '—'
-          : formatDuration(latest.started_at, latest.finished_at);
   return (
     <span className="sflow-node-foot">
       <span className="sflow-node-foot-line">
         <span className="sflow-node-foot-label">{running ? '本次' : '上次'}</span>
         <span className="sflow-node-foot-time">{lastRunAt === null ? '—' : formatShortDateTime(lastRunAt, asOf)}</span>
         <StatusBadge status={node.status} live={live} />
-        {duration !== null && (
-          <b
-            className={`sflow-node-foot-right${node.errorCount > 0 ? ' sflow-node-error-count' : ''}`}
-            title={duration}
-          >
-            {duration}
-          </b>
-        )}
       </span>
       <span className="sflow-node-foot-line">
         <span className="sflow-node-foot-label">下次</span>

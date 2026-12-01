@@ -62,7 +62,7 @@ from app.risks.schemas import (
 from app.risks.service import InactiveRiskSignalError, expire_alerts, process_analysis
 from app.signals.models import CollectionRun, DataSource, RawSignal
 from app.signals.schemas import ValidityReasonRead
-from app.signals.tyc_report_views import derive_key_items
+from app.signals.tyc_report_views import derive_key_items, extract_report
 from app.signals.validity import ValidityState
 from app.suppliers.models import Supplier
 
@@ -535,6 +535,23 @@ def _build_event_suppliers(
     return views
 
 
+def _event_signal_evidence(signal: RawSignal) -> EventSignalEvidence:
+    """事件详情的单条信号：保留摘要条目，并附完整画像报告供前端复用报告版式。"""
+    report = extract_report(signal.raw_data)
+    return EventSignalEvidence(
+        signal_id=signal.id,
+        title=signal.title,
+        content=signal.content,
+        url=signal.url,
+        published_at=signal.published_at,
+        collected_at=signal.collected_at,
+        validity_state=signal.validity_state,
+        processing_state=signal.processing_state,
+        summary_items=derive_key_items(signal.raw_data),
+        report=report.model_dump(mode="json") if report is not None else None,
+    )
+
+
 @router.get("/events/{event_id}", response_model=EventDetailRead)
 def get_event_detail(
     event_id: int,
@@ -621,20 +638,7 @@ def get_event_detail(
         review_due_at=event.review_due_at,
         validity_policy_version=event.validity_policy_version,
         validity_reason=ValidityReasonRead.model_validate(event.validity_reason),
-        signals=[
-            EventSignalEvidence(
-                signal_id=signal.id,
-                title=signal.title,
-                content=signal.content,
-                url=signal.url,
-                published_at=signal.published_at,
-                collected_at=signal.collected_at,
-                validity_state=signal.validity_state,
-                processing_state=signal.processing_state,
-                summary_items=derive_key_items(signal.raw_data),
-            )
-            for signal in signals
-        ],
+        signals=[_event_signal_evidence(signal) for signal in signals],
         entities=entities,
         locations=locations,
         coverage_note=coverage_note,

@@ -344,7 +344,7 @@ _FACT_MARKER_RE = re.compile(
 
 
 def _key_findings(report: TycRiskReport) -> list[DimensionFinding]:
-    """命中维度按阅读顺序：历史变更 → 具体风险（按等级）→ 风险总览。"""
+    """摘要命中维度按阅读顺序：历史变更 → 具体风险（按等级）→ 风险总览。"""
     hits = [finding for finding in report.dimensions if finding.hit]
     concrete = sorted(
         (finding for finding in hits if finding.key != _OVERVIEW_TOOL_KEY),
@@ -357,9 +357,17 @@ def _key_findings(report: TycRiskReport) -> list[DimensionFinding]:
     return concrete + overviews
 
 
+def _report_order_findings(report: TycRiskReport) -> list[DimensionFinding]:
+    """原始信号卡命中维度：严格按采集报告原始维度顺序，不做阅读顺序重排。"""
+    return [finding for finding in report.dimensions if finding.hit]
+
+
 def render_key_items(report: TycRiskReport) -> list[dict[str, object]]:
-    """命中维度拆成条目（名称 / 等级 / 事实），供事件详情的原始信号卡按维度展示。"""
-    findings = _key_findings(report)
+    """命中维度拆成条目（名称 / 等级 / 事实），供事件详情的原始信号卡展示。
+
+    顺序严格跟随采集报告的原始维度顺序，与列表摘要的阅读顺序不同。
+    """
+    findings = _report_order_findings(report)
     if not findings:
         return [{"name": "核查结果", "level": None, "text": _no_hit_summary(report)}]
     return [

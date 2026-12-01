@@ -95,10 +95,10 @@ def test_key_items_split_hit_dimensions_for_signal_card() -> None:
     """事件详情的原始信号卡按命中维度拆条：名称、等级与事实分别给出。"""
     items = render_key_items(_screenshot_report())
 
-    assert [item["name"] for item in items] == ["司法解析", "开庭公告", "风险总览"]
-    assert items[0]["level"] is None
-    assert items[2]["level"] == RiskLevel.ALERT.value
-    assert "昆山市人民法院" in str(items[1]["text"])
+    assert [item["name"] for item in items] == ["风险总览", "司法解析", "开庭公告"]
+    assert items[0]["level"] == RiskLevel.ALERT.value
+    assert items[1]["level"] is None
+    assert "昆山市人民法院" in str(items[2]["text"])
     assert all("重点命中" not in str(item["text"]) for item in items)
 
 

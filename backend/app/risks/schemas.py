@@ -313,6 +313,8 @@ class EventSignalEvidence(BaseModel):
     processing_state: str = "pending_classification"
     # 天眼查画像报告的结构化条目；非报告信号为空，前端回落展示 content。
     summary_items: list[dict[str, object]] = Field(default_factory=list)
+    # 完整画像报告：前端复用采集记录报告版式；非报告信号为 null。
+    report: dict[str, object] | None = None
 
 
 class EventDetailRead(BaseModel):

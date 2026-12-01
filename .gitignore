@@ -38,3 +38,4 @@ backend/data/
 frontend/test-results/
 docs/archive/
 docs/供应商风险监控-系统架构汇报.html
+docs/design/**/*.html

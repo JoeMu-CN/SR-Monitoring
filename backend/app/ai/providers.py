@@ -15,7 +15,7 @@ from app.research.reporting import (
     ResearchReportGenerationInput,
 )
 
-PROMPT_VERSION = "signal-analysis-v13"
+PROMPT_VERSION = "signal-analysis-v14"
 
 
 class AIProviderError(RuntimeError):
@@ -379,6 +379,8 @@ _PROFILE_CONTEXT_RULES = (
     "「关联主体 <名称> 受到<风险类型>」，"
     "不得把关联主体的风险写成被核查企业自身风险，也不得因关联主体风险就给被核查企业下高等级结论；"
     "organizations 只列被核查企业本身，关联主体仅在 summary_zh 中以「关联主体」限定说明。"
+    "summary_zh 不要用「当前」「目前」「近期」等时间副词开头，直接陈述主体与事实；"
+    "历史与当前状态用时间或状态词在句中区分，不要靠开头副词。"
     "summary_zh 控制在 2 至 3 句，只陈述证据支持的事实。"
 )
 

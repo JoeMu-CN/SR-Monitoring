@@ -155,7 +155,7 @@ def test_prompt_when_judicial_hearing_disclosed_then_requires_latest_fact_date()
 
 def test_prompt_excludes_publisher_from_organizations() -> None:
     """关联主体只收风险后果承担者：发布机构、监管机关与信源自身不得进 organizations。"""
-    assert PROMPT_VERSION == "signal-analysis-v13"
+    assert PROMPT_VERSION == "signal-analysis-v14"
     for prompt in (system_prompt(), supplier_profile_system_prompt()):
         assert "organizations 只填文本明确点名的风险后果承担者" in prompt
         assert "不得填入" in prompt
